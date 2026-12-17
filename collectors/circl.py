@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
 
 from core import db, http, trend
-from core.exploitability import recompute
+from core.exploitability import recompute, refresh_speed
 from .base import CVE_RE, Collector, norm_cve
 
 log = logging.getLogger("heimdal")
@@ -133,7 +133,7 @@ class CirclCollector(Collector):
                         continue
                     ev = classify_sighting({**s, "type": typ})
                     if ev and db.add_evidence(conn, cve, self.name, ev["kind"], ev["url"], ev["detail"],
-                                              ev["confidence"]):
+                                              ev["confidence"], source_date=norm_ts(s.get("creation_timestamp"))):
                         touched.add(cve)
                 conn.commit()
         except Exception as e:
@@ -153,6 +153,7 @@ class CirclCollector(Collector):
 
         touched |= self._sync_shadowserver(conn, shadow)
         events = recompute(conn, touched, emit_events=not first_run)
+        refresh_speed(conn, touched | shadow)
         trend_events = trend.compute(conn, emit_events=not first_run)
         pruned = prune_seen(conn, now)
         msg = f"+{new_count} sighting, {len(shadow)} Shadowserver CVE güncellendi, {trend_events} gündem olayı"
@@ -171,7 +172,7 @@ class CirclCollector(Collector):
                 "SELECT MIN(ts) a, MAX(ts) b, COUNT(DISTINCT substr(ts, 1, 10)) n FROM sightings"
                 " WHERE cve_id = ? AND type = 'exploited' AND source LIKE 'The Shadowserver%'", (cve,)).fetchone()
             detail = f"Shadowserver honeypot gözlemi: ilk {r['a'][:10]}, son {r['b'][:10]}, {r['n']} gün"
-            if db.add_evidence(conn, cve, "shadowserver", "active", SHADOWSERVER_URL, detail):
+            if db.add_evidence(conn, cve, "shadowserver", "active", SHADOWSERVER_URL, detail, source_date=r["a"]):
                 touched.add(cve)
             else:
                 conn.execute("UPDATE evidence SET detail = ? WHERE cve_id = ? AND source = 'shadowserver'",

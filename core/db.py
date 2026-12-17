@@ -140,7 +140,14 @@ MIGRATIONS = {
               # Son seviye yükselmesi olayının zamanı (events'ten türetilir; sıralama ve zaman filtresi için)
               "last_change": "TEXT",
               # CVE kaydının durumu: ok | missing (CVE Program'da yok) | rejected
-              "record_status": "TEXT"},
+              "record_status": "TEXT",
+              # CISA KEV yama son tarihi (dueDate)
+              "kev_due": "TEXT",
+              # Exploit hızı: türüne göre en erken gerçek kanıt tarihi (evidence.source_date'ten)
+              "first_poc_at": "TEXT", "first_weapon_at": "TEXT", "first_active_at": "TEXT"},
+    # Kaynağın verdiği gerçek tarih (KEV dateAdded, Exploit-DB yayın tarihi...). Yoksa ve kanıt ilk
+    # çalıştırmadan sonra geldiyse görüldüğü an; ilk çalıştırmada (bootstrap) gelen tarihsiz kanıtta boş kalır.
+    "evidence": {"source_date": "TEXT"},
     "events": {"kind": "TEXT NOT NULL DEFAULT 'level'"},
     "push_subscriptions": {"notify_trending": "INTEGER NOT NULL DEFAULT 0"},
 }
@@ -163,6 +170,17 @@ def _migrate(conn: sqlite3.Connection) -> None:
         conn.execute("UPDATE vulns SET record_status = 'missing' WHERE enriched_at IS NOT NULL AND title IS NULL"
                      " AND description IS NULL")
         conn.execute("UPDATE vulns SET record_status = 'ok' WHERE record_status IS NULL AND enriched_at IS NOT NULL")
+    if "evidence.source_date" in added:
+        # Exploit hızı için geçmiş kanıtların gerçek tarihleri: CIRCL bildirimlerinin zamanı sightings'te var;
+        # diğer kaynaklar için ETag'ler silinir, sonraki taramada listeler yeniden okunup tarihler doldurulur.
+        conn.execute("UPDATE evidence SET source_date = (SELECT substr(MIN(s.ts), 1, 10) FROM sightings s"
+                     " WHERE s.cve_id = evidence.cve_id AND s.source = evidence.url) WHERE source = 'circl'")
+        conn.execute("UPDATE evidence SET source_date = (SELECT substr(MIN(s.ts), 1, 10) FROM sightings s"
+                     " WHERE s.cve_id = evidence.cve_id AND s.type = 'exploited'"
+                     " AND s.source LIKE 'The Shadowserver%') WHERE source = 'shadowserver'")
+        conn.execute("DELETE FROM http_cache")
+        from core.exploitability import refresh_speed
+        refresh_speed(conn)
     conn.execute("CREATE INDEX IF NOT EXISTS ix_vulns_last_change ON vulns(e_level, last_change)")
     conn.execute("CREATE INDEX IF NOT EXISTS ix_vulns_last_change2 ON vulns(last_change)")
     conn.execute("CREATE INDEX IF NOT EXISTS ix_vulns_trending ON vulns(trending_at)")
@@ -212,7 +230,7 @@ def ensure_vuln(conn: sqlite3.Connection, cve_id: str) -> None:
 VULN_FIELDS = {
     "title", "description", "vendor", "product", "cvss", "cvss_vector", "epss",
     "epss_pct", "published", "updated", "kev_date", "ransomware", "ssvc_exploitation",
-    "ssvc_automatable", "ssvc_impact", "enriched_at", "record_status",
+    "ssvc_automatable", "ssvc_impact", "enriched_at", "record_status", "kev_due",
 }
 
 
@@ -229,15 +247,31 @@ def update_vuln(conn: sqlite3.Connection, cve_id: str, fields: dict, only_if_emp
 
 
 def add_evidence(conn, cve_id: str, source: str, kind: str, url: str = "", detail: str | None = None,
-                 confidence: str = "high") -> bool:
-    """Evidence ekler; yeni eklendiyse True döner."""
+                 confidence: str = "high", source_date: str | None = None, seen_is_date: bool = False) -> bool:
+    """Evidence ekler; yeni eklendiyse True döner.
+
+    source_date: kaynağın verdiği gerçek tarih; mevcut kanıtın tarihi boşsa onu da doldurur.
+    seen_is_date: gerçek tarih yoksa yeni eklenen kanıtın tarihi "görüldüğü gün" olsun mu (yalnızca ilk
+    çalıştırmadan sonra doğru; ilk çalıştırmada gelen eski kayıtların görülme günü gerçek tarih değildir).
+    """
     ensure_vuln(conn, cve_id)
+    sd = norm_date(source_date)
+    ts = now()
     cur = conn.execute(
-        "INSERT OR IGNORE INTO evidence(cve_id, source, kind, url, detail, confidence, first_seen)"
-        " VALUES (?,?,?,?,?,?,?)",
-        (cve_id, source, kind, url or "", detail, confidence, now()),
+        "INSERT OR IGNORE INTO evidence(cve_id, source, kind, url, detail, confidence, first_seen, source_date)"
+        " VALUES (?,?,?,?,?,?,?,?)",
+        (cve_id, source, kind, url or "", detail, confidence, ts, sd or (ts[:10] if seen_is_date else None)),
     )
+    if cur.rowcount == 0 and sd:
+        conn.execute("UPDATE evidence SET source_date = ? WHERE cve_id = ? AND source = ? AND url = ?"
+                     " AND source_date IS NULL", (sd, cve_id, source, url or ""))
     return cur.rowcount > 0
+
+
+def norm_date(s: str | None) -> str | None:
+    """Kaynak tarihlerini karşılaştırılabilir 'YYYY-MM-DD' biçimine indirir; geçersizse None."""
+    s = (s or "").strip()
+    return s[:10] if len(s) >= 10 and s[4] == "-" and s[7] == "-" and s[:4].isdigit() else None
 
 
 def missing_evidence(conn, source: str, keep: set[tuple[str, str]]) -> tuple[list[tuple[str, str]], int]:

@@ -8,9 +8,9 @@ import re
 _SENT = re.compile(r"(?<=[.!?])\s+|\n+")
 
 NEGATION = re.compile(
-    r"\b(not aware|no (?:known|evidence|indication|reports?)|unaware|has not (?:been )?(?:observed|seen|detected)"
+    r"\b(not aware|no (?:known|evidence|indications?|reports?|signs?)|unaware|has not (?:been )?(?:observed|seen|detected)"
     r"|have not (?:been )?(?:observed|seen|detected)|is not being exploited|not been exploited"
-    r"|not currently aware|no active exploitation|exploited:\s*no)\b",
+    r"|not currently aware|no active exploitation|exploited:\s*no|no (?:known |confirmed )?attacks?)\b",
     re.I,
 )
 
@@ -20,7 +20,10 @@ ACTIVE = re.compile(
     r"|exploited as a zero[- ]day|exploited (?:in|by) (?:attacks|threat actors|hackers|ransomware)"
     r"|aware of (?:\w+ ){0,6}(?:attacks|exploitation|exploit attempts|attempted exploitation|malicious (?:use|activity))"
     r"|(?:observed|seen|detected) (?:\w+ ){0,4}(?:exploitation|being exploited|exploited)"
-    r"|has been exploited|have been exploited|being exploited|was exploited|were exploited)",
+    r"|has been exploited|have been exploited|being exploited|was exploited|were exploited"
+    # JPCERT/CERT: "attacks exploiting this vulnerability have been observed", "confirmed attacks exploiting"
+    r"|attacks? exploiting (?:[\w.-]+ ){0,4}(?:ha(?:ve|s) been|were|was) (?:observed|confirmed|reported|detected)"
+    r"|confirmed (?:\w+ ){0,3}attacks? exploiting)",
     re.I,
 )
 
@@ -59,3 +62,29 @@ def strip_html(s: str) -> str:
     s = re.sub(r"<[^>]+>", " ", s or "")
     s = s.replace("&nbsp;", " ").replace("&amp;", "&").replace("&#39;", "'").replace("&quot;", '"')
     return re.sub(r"\s+", " ", s).strip()
+
+
+def classify_per_cve(text: str, cves: set[str], max_page_level: int = 3) -> dict[str, tuple[str | None, str | None]]:
+    """Birden çok CVE içeren metinde her CVE'yi kendi çevresine göre sınıflar.
+
+    En fazla `max_page_level` CVE varsa metnin tamamı hepsi için geçerlidir (tek konulu uyarı).
+    Daha fazlaysa (ör. aylık güncelleme özeti) yalnızca CVE'nin geçtiği cümle ile bir önceki cümleye bakılır; böylece "aşağıdakiler sömürüldü" listesi dışındaki CVE'ler işaretlenmez.
+    """
+    if len(cves) <= max_page_level:
+        r = classify(text)
+        return {c: r for c in cves}
+    sents = [x.strip() for x in _SENT.split(text or "") if x.strip()]
+    out = {}
+    for c in cves:
+        hit = (None, None)
+        for i, sent in enumerate(sents):
+            if c.lower() in sent.lower():
+                # Önceki cümle + CVE'nin cümlesi: "aşağıdakiler sömürüldü:" başlığı listeden önce gelir;
+                # sonraki cümleye bakılmaz (yoksa başlıktan önceki CVE'ler de işaretlenirdi)
+                r = classify(" ".join(sents[max(0, i - 1):i + 1]))
+                if r[0] == "active" or (r[0] and not hit[0]):
+                    hit = r
+                if hit[0] == "active":
+                    break
+        out[c] = hit
+    return out

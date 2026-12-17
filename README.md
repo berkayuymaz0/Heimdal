@@ -5,7 +5,7 @@ bir *kanıt seviyesi* (E-level) ve bu seviyeyi doğuran kanıtlar tutulur.
 
 | Seviye | Anlamı | Kaynaklar |
 |---|---|---|
-| E3 | Aktif sömürü (in-the-wild) | CISA KEV, ENISA EUVD exploited, MSRC `Exploited:Yes`, Fortinet/Cisco/Palo Alto PSIRT resmi ifadeleri, CISA SSVC `active`, Shadowserver honeypot ve CIRCL/CISA/ENISA KEV katalogları (CIRCL Vulnerability-Lookup üzerinden), VulnCheck KEV* |
+| E3 | Aktif sömürü (in-the-wild) | CISA KEV, ENISA EUVD exploited, MSRC `Exploited:Yes`, Fortinet/Cisco/Palo Alto PSIRT resmi ifadeleri, Google Project Zero 0-day ITW listesi, CERT/CC ve JPCERT/CC duyuruları, CISA SSVC `active`, Shadowserver honeypot ve CIRCL/CISA/ENISA KEV katalogları (CIRCL Vulnerability-Lookup üzerinden), VulnCheck KEV* |
 | E2 | Silahlanmış exploit | Metasploit (exploit/auxiliary), Nuclei, Exploit-DB doğrulanmış (DoS hariç) |
 | E1 | Public PoC | PoC-in-GitHub, Exploit-DB (doğrulanmamış/DoS), SSVC `poc`, vendor "PoC mevcut" ifadeleri, CIRCL PoC bildirimleri (GitHub depo/advisory, Exploit-DB, Packet Storm), VulnCheck XDB* |
 | E0 | Kanıt yok | — |
@@ -54,6 +54,8 @@ Arayüzden girilen değer aynı adlı ortam değişkeninin önüne geçer.
 | `GITHUB_TOKEN` | GitHub API limiti (60/saat) yerine 5000/saat (arayüzden de girilebilir) |
 | `VULNCHECK_API_TOKEN` | VulnCheck KEV kaynağını açar (arayüzden de girilebilir) |
 | `HEIMDAL_VAPID_SUB` | Web Push iletişim adresi (`mailto:...`, arayüzden de girilebilir) |
+| `HEIMDAL_RATE_LIMIT` | IP başına dakikada en fazla `/api` isteği (varsayılan 120, `0` kapalı) |
+| `HEIMDAL_BACKUP_KEEP` | Saklanacak günlük yedek sayısı (varsayılan 7) |
 
 ## Dayanıklılık
 
@@ -70,6 +72,41 @@ Arayüzden girilen değer aynı adlı ortam değişkeninin önüne geçer.
 - CVE Program'da kaydı olmayan ID'ler (👻) varsayılan listede gizlidir ("Diğer → Kaydı olmayan CVE'leri göster"),
   haftada bir yeniden kontrol edilir. 90 günden eski sosyal medya bahsetmeleri silinir.
 - Arayüz sunucuya ulaşamazsa uyarı bandı gösterir ve bağlantı gelince kendiliğinden yenilenir.
+- **Hız sınırı ve önbellek**: IP başına dakikada 120 `/api` isteği (aşılırsa 429 + `Retry-After`; `/api/health` muaf).
+  Liste, sayaç, kaynak ve istatistik yanıtları 60 sn önbellekte tutulur; tarama bitince önbellek geçersizleşir.
+  Railway'de istemci adresi olarak kenar sunucunun yazdığı `X-Real-IP` kullanılır.
+
+## Yedekleme ve geri yükleme
+
+Tarama motoru günde bir kez veritabanının tutarlı bir kopyasını alır: `DATA_DIR/backups/heimdal-YYYYMMDD.db.gz`
+(izin 600, son 7 yedek). Yedek, API anahtarlarını da içerebilir; paylaşma. Son yedek `/api/health` → `last_backup`'ta görünür.
+
+```bash
+.venv/bin/python scheduler.py --backup-now                              # hemen yedek al
+.venv/bin/python scheduler.py --restore data/backups/heimdal-20261217.db.gz   # sunucu KAPALIYKEN
+```
+
+Geri yükleme yedeğin bütünlüğünü kontrol eder ve mevcut veritabanını `heimdal.db.before-restore-<zaman>` olarak saklar.
+Railway'de: `railway ssh` ile `ls /data/backups` çalıştırıp yedeği seç. Servisin başlatma komutunu geçici olarak
+`python scheduler.py --restore /data/backups/<dosya> && uvicorn api.app:app --host 0.0.0.0 --port $PORT` yapıp yeniden deploy et
+(geri yükleme sunucu açılmadan önce çalışır), açıldıktan sonra komutu eski haline getir. Yedekler aynı volume'de durur;
+volume'ün kendisine karşı korunmak için ara sıra bir yedeği bilgisayarına indir.
+
+## İstatistik
+
+`/istatistik.html` (üst bardaki "📊 İstatistik"): günlük seviye yükselmeleri, KEV eklemeleri, en çok aktif sömürülen
+vendor'lar (tıklayınca radarda açılır), kaynak katkısı (hangi kaynak kaç E3'ü tek başına kanıtlıyor) ve exploit hızı dağılımı.
+Her grafiğin altında tablo görünümü vardır.
+
+## Exploit hızı ve KEV yama son tarihi
+
+- Kanıtlar kaynağın verdiği gerçek tarihle saklanır (KEV `dateAdded`, EUVD `exploitedSince`, VulnCheck `date_added`,
+  Exploit-DB yayın tarihi, Project Zero keşif tarihi, PoC deposunun oluşturulma tarihi, CIRCL bildirim zamanı).
+  Tarih vermeyen kaynaklarda ilk taramadan sonra gelen kanıtın görüldüğü gün kullanılır; ilk taramadaki tarihsiz kanıtlar sayılmaz.
+- Detay panelinde "Exploit hızı": yayından ilk public exploit'e, ilk silaha ve ilk sömürüye kaç gün geçtiği
+  (negatifse yayından önce, yani 0-day). Sıralama: *exploit hızı*; filtre: *Diğer → Exploit hızı*.
+- CISA KEV yama son tarihi (`dueDate`) detayda ve 7 gün içinde dolanlarda satır rozeti olarak gösterilir.
+  Hazır görünüm **⏰ Yama tarihi yaklaşan**: son tarihi 14 gün içinde dolan E3'ler; filtre *Diğer → KEV yama son tarihi* (süresi geçmişler dahil).
 
 ## Nasıl çalışır sayfası
 
@@ -93,6 +130,7 @@ Filtreler VE ile birleşir; çok seçimli filtreler (seviye, kaynak) kendi için
 | ⚡ Erken uyarı | Son 30 günde silahlanmış (E2) ama sömürü kanıtı ve KEV kaydı olmayanlar, EPSS'e göre |
 | 🆕 Yeni exploitable | Son 7 günde yayınlanmış ve PoC/exploit'i çıkmış (E1+) |
 | 🎯 Uzaktan + yetkisiz | Ağdan, yetkisiz sömürülebilen E2/E3 |
+| ⏰ Yama tarihi yaklaşan | CISA KEV yama son tarihi 14 gün içinde dolan E3'ler |
 | 🔥 Gündemde / 💀 Ransomware / ⚠ Şüpheli PoC | Seviyeden bağımsız ilgili kesit |
 
 Sayaç kartlarına tıklamak da ilgili görünümü açar.
@@ -135,16 +173,18 @@ dosyasındadır; silinirse mevcut abonelikler geçersizleşir.
 - `core/exploitability.py` E-level hesabı ve seviye yükselme olayları.
 - `core/textclass.py` vendor/haber metninden exploitation sınıflandırması (olumsuz cümleleri ayıklar).
 - `core/scanner.py` 5 dakikalık tarama motoru, `core/notifier.py` Web Push.
-- `api/app.py` FastAPI: `/api/stats`, `/api/vulns`, `/api/vulns/{cve}`, `/api/events`, `/api/sources`,
+- `core/backup.py` günlük yedek; `api/guard.py` hız sınırı ve önbellek.
+- `api/app.py` FastAPI: `/api/stats`, `/api/stats/series`, `/api/health`, `/api/vulns`, `/api/vulns/{cve}`, `/api/events`, `/api/sources`,
   `GET/POST /api/scan`, `/api/push/{key,subscribe,unsubscribe,test}`.
-- `web/index.html` arayüz, `web/sw.js` push service worker.
+- `web/index.html` arayüz, `web/istatistik.html` grafikler, `web/nasil.html` açıklama, `web/sw.js` push service worker.
 
 ## Yol haritası
 
 1. ✅ MVP: KEV, SSVC, Metasploit, Nuclei, Exploit-DB, PoC-in-GitHub, EPSS, cvelistV5
 2. ✅ Web Push, 5 dk otomatik tarama, manuel tarama; EUVD, MSRC, Fortinet, Cisco, Palo Alto, THN, BleepingComputer, VulnCheck KEV
 3. ✅ CIRCL sightings (Shadowserver honeypot, KEV katalogları, gündem), PoC güven analizi
-4. (Ertelendi) Envanter + eşleştirme, SSVC karar ağacı, Nuclei ile aktif doğrulama
+4. ✅ Project Zero 0-day ITW, CERT/CC, JPCERT; KEV yama son tarihi, exploit hızı, istatistik sayfası, günlük yedek, hız sınırı
+5. (Ertelendi) Envanter + eşleştirme, SSVC karar ağacı, Nuclei ile aktif doğrulama
 
 ## Railway'e kurulum
 

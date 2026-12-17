@@ -226,6 +226,7 @@
           <ul class="plain">
             <li>Resmi kataloglar: CISA KEV, ENISA EUVD, VulnCheck KEV, CIRCL/CISA/ENISA/Shadowserver KEV katalogları</li>
             <li>Vendor'ın kendi beyanı: MSRC, Fortinet, Cisco, Palo Alto</li>
+            <li>Ulusal CERT'ler ve araştırmacılar: CERT/CC, JPCERT/CC duyuruları, Google Project Zero 0-day listesi</li>
             <li>Exploit araçlarının kendi veritabanları: Metasploit, Nuclei, Exploit-DB</li>
             <li>PoC depoları (güven analizinde şüpheli çıkmadıkça)</li>
           </ul></div>
@@ -380,7 +381,7 @@ const LEVEL_TXT = { 3: "Aktif sömürü", 2: "Silahlanmış exploit", 1: "Public
 const SRC = { cisa_kev: "CISA KEV", cisa_ssvc: "CISA SSVC", metasploit: "Metasploit", nuclei: "Nuclei", exploitdb: "Exploit-DB",
   poc_github: "GitHub PoC", euvd: "ENISA EUVD", msrc: "Microsoft MSRC", vulncheck_kev: "VulnCheck", fortinet: "Fortinet",
   cisco: "Cisco", paloalto: "Palo Alto", thehackernews: "The Hacker News", bleepingcomputer: "BleepingComputer",
-  circl: "CIRCL", shadowserver: "Shadowserver" };
+  circl: "CIRCL", shadowserver: "Shadowserver", zeroday_itw: "Project Zero 0-day ITW", certcc: "CERT/CC", jpcert: "JPCERT/CC" };
 
 // Kaynak -> ürettiği kanıt (koddaki toplayıcılarla aynı)
 const B = (k, t) => `<span class="badge b-${k}">${t}</span>`;
@@ -392,6 +393,9 @@ const ROLE = {
   fortinet: [B("active", "aktif") + B("poc", "PoC"), "yüksek", "PSIRT bülten metninden sınıflandırma"],
   cisco: [B("active", "aktif") + B("poc", "PoC"), "yüksek", "CSAF 'Exploitation' notundan"],
   paloalto: [B("active", "aktif") + B("poc", "PoC"), "yüksek", "Bültenin exploit alanlarından"],
+  zeroday_itw: [B("active", "aktif sömürü"), "yüksek", "Google Project Zero'nun gerçek saldırıda yakalanan 0-day tablosu"],
+  certcc: [B("active", "aktif") + B("poc", "PoC"), "yüksek", "Vulnerability Note metninden sınıflandırma"],
+  jpcert: [B("active", "aktif") + B("poc", "PoC"), "yüksek", "Duyuru metninden; çok CVE'li duyuruda yalnızca ilgili cümleler"],
   metasploit: [B("weaponized", "silahlanmış"), "yüksek", "Modül referanslarındaki CVE'ler"],
   nuclei: [B("weaponized", "silahlanmış"), "yüksek", "CVE şablonları"],
   exploitdb: [B("weaponized", "silahlanmış") + B("poc", "PoC"), "yüksek", "Doğrulanmış ve DoS değilse silah, değilse PoC"],

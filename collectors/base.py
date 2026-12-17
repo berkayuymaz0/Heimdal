@@ -3,7 +3,7 @@ import logging
 import re
 
 from core import db, http
-from core.exploitability import recompute
+from core.exploitability import recompute, refresh_speed
 from core.http import NotModified
 
 log = logging.getLogger("heimdal")
@@ -81,7 +81,8 @@ class Collector:
         for r in records:
             cve, kind, url, detail = r["cve"], r["kind"], r.get("url", ""), r.get("detail")
             keep.add((cve, url or ""))
-            if db.add_evidence(conn, cve, self.name, kind, url, detail, r.get("confidence", self.confidence)):
+            if db.add_evidence(conn, cve, self.name, kind, url, detail, r.get("confidence", self.confidence),
+                               source_date=r.get("source_date"), seen_is_date=not first_run):
                 new += 1
                 touched.add(cve)
         status, note = "ok", ""
@@ -96,6 +97,7 @@ class Collector:
         touched |= self.after_sync(conn, records)
         # İlk çalıştırmada (bootstrap) geçmiş kayıtlar için bildirim olayı üretme
         events = recompute(conn, touched, emit_events=not first_run)
+        refresh_speed(conn, touched | {r["cve"] for r in records if r.get("source_date")})
         http.save_validators(conn, self._pending)
         db.set_source_state(conn, self.name, status, count=len(records), message=f"+{new} yeni evidence{note}")
         conn.commit()

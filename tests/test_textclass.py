@@ -17,6 +17,10 @@ from core.textclass import classify
     ("Microsoft fixes 60 flaws in December Patch Tuesday", None),
     ("Publicly Disclosed:No;Exploited:Yes;Latest Software Release:Exploitation Detected", "active"),
     ("Publicly Disclosed:No;Exploited:No;Latest Software Release:Exploitation Less Likely", None),
+    ("According to Six Apart Ltd., attacks exploiting this vulnerability have been observed.", "active"),
+    ("JPCERT/CC has confirmed attacks exploiting the vulnerability in Japan.", "active"),
+    ("No attacks exploiting this vulnerability have been observed so far.", None),
+    ("A remote attacker could exploit this vulnerability to execute arbitrary OS commands.", None),
 ])
 def test_classify(text, kind):
     assert classify(text)[0] == kind

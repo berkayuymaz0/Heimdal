@@ -16,14 +16,14 @@ class KevCollector(Collector):
             yield {
                 "cve": cve, "kind": "active",
                 "url": f"https://www.cisa.gov/known-exploited-vulnerabilities-catalog?field_cve={cve}",
-                "detail": f"KEV'e eklendi {v.get('dateAdded')}", "raw": v,
+                "detail": f"KEV'e eklendi {v.get('dateAdded')}", "raw": v, "source_date": v.get("dateAdded"),
             }
 
     def after_sync(self, conn, records):
         for r in records:
             v = r["raw"]
             db.update_vuln(conn, r["cve"], {
-                "kev_date": v.get("dateAdded"),
+                "kev_date": v.get("dateAdded"), "kev_due": v.get("dueDate"),
                 "ransomware": 1 if v.get("knownRansomwareCampaignUse") == "Known" else 0,
             })
             db.update_vuln(conn, r["cve"], {

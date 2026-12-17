@@ -22,6 +22,7 @@ class EuvdCollector(Collector):
                         "cve": norm_cve(cve), "kind": "active",
                         "url": f"https://euvd.enisa.europa.eu/vulnerability/{it['id']}",
                         "detail": f"{it['id']} exploited since {it.get('exploitedSince') or '?'}",
+                        "source_date": it.get("exploitedSince"),
                     }
             seen += len(items)
             page += 1

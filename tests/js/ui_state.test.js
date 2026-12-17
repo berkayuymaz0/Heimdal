@@ -32,4 +32,8 @@ assert.strictEqual(st.trending, true); assert.strictEqual(st.kev, "no");
 // 8) Preset'ler birbirinden farklı (iki preset aynı durumu üretmiyor)
 const keys = PRESETS.map(p => JSON.stringify(norm(presetState(p.id))));
 assert.strictEqual(new Set(keys).size, PRESETS.length);
-console.log("JS durum testleri: 8/8 geçti");
+// 9) KEV son tarihi ve exploit hızı URL'den okunur, geri yazılır
+const st9 = paramsToState(new URLSearchParams("kev_due=overdue&fast=7&sort=speed"));
+assert.strictEqual(st9.kev_due, "overdue"); assert.strictEqual(st9.fast, "7"); assert.strictEqual(st9.sort, "speed");
+assert.strictEqual(new URLSearchParams(stateToParams(st9).toString()).get("kev_due"), "overdue");
+console.log("JS durum testleri: 9/9 geçti");

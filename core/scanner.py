@@ -42,6 +42,8 @@ class Scanner:
         self.last_error_at: float | None = None
         self.consecutive_failures = 0
         self.thread: threading.Thread | None = None
+        self.backup_error: str | None = None
+        self.generation = 0          # her tamamlanan taramada artar (API önbelleği bunu anahtar olarak kullanır)
 
     # -- durum --
     def status(self) -> dict:
@@ -108,6 +110,7 @@ class Scanner:
         finally:
             self.running, self.current = False, None
             self.last_finished = time.time()
+            self.generation += 1
             self._lock.release()
 
     def trigger(self) -> bool:
@@ -128,6 +131,7 @@ class Scanner:
                     # Hiçbir kaynak çalışmadıysa (ör. ağ yok) bu da başarısız tur sayılır
                     raise RuntimeError("tüm kaynaklar hata verdi: " + (ran[0].get("error") or "")[:200])
                 self.consecutive_failures = 0
+                self._maybe_backup()
             except Exception as e:  # iş parçacığı asla ölmesin (ör. veritabanı kilitli, disk dolu)
                 log.exception("tarama turu başarısız")
                 self.consecutive_failures += 1
@@ -137,6 +141,16 @@ class Scanner:
             self.next_at = time.time() + wait
             self._wake.wait(wait)
             self._wake.clear()
+
+    def _maybe_backup(self):
+        """Günlük yedek; hatası taramayı durdurmaz, sağlık bilgisinde görünür."""
+        from core import backup
+        try:
+            backup.backup_if_due()
+            self.backup_error = None
+        except Exception as e:
+            log.exception("yedek alınamadı")
+            self.backup_error = f"{type(e).__name__}: {e}"[:300]
 
     def _watchdog(self, exit_fn=os._exit, check_every: float = 60):
         """Bir tarama WATCHDOG_SECONDS'u aşarsa süreci kapatır; Railway (ON_FAILURE) yeniden başlatır.

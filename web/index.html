@@ -47,6 +47,7 @@
   .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
   .brand svg { width: 30px; height: 30px; flex: none; }
   .brand h1 { margin: 0; font-size: 17px; line-height: 1.2; letter-spacing: .01em; }
+  .brand > div { min-width: 0; }
   .brand p { margin: 0; color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .toolbar { margin-left: auto; display: flex; gap: 6px; align-items: center; }
   .toolbar button { height: 32px; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
@@ -262,6 +263,7 @@
   #toast { position: fixed; right: 20px; bottom: 20px; z-index: 60; display: none; max-width: 420px; padding: 10px 16px; font-size: 13px;
     background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 8px; box-shadow: 0 10px 30px #0009; }
 
+  @media (max-width: 1440px) { .brand p { display: none; } }
   @media (max-width: 1180px) {
     .stats-main { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .stats-sub { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -296,6 +298,7 @@
     <div id="scanStatus"><span>Tarama durumu alınıyor…</span></div>
     <button id="scanBtn" class="primary" hidden title="Tüm kaynakları şimdi tara">⟳ Şimdi tara</button>
     <span class="sep"></span>
+    <a class="navlink" href="/istatistik.html" title="Grafikler: yükselmeler, vendor'lar, kaynaklar, exploit hızı">📊 İstatistik</a>
     <a class="navlink" href="/nasil.html" title="Karar mekanizması ve kaynaklar">❓ Nasıl çalışır</a>
     <button id="srcBtn" class="ghost" data-panel="srcPanel" title="Kaynak durumu">📡 Kaynaklar <span class="cnt" id="srcBadge"></span></button>
     <button id="pushBtn" class="ghost" data-panel="pushPanel" title="Tarayıcı bildirimleri">🔔 Bildirimler</button>
@@ -383,6 +386,13 @@
           <label><input type="checkbox" id="trending"> 🔥 Gündemde <span class="sub">(son 48 saat)</span></label>
           <label title="PoC deposu adlarından veya topluluk bildirimlerinden gelen, CVE Program'da kaydı bulunmayan ID'ler (yayınlanmamış veya hatalı)">
             <input type="checkbox" id="include_missing"> 👻 Kaydı olmayan CVE'leri göster</label>
+          <label>KEV yama son tarihi
+            <select id="kev_due"><option value="">hepsi</option><option value="7">7 gün içinde doluyor</option>
+              <option value="14">14 gün içinde doluyor</option><option value="30">30 gün içinde doluyor</option>
+              <option value="overdue">süresi geçmiş</option></select></label>
+          <label title="Yayın tarihinden ilk aktif sömürü kanıtına kadar geçen süre (negatif: yayından önce, 0-day)">Exploit hızı
+            <select id="fast"><option value="">hepsi</option><option value="0">0-day / yayın günü sömürüldü</option>
+              <option value="7">yayından ≤7 günde sömürüldü</option><option value="30">yayından ≤30 günde sömürüldü</option></select></label>
           <label>PoC güveni
             <select id="poc"><option value="">hepsi</option><option value="trusted">✓ güvenilir PoC var</option>
               <option value="suspicious">⚠ şüpheli PoC var</option></select></label>
@@ -397,6 +407,8 @@
         <option value="epss">Sırala: EPSS</option>
         <option value="cvss">Sırala: CVSS</option>
         <option value="trend">Sırala: gündem (24 sa)</option>
+        <option value="kev_due">Sırala: KEV yama son tarihi</option>
+        <option value="speed">Sırala: exploit hızı (en hızlı sömürülen)</option>
       </select>
     </div>
   </section>
@@ -432,10 +444,12 @@
 <script>
 const SRC = { cisa_kev: "KEV", cisa_ssvc: "SSVC", metasploit: "MSF", nuclei: "Nuclei", exploitdb: "EDB", poc_github: "PoC-GH",
   euvd: "EUVD", msrc: "MSRC", vulncheck_kev: "VC-KEV", fortinet: "Fortinet", cisco: "Cisco", paloalto: "PAN",
-  thehackernews: "THN", bleepingcomputer: "Bleeping", circl: "CIRCL", shadowserver: "Shadowserver" };
+  thehackernews: "THN", bleepingcomputer: "Bleeping", circl: "CIRCL", shadowserver: "Shadowserver",
+  zeroday_itw: "P0-ITW", certcc: "CERT/CC", jpcert: "JPCERT" };
 const KIND = { cisa_kev: "active", cisa_ssvc: "active", euvd: "active", msrc: "active", vulncheck_kev: "active",
   fortinet: "active", cisco: "active", paloalto: "active", metasploit: "weaponized", nuclei: "weaponized",
-  exploitdb: "poc", poc_github: "poc", thehackernews: "low", bleepingcomputer: "low", circl: "poc", shadowserver: "active" };
+  exploitdb: "poc", poc_github: "poc", thehackernews: "low", bleepingcomputer: "low", circl: "poc", shadowserver: "active",
+  zeroday_itw: "active", certcc: "active", jpcert: "active" };
 const VERDICT = {
   guvenilir: ["✓ Güvenilir", "b-ok"], belirsiz: ["? Belirsiz", ""], supheli: ["⚠ Şüpheli", "b-warn"],
   kaldirilmis: ["✕ Kaldırılmış", "b-low"],
@@ -460,8 +474,13 @@ const day = s => {
 };
 const fmt = n => Number(n || 0).toLocaleString("tr-TR");
 
+let lastLimitToast = 0;
 async function getJSON(url) {
   const r = await fetch(url);
+  if (r.status === 429 && Date.now() - lastLimitToast > 10000) {
+    lastLimitToast = Date.now();
+    toast(`Çok sık istek; ${r.headers.get("Retry-After") || "birkaç"} sn sonra tekrar deneyin`);
+  }
   if (!r.ok) throw new Error(r.status + " " + url);
   return r.json();
 }
@@ -499,9 +518,10 @@ async function loadStats() {
 
 // ---- Filtre durumu ----
 const BOOL_KEYS = ["ransomware", "trending", "remote_noauth", "automatable", "include_missing"];
+const STR_KEYS = ["q", "vendor", "date_field", "days", "kev", "poc", "kev_due", "fast", "sort"];
 // Tek doğruluk kaynağı: state. Kontroller, URL, aktif filtre çipleri ve preset vurgusu buradan türetilir.
 const DEFAULT_STATE = { levels: [3, 2, 1], q: "", vendor: "", sources: [], date_field: "change", days: "", kev: "",
-  ransomware: false, trending: false, remote_noauth: false, automatable: false, include_missing: false, poc: "", sort: "level" };
+  ransomware: false, trending: false, remote_noauth: false, automatable: false, include_missing: false, poc: "", kev_due: "", fast: "", sort: "level" };
 const PRESETS = [
   { id: "all", label: "↺ Varsayılan", tip: "Tüm exploitable (E1+) zafiyetler, seviyeye göre", set: {} },
   { id: "urgent", label: "🚨 Acil", tip: "Son 7 günde aktif sömürüye (E3) geçenler veya KEV'e eklenenler",
@@ -516,6 +536,8 @@ const PRESETS = [
     set: { levels: [3, 2, 1, 0], trending: true, sort: "trend" } },
   { id: "ransomware", label: "💀 Ransomware", tip: "Ransomware kampanyalarında kullanıldığı bilinenler",
     set: { levels: [3, 2, 1, 0], ransomware: true, sort: "kev" } },
+  { id: "kevdue", label: "⏰ Yama tarihi yaklaşan", tip: "CISA KEV'in belirlediği yama son tarihi 14 gün içinde dolan aktif sömürüler",
+    set: { levels: [3], kev_due: "14", sort: "kev_due" } },
   { id: "suspicious", label: "⚠ Şüpheli PoC", tip: "Zararlı olabilecek PoC deposu bulunanlar (seviyeden bağımsız)",
     set: { levels: [3, 2, 1, 0], poc: "suspicious" } },
 ];
@@ -551,19 +573,19 @@ function paramsToState(p) {
   if (p.get("levels")) st.levels = p.get("levels").split(",").map(Number).filter(x => x >= 0 && x <= 3);
   if (!st.levels.length) st.levels = [...DEFAULT_STATE.levels];
   if (p.get("sources")) st.sources = p.get("sources").split(",").filter(Boolean);
-  for (const k of ["q", "vendor", "date_field", "days", "kev", "poc", "sort"]) if (p.get(k)) st[k] = p.get(k);
+  for (const k of STR_KEYS) if (p.get(k)) st[k] = p.get(k);
   for (const k of BOOL_KEYS) st[k] = ["1", "true"].includes(p.get(k));
   return st;
 }
 
 function syncControls() {
-  for (const k of ["q", "vendor", "date_field", "days", "kev", "poc", "sort"]) document.getElementById(k).value = state[k];
+  for (const k of STR_KEYS) document.getElementById(k).value = state[k];
   for (const k of BOOL_KEYS) document.getElementById(k).checked = state[k];
   document.querySelectorAll("#levelChips button").forEach(b => b.classList.toggle("on", state.levels.includes(+b.dataset.level)));
   document.querySelectorAll("#srcBoxes input").forEach(c => (c.checked = state.sources.includes(c.value)));
   document.getElementById("srcCount").textContent = state.sources.length ? `(${state.sources.length})` : "";
   document.getElementById("srcDD").classList.toggle("has", state.sources.length > 0);
-  const more = BOOL_KEYS.filter(k => state[k]).length + (state.poc ? 1 : 0);
+  const more = BOOL_KEYS.filter(k => state[k]).length + ["poc", "kev_due", "fast"].filter(k => state[k]).length;
   document.getElementById("moreCount").textContent = more ? `(${more})` : "";
   document.getElementById("moreDD").classList.toggle("has", more > 0);
   document.getElementById("date_field").disabled = !state.days;
@@ -614,6 +636,27 @@ function renderActive(d) {
 }
 
 const KIND_ORDER = { active: 0, weaponized: 1, poc: 2, low: 3 };
+// Tarih farkı (gün): b - a; 'YYYY-MM-DD' veya ISO
+const dayDiff = (a, b) => Math.round((Date.parse(String(b).slice(0, 10)) - Date.parse(String(a).slice(0, 10))) / 864e5);
+const todayIso = () => new Date().toISOString().slice(0, 10);
+// KEV yama son tarihine kalan gün (negatif: geçti)
+const dueIn = v => v.kev_due ? dayDiff(todayIso(), v.kev_due) : null;
+function dueBadge(v) {
+  const d = dueIn(v);
+  if (d == null || d > 7 || d < -30) return "";   // eski KEV kayıtlarının çoğunun süresi geçmiştir; yalnızca yakın olanlar
+  return d < 0 ? `<span class="badge b-active" title="CISA KEV yama son tarihi ${esc(day(v.kev_due))}">⏰ yama süresi ${-d} gün önce doldu</span>`
+    : `<span class="badge b-warn" title="CISA KEV yama son tarihi ${esc(day(v.kev_due))}">⏰ ${d === 0 ? "yama için bugün son gün" : `yama için ${d} gün`}</span>`;
+}
+function speedText(v) {
+  if (!v.published) return "";
+  const pub = v.published, part = (label, at) => {
+    if (!at) return null;
+    const d = dayDiff(pub, at);
+    return `${label}: <b>${d < 0 ? `yayından ${-d} gün önce (0-day)` : d === 0 ? "aynı gün" : d + " gün"}</b>`;
+  };
+  return [part("ilk public exploit", v.first_poc_at), part("ilk silah", v.first_weapon_at),
+          part("ilk sömürü", v.first_active_at)].filter(Boolean).join(" · ");
+}
 function rowHtml(v) {
   const ev = Object.entries(v.evidence)
     .sort((a, b) => (KIND_ORDER[KIND[a[0]]] ?? 2) - (KIND_ORDER[KIND[b[0]]] ?? 2) || b[1] - a[1])
@@ -626,6 +669,7 @@ function rowHtml(v) {
     bad && `<span class="badge b-warn" title="Şüpheli veya kaldırılmış PoC deposu">⚠ şüpheli PoC ×${bad}</span>`,
     v.poc_trust.guvenilir && `<span class="badge b-ok">✓ güvenilir PoC ×${v.poc_trust.guvenilir}</span>`,
     v.ssvc_automatable === "yes" && '<span class="badge" title="SSVC: otomatize edilebilir">🤖 otomatize</span>',
+    dueBadge(v),
   ].filter(Boolean).join("");
   const prod = [v.vendor, v.product].filter(Boolean).join(" · ");
   const [pd, pt] = day(v.published).split(" ");
@@ -701,12 +745,13 @@ async function openDetail(cve) {
       <div class="facts">
         <div class="fact"><small>EPSS</small><b>${pct(v.epss)}</b><div class="sub">${v.epss_pct != null ? "yüzdelik " + pct(v.epss_pct) : "&nbsp;"}</div></div>
         <div class="fact"><small>CVSS</small><b><span class="cvss ${sev(v.cvss)}">${v.cvss ?? "–"}</span></b></div>
-        <div class="fact"><small>KEV</small><b>${esc(v.kev_date ? day(v.kev_date) : "–")}</b>${v.ransomware ? '<div><span class="badge b-ransom">Ransomware</span></div>' : ""}</div>
+        <div class="fact"><small>KEV</small><b>${esc(v.kev_date ? day(v.kev_date) : "–")}</b>${v.kev_due ? `<div class="sub" title="CISA'nın federal kurumlara verdiği yama son tarihi">yama son tarihi ${esc(day(v.kev_due))} · ${dueIn(v) < 0 ? `${-dueIn(v)} gün geçti` : dueIn(v) === 0 ? "bugün son gün" : `${dueIn(v)} gün kaldı`}</div>` : ""}${v.ransomware ? '<div><span class="badge b-ransom">Ransomware</span></div>' : ""}</div>
         <div class="fact"><small>Yayın</small><b>${esc(day(v.published).split(" ")[0])}</b></div>
       </div>
       <dl>
         <dt>Ürün</dt><dd>${esc([v.vendor, v.product].filter(Boolean).join(" · ") || "–")}</dd>
         <dt>CVSS vektörü</dt><dd class="mono sub">${esc(v.cvss_vector || "–")}</dd>
+        <dt>Exploit hızı</dt><dd>${speedText(v) || '<span class="sub">tarih bilgisi yok (ilk taramada gelen kanıtların gerçek tarihi bilinmeyebilir)</span>'}</dd>
         <dt>SSVC</dt><dd>Exploitation: ${esc(v.ssvc_exploitation || "–")} · Automatable: ${esc(v.ssvc_automatable || "–")} · Impact: ${esc(v.ssvc_impact || "–")}</dd>
       </dl>
       <h3>Neden exploitable? (kanıtlar) · <a href="/nasil.html?cve=${encodeURIComponent(v.cve_id)}#inceleyici" style="text-transform:none;letter-spacing:0">Bu karar nasıl verildi? →</a></h3><ul class="lst">${ev || "<li class='sub'>Kanıt yok</li>"}</ul>
@@ -786,7 +831,7 @@ document.getElementById("vendor").addEventListener("input", e => {
   }, 250);
 });
 document.getElementById("vendor").addEventListener("change", e => patch({ vendor: e.target.value.trim() }));
-for (const k of ["date_field", "days", "kev", "poc", "sort"]) {
+for (const k of ["date_field", "days", "kev", "poc", "kev_due", "fast", "sort"]) {
   document.getElementById(k).addEventListener("change", e => patch({ [k]: e.target.value }));
 }
 for (const k of BOOL_KEYS) {

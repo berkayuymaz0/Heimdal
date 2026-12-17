@@ -14,6 +14,7 @@ Herkese açık mod (HEIMDAL_PUBLIC=1; Railway'de varsayılan olarak açık):
 import json
 import logging
 import os
+import re
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -22,7 +23,7 @@ import ipaddress
 
 import requests
 from fastapi import Body, FastAPI, HTTPException, Query, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from collectors import ALL
@@ -31,6 +32,7 @@ from core.exploitability import LEVEL_LABEL
 from core.scanner import Scanner
 
 from . import filters
+from .guard import RateLimiter, ResponseCache, client_ip
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 WEB = Path(__file__).resolve().parent.parent / "web"
@@ -60,6 +62,42 @@ if PUBLIC:
     app = FastAPI(title="Heimdal", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 else:
     app = FastAPI(title="Heimdal", lifespan=lifespan)
+
+
+# ---------------- Hız sınırı ve önbellek ----------------
+limiter = RateLimiter(int(os.environ.get("HEIMDAL_RATE_LIMIT", "120")), window=60)
+cache = ResponseCache(ttl=60, max_items=500)
+CACHED_PATHS = {"/api/vulns", "/api/stats", "/api/stats/series", "/api/facets/vendors", "/api/sources"}
+
+
+@app.middleware("http")
+async def guard(request: Request, call_next):
+    path = request.url.path
+    if path.startswith("/api/") and path != "/api/health" and limiter.limit:
+        ok, remaining, retry = limiter.hit(client_ip(request, trust_proxy=PUBLIC))
+        if not ok:
+            return JSONResponse({"detail": "Çok sık istek; birkaç saniye sonra tekrar deneyin"}, 429,
+                                headers={"Retry-After": str(retry), "X-RateLimit-Remaining": "0"})
+    else:
+        remaining = None
+    cacheable = request.method == "GET" and (path in CACHED_PATHS or path.startswith("/api/vulns/"))
+    key = (path, request.url.query, scanner.generation)
+    if cacheable:
+        hit = cache.get(key)
+        if hit is not None:
+            resp = Response(content=hit, media_type="application/json", headers={"X-Cache": "HIT"})
+        else:
+            resp = await call_next(request)
+            if resp.status_code == 200:
+                body = b"".join([chunk async for chunk in resp.body_iterator])
+                cache.put(key, body)
+                resp = Response(content=body, status_code=200, media_type="application/json",
+                                headers={"X-Cache": "MISS"})
+    else:
+        resp = await call_next(request)
+    if remaining is not None:
+        resp.headers["X-RateLimit-Remaining"] = str(remaining)
+    return resp
 
 
 @app.get("/api/config")
@@ -98,6 +136,94 @@ def stats():
     }
 
 
+SPEED_BUCKETS = [("yayından önce", None, -1), ("0–7 gün", 0, 7), ("8–30 gün", 8, 30), ("31–90 gün", 31, 90),
+                 ("91–365 gün", 91, 365), ("1 yıldan fazla", 366, None)]
+
+
+def _speed_buckets(conn, col: str) -> list[dict]:
+    """Yayından ilk kanıta geçen gün sayısının dağılımı. 0-day: kanıt yayından önce."""
+    expr = f"CAST(julianday({col}) - julianday(substr(published, 1, 10)) AS INTEGER)"
+    rows = conn.execute(f"SELECT {expr} d FROM vulns WHERE {col} IS NOT NULL AND published IS NOT NULL"
+                        " AND COALESCE(record_status, '') != 'missing'").fetchall()
+    out = []
+    for label, lo, hi in SPEED_BUCKETS:
+        n = sum(1 for (d,) in rows if (lo is None or d >= lo) and (hi is None or d <= hi))
+        out.append({"label": label, "count": n})
+    return out
+
+
+VENDOR_PLACEHOLDERS = {"n/a", "na", "unknown", "-", "none", "unspecified", "not specified"}
+VENDOR_SUFFIX = re.compile(r"[,\s]+(?:corporation|corp\.?|inc\.?|incorporated|ltd\.?|llc|co\.?|gmbh|software foundation)$", re.I)
+
+
+def _merge_vendors(rows) -> list[dict]:
+    """Aynı vendor'ın yazım farklarını birleştirir ("Microsoft Corporation" = "Microsoft"); yer tutucuları atar.
+    Radar bağlantısı için en çok kaydı olan yazım (vendor) döner."""
+    groups: dict[str, dict] = {}
+    for vendor, n in rows:
+        v = vendor.strip()
+        if v.lower() in VENDOR_PLACEHOLDERS:
+            continue
+        key = VENDOR_SUFFIX.sub("", v).strip().lower()
+        g = groups.setdefault(key, {"vendor": v, "count": 0, "best": 0})
+        g["count"] += n
+        if n > g["best"]:
+            g["vendor"], g["best"] = v, n
+    return [{"vendor": g["vendor"], "count": g["count"]}
+            for g in sorted(groups.values(), key=lambda g: -g["count"])]
+
+
+@app.get("/api/stats/series")
+def stats_series(days: int = Query(90, ge=7, le=365)):
+    """İstatistik sayfası verisi."""
+    conn = db.connect()
+    since = _since(days * 24)
+    try:
+        ups = conn.execute(
+            "SELECT substr(at, 1, 10) d, new_level, COUNT(DISTINCT cve_id) FROM events WHERE kind = 'level'"
+            " AND at >= ? GROUP BY d, new_level", (since,)).fetchall()
+        kev = conn.execute("SELECT kev_date, COUNT(*) FROM vulns WHERE kev_date >= ? GROUP BY kev_date",
+                           (since[:10],)).fetchall()
+        vendor_rows = conn.execute(
+            "SELECT vendor, COUNT(*) n FROM vulns WHERE e_level = 3 AND vendor IS NOT NULL AND vendor != ''"
+            " GROUP BY vendor").fetchall()
+        src = conn.execute(
+            "SELECT source, kind, COUNT(DISTINCT cve_id) FROM evidence WHERE confidence = 'high'"
+            " GROUP BY source, kind").fetchall()
+        # Tek başına belirleyici: o CVE'nin bu seviyedeki tek yüksek güvenli kaynağı
+        sole = conn.execute(
+            "SELECT source, COUNT(*) FROM (SELECT e.cve_id, MIN(e.source) source FROM evidence e"
+            " JOIN vulns v ON v.cve_id = e.cve_id AND v.e_level = 3"
+            " WHERE e.confidence = 'high' AND e.kind = 'active' GROUP BY e.cve_id"
+            " HAVING COUNT(DISTINCT e.source) = 1) GROUP BY source").fetchall()
+        trending = conn.execute(
+            "SELECT cve_id, e_level, title, vendor, product, seen_24h, seen_7d FROM vulns WHERE seen_7d > 0"
+            " ORDER BY seen_7d DESC, seen_24h DESC LIMIT 10").fetchall()
+        speed = {"poc": _speed_buckets(conn, "first_poc_at"), "active": _speed_buckets(conn, "first_active_at")}
+    finally:
+        conn.close()
+    sources: dict[str, dict] = {}
+    for source, kind, n in src:
+        sources.setdefault(source, {"source": source, "active": 0, "weaponized": 0, "poc": 0, "sole_active": 0})
+        sources[source][kind] = n
+    for source, n in sole:
+        sources.setdefault(source, {"source": source, "active": 0, "weaponized": 0, "poc": 0, "sole_active": 0})
+        sources[source]["sole_active"] = n
+    daily: dict[str, dict] = {}
+    for d, lvl, n in ups:
+        daily.setdefault(d, {"date": d, "1": 0, "2": 0, "3": 0, "kev": 0})[str(lvl)] = n
+    for d, n in kev:
+        daily.setdefault(d, {"date": d, "1": 0, "2": 0, "3": 0, "kev": 0})["kev"] = n
+    return {
+        "days": days, "since": since[:10],
+        "daily": sorted(daily.values(), key=lambda x: x["date"]),
+        "vendors": _merge_vendors(vendor_rows)[:15],
+        "sources": sorted(sources.values(), key=lambda x: -(x["active"] + x["weaponized"] + x["poc"])),
+        "speed": speed,
+        "trending": [dict(r) for r in trending],
+    }
+
+
 def _pairs(s: str | None) -> dict[str, int]:
     return {k: int(n) for k, n in (p.rsplit(":", 1) for p in (s or "").split(",") if p)}
 
@@ -120,7 +246,7 @@ def vulns(request: Request, limit: int = Query(50, ge=1, le=500), offset: int = 
     rows = conn.execute(
         f"""SELECT v.cve_id, v.title, v.vendor, v.product, v.cvss, v.cvss_vector, v.epss, v.epss_pct, v.published,
                    v.e_level, v.e_changed_at, v.kev_date, v.ransomware, v.ssvc_exploitation, v.ssvc_automatable,
-                   v.seen_24h, v.seen_7d, v.trending_at, v.record_status,
+                   v.seen_24h, v.seen_7d, v.trending_at, v.record_status, v.kev_due, v.first_poc_at, v.first_weapon_at, v.first_active_at,
                    {filters.LAST_CHANGE} AS last_change,
                    (SELECT GROUP_CONCAT(source || ':' || n) FROM
                        (SELECT source, COUNT(*) n FROM evidence e WHERE e.cve_id = v.cve_id GROUP BY source)) AS ev,
@@ -230,6 +356,16 @@ def scan_status():
     return s
 
 
+def _last_backup_info() -> dict | None:
+    from core import backup
+    b = backup.last_backup()
+    if not b:
+        return None
+    st = b.stat()
+    return {"file": b.name, "at": datetime.fromtimestamp(st.st_mtime, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "mb": round(st.st_size / 1e6, 1)}
+
+
 @app.get("/api/health")
 def health():
     """Sağlık: API ve veritabanı yanıt veriyor mu, tarama motoru çalışıyor mu. Sorun varsa 503."""
@@ -244,7 +380,8 @@ def health():
     st = scanner.status()
     body = {"ok": not problems, "problems": problems, "scanner": engine, "running": st["running"],
             "running_minutes": round(scanner.running_seconds() / 60, 1), "last_finished": st["last_finished"] or last_ok,
-            "consecutive_failures": st["consecutive_failures"], "last_error": st["last_error"]}
+            "consecutive_failures": st["consecutive_failures"], "last_error": st["last_error"],
+            "last_backup": _last_backup_info(), "backup_error": scanner.backup_error}
     return JSONResponse(body, 200 if not problems else 503)
 
 

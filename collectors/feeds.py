@@ -4,23 +4,46 @@ Her RSS öğesi (guid + sürüm/tarih) bir kez işlenir. Vendor bültenleri içi
 makine okunur detayı (CSAF / CVE JSON) çekilir ve resmi exploitation ifadesi sınıflanır.
 Vendor ifadeleri yüksek güvenli, haber çıkarımları düşük güvenlidir (seviyeyi yükseltmez).
 """
+import re
 import xml.etree.ElementTree as ET
 
 from core import db, http
-from core.textclass import classify, strip_html
+from core.textclass import classify, classify_per_cve, strip_html
 from .base import CVE_RE, Collector, norm_cve
 
 
+def _split(tag: str) -> tuple[str, str]:
+    return (tag[1:].split("}")[0], tag.split("}")[-1]) if tag.startswith("{") else ("", tag)
+
+
 def rss_items(xml_bytes: bytes) -> list[dict]:
+    """RSS 2.0, RSS 1.0 (RDF; ör. JPCERT) ve Atom (ör. CERT/CC) öğelerini düz sözlüklere çevirir.
+
+    Öğeyle aynı ad alanındaki alanlar düz adıyla, başka ad alanındaki `link` alanları "ad_alanı|link"
+    anahtarıyla yazılır (ör. Fortinet'in csaf:link'i). Atom'da link href özniteliğinden, açıklama
+    summary/content'ten, guid id'den alınır.
+    """
     root = ET.fromstring(xml_bytes)
     out = []
-    for it in root.iter("item"):
+    for it in root.iter():
+        item_ns, name = _split(it.tag)
+        if name not in ("item", "entry"):
+            continue
         d = {}
         for c in it:
-            tag = c.tag.split("}")[-1] if c.tag.startswith("{") else c.tag
-            ns = c.tag[1:].split("}")[0] if c.tag.startswith("{") else ""
-            key = f"{ns}|{tag}" if ns and tag in ("link",) else tag
-            d.setdefault(key, (c.text or "").strip())
+            ns, tag = _split(c.tag)
+            key = f"{ns}|{tag}" if ns and ns != item_ns and tag == "link" else tag
+            val = (c.text or "").strip()
+            if tag == "link" and not val and c.get("href") and c.get("rel", "alternate") == "alternate":
+                val = c.get("href")
+            if val:
+                d.setdefault(key, val)
+        if name == "entry":
+            d.setdefault("guid", d.get("id", ""))
+            d.setdefault("description", d.get("summary") or d.get("content", ""))
+            d.setdefault("pubDate", d.get("updated") or d.get("published", ""))
+        elif "date" in d:   # RDF: dc:date
+            d.setdefault("pubDate", d["date"])
         out.append(d)
     return out
 
@@ -47,11 +70,14 @@ class FeedCollector(Collector):
                 continue
             cves, kind, snippet, url = self.process(item)
             self._done.append(key)
+            # process() CVE başına sonuç da döndürebilir: kind = {cve: (kind, snippet)}
+            per = kind if isinstance(kind, dict) else {c: (kind, snippet) for c in cves}
             for cve in cves:
                 self._mentions.setdefault(cve, item.get("title"))
-                if kind:
-                    yield {"cve": cve, "kind": kind, "url": url,
-                           "detail": f"{item.get('title', '')[:160]} — “{snippet}”"}
+                k, snip = per.get(cve, (None, None))
+                if k:
+                    yield {"cve": cve, "kind": k, "url": url,
+                           "detail": f"{item.get('title', '')[:160]} — “{snip}”"}
 
     def after_sync(self, conn, records):
         ts = db.now()
@@ -172,3 +198,39 @@ class BleepingComputerCollector(NewsCollector):
     name = "bleepingcomputer"
     label = "BleepingComputer"
     feed_url = "https://www.bleepingcomputer.com/feed/"
+
+
+# ---------------- Ulusal CERT'ler (yüksek güven) ----------------
+
+class CertCcCollector(FeedCollector):
+    """CERT/CC Vulnerability Notes (Atom). Notun kendi metnindeki sömürü ifadesi sınıflanır."""
+    name = "certcc"
+    label = "CERT/CC Vulnerability Notes"
+    interval_minutes = 60
+    feed_url = "https://www.kb.cert.org/vulfeed"
+
+    def process(self, item):
+        raw = f"{item.get('title', '')}. {item.get('summary', '')} {item.get('content', '')}"
+        text = strip_html(raw)
+        cves = {norm_cve(c) for c in CVE_RE.findall(text)}
+        return cves, classify_per_cve(text, cves), None, item.get("link", "")
+
+
+class JpcertCollector(FeedCollector):
+    """JPCERT/CC güvenlik uyarıları (RSS 1.0). Beslemede yalnızca başlık olduğu için uyarı sayfası okunur."""
+    name = "jpcert"
+    label = "JPCERT/CC"
+    interval_minutes = 60
+    feed_url = "https://www.jpcert.or.jp/english/rss/jpcert-en.rdf"
+
+    def process(self, item):
+        url = item.get("link", "")
+        if not url.startswith("https://www.jpcert.or.jp/"):
+            return set(), None, None, url
+        page = http.get(url, timeout=60).content.decode("utf-8", "replace")
+        text = strip_html(page)
+        # Sayfa altındaki menü ve diğer uyarı başlıkları sınıflamaya karışmasın
+        m = re.search(r"(?:&lt;&lt;|<<)\s*Previous", text)
+        text = text[:m.start()] if m else text
+        cves = {norm_cve(c) for c in CVE_RE.findall(f"{item.get('title', '')} {text}")}
+        return cves, classify_per_cve(text, cves), None, url

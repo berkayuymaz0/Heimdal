@@ -27,7 +27,11 @@ SORTS = {
     "epss": "v.epss DESC NULLS LAST",
     "cvss": "v.cvss DESC NULLS LAST",
     "trend": "v.seen_24h DESC, v.seen_7d DESC, v.e_level DESC",
+    "kev_due": "v.kev_due ASC NULLS LAST, v.e_level DESC",
+    "speed": "(julianday(v.first_active_at) - julianday(substr(v.published, 1, 10))) ASC NULLS LAST, v.e_level DESC",
 }
+# Yayından ilk sömürü kanıtına geçen gün (negatif: yayından önce sömürülmüş, yani 0-day)
+DAYS_TO_ACTIVE = "(julianday(v.first_active_at) - julianday(substr(v.published, 1, 10)))"
 
 
 def _since(hours: float, now: datetime | None = None) -> str:
@@ -58,6 +62,8 @@ class Filters:
     automatable: bool = False
     poc: str | None = None             # trusted | suspicious | None
     include_missing: bool = False      # CVE Program'da kaydı olmayan (hatalı/yayınlanmamış) ID'ler
+    kev_due: str | None = None         # "N" (N gün içinde dolan) | "overdue" | None
+    fast: int | None = None            # yayından sonraki N gün içinde sömürü kanıtı
     sort: str = "level"
     applied: list[dict] = field(default_factory=list)
 
@@ -105,6 +111,16 @@ def parse(params: dict) -> Filters:
         raise ValueError("poc 'trusted' veya 'suspicious' olmalı")
     f.poc = poc
     f.include_missing = _flag(params.get("include_missing"))
+    kd = (params.get("kev_due") or "").strip() or None
+    if kd is not None and kd != "overdue":
+        if not kd.isdigit() or not 1 <= int(kd) <= 365:
+            raise ValueError("kev_due 1-365 arası gün sayısı veya 'overdue' olmalı")
+    f.kev_due = kd
+    if params.get("fast") not in (None, ""):
+        fa = str(params["fast"])
+        if not fa.isdigit() or not 0 <= int(fa) <= 365:
+            raise ValueError("fast 0-365 arası gün sayısı olmalı")
+        f.fast = int(fa)
     sort = params.get("sort") or "level"
     if sort == "newest":                                     # eski ad
         sort = "published"
@@ -172,6 +188,19 @@ def build(f: Filters, include_levels: bool = True, now: datetime | None = None) 
     elif f.kev == "no":
         where.append("v.kev_date IS NULL")
         applied.append({"key": "kev", "label": "KEV'de değil"})
+    if f.kev_due == "overdue":
+        where.append("v.kev_due < ?")
+        args.append((now or datetime.now(timezone.utc)).strftime("%Y-%m-%d"))
+        applied.append({"key": "kev_due", "label": "KEV yama süresi geçmiş"})
+    elif f.kev_due:
+        today = now or datetime.now(timezone.utc)
+        where.append("v.kev_due >= ? AND v.kev_due <= ?")
+        args += [today.strftime("%Y-%m-%d"), (today + timedelta(days=int(f.kev_due))).strftime("%Y-%m-%d")]
+        applied.append({"key": "kev_due", "label": f"KEV yama son tarihi {f.kev_due} gün içinde"})
+    if f.fast is not None:
+        where.append(f"{DAYS_TO_ACTIVE} <= ?")
+        args.append(f.fast)
+        applied.append({"key": "fast", "label": f"Yayından ≤{f.fast} günde sömürüldü"})
     if f.ransomware:
         where.append("v.ransomware = 1")
         applied.append({"key": "ransomware", "label": "Ransomware"})
