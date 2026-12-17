@@ -8,6 +8,14 @@ from core.http import NotModified
 
 log = logging.getLogger("heimdal")
 CVE_RE = re.compile(r"CVE-\d{4}-\d{4,}", re.I)
+# Tam liste kaynağında bir turda bundan fazlası kaybolursa liste eksik gelmiş sayılır ve silme yapılmaz.
+# (Yarım dosya binlerce kanıtı silip ertesi tur geri eklenince sahte "seviye yükseldi" bildirimi yağardı.)
+SNAPSHOT_MAX_DELETE_ABS = 50
+SNAPSHOT_MAX_DELETE_RATIO = 0.20
+
+
+def deletion_allowed(gone: int, existing: int) -> bool:
+    return gone <= max(SNAPSHOT_MAX_DELETE_ABS, existing * SNAPSHOT_MAX_DELETE_RATIO)
 
 
 def http_get(url: str, **kw):
@@ -76,13 +84,20 @@ class Collector:
             if db.add_evidence(conn, cve, self.name, kind, url, detail, r.get("confidence", self.confidence)):
                 new += 1
                 touched.add(cve)
+        status, note = "ok", ""
         if self.snapshot and records:
-            touched |= db.remove_evidence_source(conn, self.name, keep)
+            gone, existing = db.missing_evidence(conn, self.name, keep)
+            if deletion_allowed(len(gone), existing):
+                touched |= db.remove_evidence_source(conn, self.name, keep, gone)
+            else:
+                status = "warn"
+                note = f" · {len(gone)}/{existing} kayıt kaynaktan kayboldu, liste eksik olabilir: silme atlandı"
+                log.warning("%s: %d/%d kayıt kayboldu, snapshot silmesi atlandı", self.name, len(gone), existing)
         touched |= self.after_sync(conn, records)
         # İlk çalıştırmada (bootstrap) geçmiş kayıtlar için bildirim olayı üretme
         events = recompute(conn, touched, emit_events=not first_run)
         http.save_validators(conn, self._pending)
-        db.set_source_state(conn, self.name, "ok", count=len(records), message=f"+{new} yeni evidence")
+        db.set_source_state(conn, self.name, status, count=len(records), message=f"+{new} yeni evidence{note}")
         conn.commit()
         log.info("%s: %d kayıt, %d yeni evidence, %d olay", self.name, len(records), new, events)
-        return {"source": self.name, "status": "ok", "records": len(records), "new": new, "events": events}
+        return {"source": self.name, "status": status, "records": len(records), "new": new, "events": events}

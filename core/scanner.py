@@ -14,6 +14,9 @@ from core import db
 
 log = logging.getLogger("heimdal")
 SCAN_INTERVAL = int(os.environ.get("HEIMDAL_SCAN_INTERVAL", "300"))
+STALL_SECONDS = int(os.environ.get("HEIMDAL_STALL_MINUTES", "60")) * 60       # sağlık: tarama takıldı sayılır
+WATCHDOG_SECONDS = int(os.environ.get("HEIMDAL_WATCHDOG_MINUTES", "90")) * 60  # süreç kapatılıp yeniden başlatılır
+MAX_BACKOFF = 1800
 
 
 def _iso(ts: float | None) -> str | None:
@@ -35,6 +38,10 @@ class Scanner:
         self.next_at: float | None = None
         self.last_results: list[dict] = []
         self.last_trigger: str | None = None
+        self.last_error: str | None = None
+        self.last_error_at: float | None = None
+        self.consecutive_failures = 0
+        self.thread: threading.Thread | None = None
 
     # -- durum --
     def status(self) -> dict:
@@ -42,8 +49,24 @@ class Scanner:
             "running": self.running, "current": self.current, "trigger": self.last_trigger,
             "last_started": _iso(self.last_started), "last_finished": _iso(self.last_finished),
             "next_at": _iso(self.next_at), "interval_seconds": self.interval,
-            "results": self.last_results,
+            "results": self.last_results, "last_error": self.last_error, "last_error_at": _iso(self.last_error_at),
+            "consecutive_failures": self.consecutive_failures,
+            "thread_alive": bool(self.thread and self.thread.is_alive()),
         }
+
+    def running_seconds(self) -> float:
+        return time.time() - self.last_started if self.running and self.last_started else 0.0
+
+    def health(self) -> tuple[bool, list[str]]:
+        """(sağlıklı mı, sorunlar). Arka plan motoru kapalıysa (HEIMDAL_SCANNER=0) yalnızca API kontrol edilir."""
+        problems = []
+        if self.thread is not None and not self.thread.is_alive() and not self._stop.is_set():
+            problems.append("tarama iş parçacığı durmuş")
+        if self.running_seconds() > STALL_SECONDS:
+            problems.append(f"tarama {int(self.running_seconds() // 60)} dakikadır sürüyor")
+        if self.consecutive_failures >= 3:
+            problems.append(f"art arda {self.consecutive_failures} tarama başarısız: {self.last_error}")
+        return not problems, problems
 
     def _due(self, conn, c) -> bool:
         r = conn.execute("SELECT last_run FROM source_state WHERE source = ?", (c.name,)).fetchone()
@@ -98,13 +121,38 @@ class Scanner:
     def loop(self):
         while not self._stop.is_set():
             force, self._force = self._force, False
-            self.scan(force=force, trigger="manuel" if force else "otomatik")
-            self.next_at = time.time() + self.interval
-            self._wake.wait(self.interval)
+            try:
+                res = self.scan(force=force, trigger="manuel" if force else "otomatik") or []
+                ran = [r for r in res if r.get("source") != "push"]
+                if ran and all(r.get("status") == "error" for r in ran):
+                    # Hiçbir kaynak çalışmadıysa (ör. ağ yok) bu da başarısız tur sayılır
+                    raise RuntimeError("tüm kaynaklar hata verdi: " + (ran[0].get("error") or "")[:200])
+                self.consecutive_failures = 0
+            except Exception as e:  # iş parçacığı asla ölmesin (ör. veritabanı kilitli, disk dolu)
+                log.exception("tarama turu başarısız")
+                self.consecutive_failures += 1
+                self.last_error, self.last_error_at = f"{type(e).__name__}: {e}"[:500], time.time()
+            # Art arda hatalarda bekleme uzar: 5, 10, 20, en fazla 30 dk
+            wait = min(MAX_BACKOFF, self.interval * 2 ** max(0, self.consecutive_failures - 1))
+            self.next_at = time.time() + wait
+            self._wake.wait(wait)
             self._wake.clear()
 
-    def start(self):
-        threading.Thread(target=self.loop, name="heimdal-scanner", daemon=True).start()
+    def _watchdog(self, exit_fn=os._exit, check_every: float = 60):
+        """Bir tarama WATCHDOG_SECONDS'u aşarsa süreci kapatır; Railway (ON_FAILURE) yeniden başlatır.
+        Python iş parçacıkları dışarıdan durdurulamadığı için takılan bir isteği kurtarmanın tek güvenli yolu budur."""
+        while not self._stop.wait(check_every):
+            if self.running_seconds() > WATCHDOG_SECONDS:
+                log.critical("tarama %d dakikadır sürüyor, süreç yeniden başlatılıyor", self.running_seconds() // 60)
+                logging.shutdown()
+                exit_fn(1)
+                return
+
+    def start(self, watchdog: bool = True):
+        self.thread = threading.Thread(target=self.loop, name="heimdal-scanner", daemon=True)
+        self.thread.start()
+        if watchdog:
+            threading.Thread(target=self._watchdog, name="heimdal-watchdog", daemon=True).start()
 
     def stop(self):
         self._stop.set()

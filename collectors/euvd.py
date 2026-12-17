@@ -11,9 +11,10 @@ class EuvdCollector(Collector):
     interval_minutes = 30  # tam liste ~20 sayfa, API ETag desteklemiyor
 
     def collect(self):
-        page, seen = 0, 0
+        page, seen, total = 0, 0, None
         while page <= 100:
             d = http.get(SEARCH.format(page=page)).json()
+            total = d.get("total", total)
             items = d.get("items") or []
             for it in items:
                 for cve in CVE_RE.findall(it.get("aliases") or ""):
@@ -24,5 +25,8 @@ class EuvdCollector(Collector):
                     }
             seen += len(items)
             page += 1
-            if not items or seen >= d.get("total", 0):
+            if not items or seen >= (total or 0):
                 break
+        # Eksik liste ile snapshot temizliği yapılmasın: tüm katalog alınamadıysa hata ver
+        if total and seen < int(total):
+            raise RuntimeError(f"EUVD eksik alındı: {seen}/{total} kayıt")

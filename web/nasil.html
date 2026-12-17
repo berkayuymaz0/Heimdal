@@ -137,6 +137,7 @@
     .rung { grid-template-columns: 50px 1fr; } .rung .sub { grid-column: 1 / -1; }
     .brand p { display: none; }
   }
+  .st-warn { color: var(--e1); }
 </style>
 </head>
 <body>
@@ -257,7 +258,7 @@
       <p class="lead">Her kaynak belirli bir kanıt türü üretir. Tablodaki durum ve kayıt sayıları canlıdır.</p>
       <div class="card tablecard">
         <table>
-          <thead><tr><th>Kaynak</th><th>Ürettiği kanıt</th><th>Güven</th><th>Sıklık</th><th>Durum</th><th class="num">Kayıt</th></tr></thead>
+          <thead><tr><th>Kaynak</th><th>Ürettiği kanıt</th><th>Güven</th><th>Sıklık</th><th>Durum</th><th class="num">Kanıt</th></tr></thead>
           <tbody id="srcRows"><tr><td colspan="6" class="sub">Yükleniyor…</td></tr></tbody>
         </table>
       </div>
@@ -282,7 +283,8 @@
       <ul class="plain">
         <li>Tarayıcı her <b>5 dakikada</b> bir uyanır. Her kaynağın kendi en kısa aralığı vardır (ör. EUVD ve MSRC 30 dk, EPSS ve VulnCheck 60 dk); süresi dolmamış kaynak o turda atlanır.</li>
         <li><b>Koşullu istek:</b> Sunucu <code>ETag</code>/<code>Last-Modified</code> destekliyorsa dosya değişmediğinde hiç indirilmez.</li>
-        <li><b>Tam liste kaynakları</b> (KEV, Metasploit, Nuclei…) her seferinde tüm listeyi verir; listeden çıkan kayıtların kanıtı silinir. Liste eksik gelirse (ör. sayfalama yarıda kesilirse) hiçbir şey silinmez.</li>
+        <li><b>Tam liste kaynakları</b> (KEV, Metasploit, Nuclei…) her seferinde tüm listeyi verir; listeden çıkan kayıtların kanıtı silinir. Liste eksik gelirse (ör. sayfalama yarıda kesilirse) hiçbir şey silinmez. Ek güvenlik: bir turda kayıtların %20'sinden (en az 50) fazlası birden kaybolursa liste bozuk sayılır, silme atlanır ve kaynak "uyarı" durumuna geçer. Böylece yarım bir dosya seviyeleri düşürüp ertesi tur sahte "yükseldi" bildirimi üretemez.</li>
+        <li><b>Kendini toparlama:</b> Bir tarama turu hata verirse motor durmaz; art arda hatalarda bekleme 5'ten 30 dakikaya kadar uzar. Bir tarama 90 dakikayı aşarsa süreç yeniden başlatılır. Durum <code>/api/health</code> adresinden izlenebilir.</li>
         <li><b>İlk çalıştırma sessizdir:</b> Bir kaynak ilk kez başarıyla çalıştığında binlerce eski kaydı "yeni yükselme" sayıp bildirim yağdırmaz. Olaylar ancak sonraki çalışmalarda gerçekten yeni olan kanıtlardan doğar.</li>
         <li>Bir kaynak hata verirse yalnızca o kaynağın değişiklikleri geri alınır; diğerleri etkilenmez. Hata, üst bardaki <b>📡 Kaynaklar</b> rozetinde görünür.</li>
         <li><b>⟳ Şimdi tara</b> tüm kaynakları aralıklarını beklemeden çalıştırır. Yalnızca yerel kurulumda vardır; herkese açık sunucuda tarama sadece otomatik yapılır.</li>
@@ -355,6 +357,7 @@
     <section id="sinirlar">
       <h2>Sınırlar</h2>
       <ul class="plain">
+        <li><b>Kaydı olmayan ID'ler.</b> PoC deposu adlarından veya topluluk bildirimlerinden bazen CVE Program'da hiç kaydı olmayan (yayınlanmamış veya hatalı) ID'ler gelir. Bunlar 👻 ile işaretlenir, varsayılan listede gizlenir ve haftada bir yeniden kontrol edilir.</li>
         <li><b>Görmediğini bilemez.</b> Kanıtı hiçbir kaynakta yayımlanmamış bir sömürü E0 kalır. E0 "güvenli" anlamına gelmez.</li>
         <li><b>Kaynak gecikmesi.</b> Resmi kataloglar sömürüyü genellikle gerçekleştikten sonra kaydeder; bu yüzden düşük güvenli haber ve gündem sinyalleri de gösterilir.</li>
         <li><b>Metin sınıflandırma kurallara dayanır.</b> Alışılmadık bir ifade kaçabilir; hatalı eşleşmeler olumsuz cümle süzgecine rağmen nadiren olabilir. Her kanıtın kaynak cümlesi bu yüzden görünürdür.</li>
@@ -407,8 +410,8 @@ async function loadSources() {
     const [kind, conf, note] = ROLE[s.source] || ["–", "–", ""];
     return `<tr><td><b>${esc(s.label)}</b><div class="sub">${esc(note)}</div></td><td>${kind}</td><td>${esc(conf)}</td>
       <td class="sub">${s.interval_minutes} dk</td>
-      <td class="st-${esc(s.status || "")}">${esc({ ok: "çalışıyor", error: "hata", disabled: "kapalı" }[s.status] || "bekliyor")}</td>
-      <td class="num">${s.count != null ? fmt(s.count) : "–"}</td></tr>`;
+      <td class="st-${esc(s.status || "")}">${esc({ ok: "çalışıyor", warn: "uyarı", error: "hata", disabled: "kapalı" }[s.status] || "bekliyor")}</td>
+      <td class="num">${fmt(s.evidence_total)}</td></tr>`;
   }).join("");
 }
 

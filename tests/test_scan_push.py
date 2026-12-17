@@ -49,7 +49,7 @@ def test_dispatch_filters_by_threshold(tmp_path, monkeypatch):
                  " VALUES ('https://push.example/1', 'k', 'a', 3, 'x')")
     sent = []
     monkeypatch.setattr(notifier, "_vapid", lambda: None)
-    monkeypatch.setattr(notifier, "send", lambda conn, s, p: sent.append(p) or True)
+    monkeypatch.setattr(notifier, "_push", lambda s, p: (sent.append(p), (True, None))[1])
     notifier.dispatch(conn)
     assert [p["tag"] for p in sent] == ["CVE-2024-0001"]
 

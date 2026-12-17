@@ -107,6 +107,7 @@ class CveListCollector(Collector):
     label = "CVE Program (cvelistV5)"
     enrich_limit = 1500
     first_run_days = 3
+    missing_recheck_days = 7   # kaydı bulunamayan (rezerve/hatalı) CVE'ler bu sıklıkla yeniden denenir
 
     def _delta_cves(self, conn) -> set[str]:
         state = conn.execute("SELECT last_ok FROM source_state WHERE source=?", (self.name,)).fetchone()
@@ -128,9 +129,12 @@ class CveListCollector(Collector):
             db.set_source_state(conn, self.name, "error", message=str(e)[:500])
             conn.commit()
             return {"source": self.name, "status": "error", "error": str(e)}
+        recheck = (datetime.now(timezone.utc) - timedelta(days=self.missing_recheck_days)).strftime("%Y-%m-%dT%H:%M:%SZ")
         backlog = [r[0] for r in conn.execute(
             "SELECT cve_id FROM vulns WHERE enriched_at IS NULL"
-            " ORDER BY e_level DESC, kev_date DESC, cve_id DESC LIMIT ?", (self.enrich_limit,))]
+            " OR (record_status = 'missing' AND enriched_at < ?)"
+            " ORDER BY enriched_at IS NOT NULL, e_level DESC, kev_date DESC, cve_id DESC LIMIT ?",
+            (recheck, self.enrich_limit))]
         todo = list(dict.fromkeys(list(delta) + backlog))
         ok = failed = 0
         with ThreadPoolExecutor(max_workers=16) as pool:
@@ -139,8 +143,9 @@ class CveListCollector(Collector):
                     conn.commit()  # uzun zenginleştirmede yazma kilidini tutma
                 if rec is None:
                     if err == "404":
-                        # Henüz yayınlanmamış (RESERVED) CVE; yayınlanınca deltaLog'dan tekrar gelir
-                        db.update_vuln(conn, cve, {"enriched_at": db.now()})
+                        # Kaydı yok: henüz yayınlanmamış (RESERVED) ya da hatalı ID. Yayınlanınca deltaLog'dan
+                        # tekrar gelir; ayrıca missing_recheck_days günde bir yeniden denenir.
+                        db.update_vuln(conn, cve, {"enriched_at": db.now(), "record_status": "missing"})
                     else:
                         failed += 1
                     continue
@@ -148,8 +153,10 @@ class CveListCollector(Collector):
                 if p is None:
                     # Reddedilmiş kayıt: tekrar denenmesin
                     db.update_vuln(conn, cve, {"enriched_at": db.now(), "title": "REJECTED"}, only_if_empty=True)
+                    db.update_vuln(conn, cve, {"record_status": "rejected"})
                     continue
                 store_parsed(conn, p)
+                db.update_vuln(conn, cve, {"record_status": "ok"})
                 ok += 1
         events = recompute(conn, todo, emit_events=not first_run)
         msg = f"{len(delta)} delta, {ok} zenginleştirildi, {failed} hata"

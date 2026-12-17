@@ -17,7 +17,8 @@ DATE_LABELS = {"change": "seviye değişimi", "published": "yayın", "kev": "KEV
 LOW_ONLY_SOURCES = {"thehackernews", "bleepingcomputer"}
 TRENDING_HOURS = 48
 
-LAST_CHANGE = "(SELECT MAX(at) FROM events ev WHERE ev.cve_id = v.cve_id AND ev.kind = 'level')"
+# Son seviye yükselmesi: recompute olay yazarken vulns.last_change kolonunu günceller (indeksli)
+LAST_CHANGE = "v.last_change"
 SORTS = {
     "level": f"v.e_level DESC, {LAST_CHANGE} DESC NULLS LAST, COALESCE(v.epss, 0) DESC",
     "changed": f"{LAST_CHANGE} DESC NULLS LAST, v.e_level DESC",
@@ -56,6 +57,7 @@ class Filters:
     remote_noauth: bool = False
     automatable: bool = False
     poc: str | None = None             # trusted | suspicious | None
+    include_missing: bool = False      # CVE Program'da kaydı olmayan (hatalı/yayınlanmamış) ID'ler
     sort: str = "level"
     applied: list[dict] = field(default_factory=list)
 
@@ -102,6 +104,7 @@ def parse(params: dict) -> Filters:
     if poc not in (None, "trusted", "suspicious"):
         raise ValueError("poc 'trusted' veya 'suspicious' olmalı")
     f.poc = poc
+    f.include_missing = _flag(params.get("include_missing"))
     sort = params.get("sort") or "level"
     if sort == "newest":                                     # eski ad
         sort = "published"
@@ -114,6 +117,11 @@ def build(f: Filters, include_levels: bool = True, now: datetime | None = None) 
     where = ["COALESCE(v.title, '') != 'REJECTED'"]
     args: list = []
     applied: list[dict] = []
+    exact = bool(f.q and CVE_EXACT.match(f.q))
+    if f.include_missing:
+        applied.append({"key": "include_missing", "label": "Kaydı olmayanlar dahil"})
+    elif not exact:   # tam CVE aramasında her zaman bulunsun
+        where.append("COALESCE(v.record_status, '') != 'missing'")
 
     if include_levels:
         where.append(f"v.e_level IN ({','.join('?' * len(f.levels))})")
@@ -121,7 +129,7 @@ def build(f: Filters, include_levels: bool = True, now: datetime | None = None) 
         if f.levels != DEFAULT_LEVELS:
             applied.append({"key": "levels", "label": "Seviye: " + ", ".join(f"E{x}" for x in f.levels)})
     if f.q:
-        if CVE_EXACT.match(f.q):
+        if exact:
             where.append("v.cve_id = ?")
             args.append(f.q.upper())
         else:
@@ -143,7 +151,7 @@ def build(f: Filters, include_levels: bool = True, now: datetime | None = None) 
         applied.append({"key": "sources", "label": "Kaynak: " + ", ".join(f.sources)})
     if f.days:
         s = _since(f.days * 24, now)
-        change = "EXISTS (SELECT 1 FROM events ev WHERE ev.cve_id = v.cve_id AND ev.kind = 'level' AND ev.at >= ?)"
+        change = "v.last_change >= ?"
         if f.date_field == "change":
             where.append(change)
             args.append(s)

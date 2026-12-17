@@ -160,7 +160,7 @@ def test_trend_event_only_to_opted_in(tmp_path, monkeypatch):
                      " VALUES (?, 'k', 'a', 1, ?, 'x')", (ep, opt))
     sent = []
     monkeypatch.setattr(notifier, "_vapid", lambda: None)
-    monkeypatch.setattr(notifier, "send", lambda conn, s, p: sent.append((s["endpoint"], p["title"])) or True)
+    monkeypatch.setattr(notifier, "_push", lambda s, p: (sent.append((s["endpoint"], p["title"])), (True, None))[1])
     notifier.dispatch(conn)
     assert sent == [("https://p/2", "🔥 Gündemde: CVE-2026-5 (24 saatte 9 bahsetme)")]
 

@@ -1,6 +1,7 @@
 """SQLite şeması ve yardımcılar."""
 import os
 import sqlite3
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -135,18 +136,35 @@ def now() -> str:
 # Önceki sürümlerde oluşturulmuş veritabanlarına eklenecek kolonlar
 MIGRATIONS = {
     "vulns": {"seen_24h": "INTEGER NOT NULL DEFAULT 0", "seen_7d": "INTEGER NOT NULL DEFAULT 0",
-              "trending_at": "TEXT"},
+              "trending_at": "TEXT",
+              # Son seviye yükselmesi olayının zamanı (events'ten türetilir; sıralama ve zaman filtresi için)
+              "last_change": "TEXT",
+              # CVE kaydının durumu: ok | missing (CVE Program'da yok) | rejected
+              "record_status": "TEXT"},
     "events": {"kind": "TEXT NOT NULL DEFAULT 'level'"},
     "push_subscriptions": {"notify_trending": "INTEGER NOT NULL DEFAULT 0"},
 }
 
 
 def _migrate(conn: sqlite3.Connection) -> None:
+    added = set()
     for table, cols in MIGRATIONS.items():
         have = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
         for col, decl in cols.items():
             if col not in have:
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
+                added.add(f"{table}.{col}")
+    if "vulns.last_change" in added:
+        conn.execute("UPDATE vulns SET last_change = (SELECT MAX(at) FROM events ev WHERE ev.cve_id = vulns.cve_id"
+                     " AND ev.kind = 'level') WHERE cve_id IN (SELECT cve_id FROM events WHERE kind = 'level')")
+    vcols = {r[1] for r in conn.execute("PRAGMA table_info(vulns)")}
+    if "vulns.record_status" in added and {"title", "description", "enriched_at"} <= vcols:
+        conn.execute("UPDATE vulns SET record_status = 'rejected' WHERE title = 'REJECTED'")
+        conn.execute("UPDATE vulns SET record_status = 'missing' WHERE enriched_at IS NOT NULL AND title IS NULL"
+                     " AND description IS NULL")
+        conn.execute("UPDATE vulns SET record_status = 'ok' WHERE record_status IS NULL AND enriched_at IS NOT NULL")
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_vulns_last_change ON vulns(e_level, last_change)")
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_vulns_last_change2 ON vulns(last_change)")
     conn.execute("CREATE INDEX IF NOT EXISTS ix_vulns_trending ON vulns(trending_at)")
     conn.execute("CREATE INDEX IF NOT EXISTS ix_events_cve ON events(cve_id, kind, at)")
     conn.execute("CREATE INDEX IF NOT EXISTS ix_vulns_kev ON vulns(kev_date)")
@@ -162,14 +180,26 @@ def restrict_permissions(path: Path | str | None = None) -> None:
             os.chmod(f, 0o600)
 
 
+_initialized: set[str] = set()
+_init_lock = threading.Lock()
+
+
 def connect(path: Path | str | None = None) -> sqlite3.Connection:
+    """Bağlantı açar. Şema ve geçişler süreç başına (dosya başına) yalnızca bir kez çalışır;
+    her istekte çalışsaydı tarama uzun bir yazma işlemindeyken API istekleri kilit beklerdi."""
     p = Path(path) if path else DB_PATH
-    p.parent.mkdir(parents=True, exist_ok=True)
+    key = str(p.resolve()) if p.exists() else None
+    if key is None:
+        p.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(p, timeout=30)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
-    conn.executescript(SCHEMA)
-    _migrate(conn)
+    conn.execute("PRAGMA busy_timeout = 30000")
+    if key is None or key not in _initialized:
+        with _init_lock:
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.executescript(SCHEMA)
+            _migrate(conn)
+            _initialized.add(str(p.resolve()))
     return conn
 
 
@@ -182,7 +212,7 @@ def ensure_vuln(conn: sqlite3.Connection, cve_id: str) -> None:
 VULN_FIELDS = {
     "title", "description", "vendor", "product", "cvss", "cvss_vector", "epss",
     "epss_pct", "published", "updated", "kev_date", "ransomware", "ssvc_exploitation",
-    "ssvc_automatable", "ssvc_impact", "enriched_at",
+    "ssvc_automatable", "ssvc_impact", "enriched_at", "record_status",
 }
 
 
@@ -210,10 +240,17 @@ def add_evidence(conn, cve_id: str, source: str, kind: str, url: str = "", detai
     return cur.rowcount > 0
 
 
-def remove_evidence_source(conn, source: str, keep: set[tuple[str, str]]) -> set[str]:
-    """Kaynakta artık bulunmayan evidence kayıtlarını siler; etkilenen CVE'leri döner."""
+def missing_evidence(conn, source: str, keep: set[tuple[str, str]]) -> tuple[list[tuple[str, str]], int]:
+    """(kaynakta artık bulunmayan (cve, url) kayıtları, kaynağın mevcut kayıt sayısı)."""
     rows = conn.execute("SELECT cve_id, url FROM evidence WHERE source = ?", (source,)).fetchall()
-    gone = [(r["cve_id"], r["url"]) for r in rows if (r["cve_id"], r["url"]) not in keep]
+    return [(r["cve_id"], r["url"]) for r in rows if (r["cve_id"], r["url"]) not in keep], len(rows)
+
+
+def remove_evidence_source(conn, source: str, keep: set[tuple[str, str]],
+                           gone: list[tuple[str, str]] | None = None) -> set[str]:
+    """Kaynakta artık bulunmayan evidence kayıtlarını siler; etkilenen CVE'leri döner."""
+    if gone is None:
+        gone, _ = missing_evidence(conn, source, keep)
     conn.executemany("DELETE FROM evidence WHERE source = ? AND cve_id = ? AND url = ?",
                      [(source, c, u) for c, u in gone])
     return {c for c, _ in gone}
@@ -225,8 +262,8 @@ def set_source_state(conn, source: str, status: str, count: int | None = None, m
         "INSERT INTO source_state(source, last_run, last_ok, status, count, message) VALUES (?,?,?,?,?,?)"
         " ON CONFLICT(source) DO UPDATE SET last_run=excluded.last_run, status=excluded.status,"
         " count=COALESCE(excluded.count, source_state.count), message=excluded.message,"
-        " last_ok=CASE WHEN excluded.status='ok' THEN excluded.last_run ELSE source_state.last_ok END",
-        (source, ts, ts if status == "ok" else None, status, count, message),
+        " last_ok=CASE WHEN excluded.status IN ('ok', 'warn') THEN excluded.last_run ELSE source_state.last_ok END",
+        (source, ts, ts if status in ("ok", "warn") else None, status, count, message),
     )
 
 

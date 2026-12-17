@@ -43,7 +43,7 @@ def test_legacy_and_unknown_sort():
 
 
 @pytest.mark.parametrize("field,fragment", [
-    ("change", "ev.kind = 'level'"), ("published", "v.published >= ?"), ("kev", "v.kev_date >= ?"),
+    ("change", "v.last_change >= ?"), ("published", "v.published >= ?"), ("kev", "v.kev_date >= ?"),
     ("any", "v.published >= ? OR v.kev_date >= ?"),
 ])
 def test_date_field_targets(field, fragment):
@@ -76,6 +76,9 @@ def conn(tmp_path):
                   " ssvc_automatable=? WHERE cve_id=?", (lvl, kev, vec, vendor, pub, rw, auto, cve))
     c.execute("INSERT INTO events(cve_id, old_level, new_level, at, kind) VALUES ('CVE-2026-0001', 2, 3, '2026-12-16T00:00:00Z', 'level')")
     c.execute("INSERT INTO events(cve_id, old_level, new_level, at, kind) VALUES ('CVE-2026-0003', 1, 2, '2026-11-01T00:00:00Z', 'level')")
+    c.execute("UPDATE vulns SET last_change = (SELECT MAX(at) FROM events e WHERE e.cve_id = vulns.cve_id)")
+    db.ensure_vuln(c, "CVE-2026-9999")                     # CVE Program'da kaydı yok
+    c.execute("UPDATE vulns SET e_level = 1, record_status = 'missing' WHERE cve_id = 'CVE-2026-9999'")
     db.add_evidence(c, "CVE-2026-0002", "metasploit", "weaponized", "u1")
     db.add_evidence(c, "CVE-2026-0004", "thehackernews", "active", "u2", confidence="low")
     db.add_evidence(c, "CVE-2026-0004", "circl", "active", "u3", confidence="low")
@@ -136,3 +139,9 @@ def test_all_sorts_are_valid_sql(conn):
     where, args, _ = filters.build(P(), now=NOW)
     for name, order in filters.SORTS.items():
         conn.execute(f"SELECT cve_id FROM vulns v WHERE {' AND '.join(where)} ORDER BY {order}", args).fetchall()
+
+
+def test_missing_records_hidden_by_default(conn):
+    assert "CVE-2026-9999" not in run(conn, levels="3,2,1,0")
+    assert "CVE-2026-9999" in run(conn, levels="3,2,1,0", include_missing=1)
+    assert run(conn, q="CVE-2026-9999") == ["CVE-2026-9999"]          # tam CVE aramasında bulunur

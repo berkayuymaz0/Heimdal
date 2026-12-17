@@ -120,7 +120,7 @@ def vulns(request: Request, limit: int = Query(50, ge=1, le=500), offset: int = 
     rows = conn.execute(
         f"""SELECT v.cve_id, v.title, v.vendor, v.product, v.cvss, v.cvss_vector, v.epss, v.epss_pct, v.published,
                    v.e_level, v.e_changed_at, v.kev_date, v.ransomware, v.ssvc_exploitation, v.ssvc_automatable,
-                   v.seen_24h, v.seen_7d, v.trending_at,
+                   v.seen_24h, v.seen_7d, v.trending_at, v.record_status,
                    {filters.LAST_CHANGE} AS last_change,
                    (SELECT GROUP_CONCAT(source || ':' || n) FROM
                        (SELECT source, COUNT(*) n FROM evidence e WHERE e.cve_id = v.cve_id GROUP BY source)) AS ev,
@@ -201,17 +201,51 @@ def events(limit: int = Query(50, ge=1, le=500)):
 def sources():
     conn = db.connect()
     state = {r["source"]: dict(r) for r in conn.execute("SELECT * FROM source_state")}
+    # "count" son turdaki kayıt sayısıdır (RSS/CIRCL için yalnızca yeni olanlar); toplam kanıt ayrıca verilir
+    totals = {r[0]: r[1] for r in conn.execute("SELECT source, COUNT(*) FROM evidence GROUP BY source")}
     conn.close()
     return [{"source": c.name, "label": c.label, "interval_minutes": c.interval_minutes,
-             "confidence": c.confidence, **{k: v for k, v in state.get(c.name, {}).items() if k != "source"}}
+             "confidence": c.confidence, "evidence_total": totals.get(c.name, 0),
+             **{k: v for k, v in state.get(c.name, {}).items() if k != "source"}}
             for c in ALL]
 
 
 # ---------------- Tarama ----------------
 
+def _last_ok_from_db() -> str | None:
+    conn = db.connect()
+    try:
+        return conn.execute("SELECT MAX(last_ok) FROM source_state").fetchone()[0]
+    finally:
+        conn.close()
+
+
 @app.get("/api/scan")
 def scan_status():
-    return scanner.status()
+    s = scanner.status()
+    if not s["last_finished"]:
+        # Yeniden başlatmadan sonra bellekte bilgi yok: veritabanındaki son başarılı çalıştırmayı göster
+        s["last_finished"] = _last_ok_from_db()
+        s["from_db"] = True
+    return s
+
+
+@app.get("/api/health")
+def health():
+    """Sağlık: API ve veritabanı yanıt veriyor mu, tarama motoru çalışıyor mu. Sorun varsa 503."""
+    problems = []
+    try:
+        last_ok = _last_ok_from_db()
+    except Exception as e:
+        return JSONResponse({"ok": False, "problems": [f"veritabanı: {type(e).__name__}"]}, 503)
+    engine = os.environ.get("HEIMDAL_SCANNER", "1") != "0"
+    if engine:
+        _, problems = scanner.health()
+    st = scanner.status()
+    body = {"ok": not problems, "problems": problems, "scanner": engine, "running": st["running"],
+            "running_minutes": round(scanner.running_seconds() / 60, 1), "last_finished": st["last_finished"] or last_ok,
+            "consecutive_failures": st["consecutive_failures"], "last_error": st["last_error"]}
+    return JSONResponse(body, 200 if not problems else 503)
 
 
 def scan_now():

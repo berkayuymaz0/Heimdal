@@ -69,6 +69,17 @@ def classify_sighting(s: dict) -> dict | None:
     return None
 
 
+SEEN_RETENTION_DAYS = 90
+
+
+def prune_seen(conn, now: datetime | None = None) -> int:
+    """90 günden eski sosyal medya bahsetmelerini siler (gündem hesabı yalnızca 7 günü kullanır).
+    Sömürü ve PoC bildirimleri kanıt kaynağı olduğu için saklanır."""
+    now = now or datetime.now(timezone.utc)
+    cutoff = (now - timedelta(days=SEEN_RETENTION_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return conn.execute("DELETE FROM sightings WHERE type = 'seen' AND ts < ?", (cutoff,)).rowcount
+
+
 class CirclCollector(Collector):
     name = "circl"
     label = "CIRCL Vulnerability-Lookup"
@@ -128,6 +139,14 @@ class CirclCollector(Collector):
         except Exception as e:
             conn.rollback()
             log.exception("circl başarısız")
+            # Önceki türler zaten kaydedildi; bir sonraki turda bu kayıtlar INSERT OR IGNORE ile atlanacağı
+            # için etkiledikleri CVE'lerin seviyesi şimdi hesaplanmazsa hiç hesaplanmaz.
+            try:
+                touched |= self._sync_shadowserver(conn, shadow)
+                recompute(conn, touched, emit_events=not first_run)
+            except Exception:
+                conn.rollback()
+                log.exception("circl kısmi yeniden hesaplama başarısız")
             db.set_source_state(conn, self.name, "error", message=str(e)[:500])
             conn.commit()
             return {"source": self.name, "status": "error", "error": str(e)}
@@ -135,10 +154,11 @@ class CirclCollector(Collector):
         touched |= self._sync_shadowserver(conn, shadow)
         events = recompute(conn, touched, emit_events=not first_run)
         trend_events = trend.compute(conn, emit_events=not first_run)
+        pruned = prune_seen(conn, now)
         msg = f"+{new_count} sighting, {len(shadow)} Shadowserver CVE güncellendi, {trend_events} gündem olayı"
         db.set_source_state(conn, self.name, "ok", count=new_count, message=msg)
         conn.commit()
-        log.info("circl: %s, %d seviye olayı", msg, events)
+        log.info("circl: %s, %d seviye olayı, %d eski bahsetme silindi", msg, events, pruned)
         return {"source": self.name, "status": "ok", "records": new_count, "events": events,
                 "trend_events": trend_events}
 

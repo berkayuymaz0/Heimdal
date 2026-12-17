@@ -49,9 +49,27 @@ Arayüzden girilen değer aynı adlı ortam değişkeninin önüne geçer.
 |---|---|
 | `HEIMDAL_SCAN_INTERVAL` | Tarama döngüsü (sn), varsayılan 300 |
 | `HEIMDAL_SCANNER=0` | API içindeki tarama motorunu kapatır |
+| `HEIMDAL_STALL_MINUTES` | Bu süreyi aşan tarama `/api/health`'te sorun sayılır (varsayılan 60) |
+| `HEIMDAL_WATCHDOG_MINUTES` | Bu süreyi aşan taramada süreç kapanır ve Railway yeniden başlatır (varsayılan 90) |
 | `GITHUB_TOKEN` | GitHub API limiti (60/saat) yerine 5000/saat (arayüzden de girilebilir) |
 | `VULNCHECK_API_TOKEN` | VulnCheck KEV kaynağını açar (arayüzden de girilebilir) |
 | `HEIMDAL_VAPID_SUB` | Web Push iletişim adresi (`mailto:...`, arayüzden de girilebilir) |
+
+## Dayanıklılık
+
+- **`GET /api/health`**: API, veritabanı ve tarama motoru sağlıklıysa 200, değilse 503 ve sorun listesi döner
+  (iş parçacığı durmuş, tarama 60 dakikayı aşmış veya art arda 3 tur başarısız). Railway sağlık kontrolü bunu kullanır;
+  dışarıdan bir uptime servisiyle de izlenebilir.
+- Tarama turu hata verirse motor durmaz; art arda hatalarda bekleme 5 → 10 → 20 → 30 dakikaya uzar.
+  Bir tarama 90 dakikayı aşarsa süreç kapanır ve Railway yeniden başlatır (`restartPolicyType: ALWAYS`).
+- Tam liste kaynaklarında bir turda kayıtların %20'sinden (en az 50) fazlası kaybolursa silme atlanır ve kaynak
+  "uyarı" durumuna geçer; yarım gelen bir dosya seviyeleri düşürüp sahte bildirim üretemez. EUVD ve VulnCheck
+  sayfalaması eksik kalırsa tur hata sayılır.
+- Push bildirimleri önce "gönderildi" işaretlenir (tekrar gitmez), paralel gönderilir; 5 kez üst üste başarısız
+  veya iptal edilmiş abonelikler silinir.
+- CVE Program'da kaydı olmayan ID'ler (👻) varsayılan listede gizlidir ("Diğer → Kaydı olmayan CVE'leri göster"),
+  haftada bir yeniden kontrol edilir. 90 günden eski sosyal medya bahsetmeleri silinir.
+- Arayüz sunucuya ulaşamazsa uyarı bandı gösterir ve bağlantı gelince kendiliğinden yenilenir.
 
 ## Nasıl çalışır sayfası
 
