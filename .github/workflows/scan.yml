@@ -1,0 +1,76 @@
+# Heimdal taraması ve GitHub Pages yayını.
+# Veritabanı turlar arasında Actions önbelleğinde saklanır; önbellek yoksa (ilk çalıştırma veya
+# 7 gün kullanılmayıp silinmişse) tarama sıfırdan başlar ve o tur bildirim üretmez.
+name: Tara ve yayınla
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"      # GitHub yoğunlukta birkaç dakika geciktirebilir
+  workflow_dispatch:
+    inputs:
+      full:
+        description: "Tüm kaynakları aralıklarını beklemeden tara"
+        type: boolean
+        default: false
+  push:
+    branches: [main]
+    paths: ["web/**", "core/**", "collectors/**", "scheduler.py", ".github/workflows/scan.yml"]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: heimdal-scan
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    env:
+      HEIMDAL_DATA_DIR: ${{ github.workspace }}/data
+      # Kendi token'ınız yoksa Actions'ın otomatik token'ı kullanılır (saatte 1000 istek)
+      GITHUB_TOKEN: ${{ secrets.HEIMDAL_GITHUB_TOKEN || github.token }}
+      VULNCHECK_API_TOKEN: ${{ secrets.VULNCHECK_API_TOKEN }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      - name: Veritabanını önbellekten al
+        uses: actions/cache/restore@v4
+        with:
+          path: data/heimdal.db
+          key: heimdal-db-${{ github.run_id }}
+          restore-keys: heimdal-db-
+
+      - name: Tara ve siteyi üret
+        run: |
+          if [ "${{ github.event_name == 'workflow_dispatch' && inputs.full }}" = "true" ]; then MODE=--once; else MODE=--due; fi
+          python scheduler.py $MODE --export site
+
+      - name: Veritabanını önbelleğe kaydet
+        if: always() && hashFiles('data/heimdal.db') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: data/heimdal.db
+          key: heimdal-db-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: site
+
+      - id: deploy
+        uses: actions/deploy-pages@v4

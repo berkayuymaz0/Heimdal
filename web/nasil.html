@@ -141,7 +141,7 @@
 </head>
 <body>
 <header>
-  <a class="brand" href="/">
+  <a class="brand" href="./">
     <svg viewBox="0 0 32 32" aria-hidden="true">
       <circle cx="16" cy="16" r="14" fill="none" stroke="#2a313c" stroke-width="2"/>
       <circle cx="16" cy="16" r="8" fill="none" stroke="#2a313c" stroke-width="2"/>
@@ -151,7 +151,7 @@
     </svg>
     <div><h1>Heimdal</h1><p>Nasıl çalışır</p></div>
   </a>
-  <a class="back" href="/">← Radara dön</a>
+  <a class="back" href="./">← Radara dön</a>
 </header>
 
 <div class="layout">
@@ -187,14 +187,14 @@
 
     <section id="akis">
       <h2>Karar akışı</h2>
-      <p class="lead">Her 5 dakikada bir şu zincir çalışır:</p>
+      <p class="lead">GitHub Actions yaklaşık her 5 dakikada bir şu zinciri çalıştırır:</p>
       <div class="flow">
         <div class="step"><span class="n">1</span><b>Kaynaklar taranır</b><span class="d">KEV, EUVD, MSRC, PSIRT'ler, Metasploit, Nuclei, Exploit-DB, GitHub PoC, CIRCL…</span></div>
         <div class="step"><span class="n">2</span><b>Kanıt kaydedilir</b><span class="d">CVE · kaynak · tür (aktif / silah / PoC) · güven · bağlantı</span></div>
         <div class="step"><span class="n">3</span><b>Güven süzgeci</b><span class="d">Düşük güvenli kanıtlar seviye hesabından çıkarılır</span></div>
         <div class="step key"><span class="n">4</span><b>Seviye = en güçlü kanıt</b><span class="d">Aktif → E3, silah → E2, PoC → E1, yoksa E0</span></div>
         <div class="step"><span class="n">5</span><b>Yükseldiyse olay</b><span class="d">Eski ve yeni seviye zamanıyla kaydedilir</span></div>
-        <div class="step"><span class="n">6</span><b>Bildirim ve liste</b><span class="d">Eşiğe uyan olaylar push ile gönderilir</span></div>
+        <div class="step"><span class="n">6</span><b>Yayın ve bildirim</b><span class="d">Sonuçlar GitHub Pages'e yüklenir; açık sekmeler yeni olayları bildirir</span></div>
       </div>
       <p class="sub">Seviye her kanıt değişiminde sıfırdan hesaplanır; geçmişte ne olduğu değil, şu an elde hangi kanıtın bulunduğu belirler.</p>
     </section>
@@ -280,12 +280,13 @@
     <section id="tarama">
       <h2>Tarama döngüsü</h2>
       <ul class="plain">
-        <li>Tarayıcı her <b>5 dakikada</b> bir uyanır. Her kaynağın kendi en kısa aralığı vardır (ör. EUVD ve MSRC 30 dk, EPSS ve VulnCheck 60 dk); süresi dolmamış kaynak o turda atlanır.</li>
-        <li><b>Koşullu istek:</b> Sunucu <code>ETag</code>/<code>Last-Modified</code> destekliyorsa dosya değişmediğinde hiç indirilmez.</li>
+        <li>Tarama <b>GitHub Actions</b> ile yaklaşık <b>5 dakikada</b> bir çalışır (GitHub zamanlanmış işleri yoğunlukta birkaç dakika geciktirebilir). Her kaynağın kendi en kısa aralığı vardır (ör. EUVD ve MSRC 30 dk, EPSS ve VulnCheck 60 dk); süresi dolmamış kaynak o turda atlanır.</li>
+        <li><b>Statik yayın:</b> Her tarama sonunda veritabanı JSON dosyalarına dönüştürülüp GitHub Pages'e yüklenir. Sunucu yoktur; filtreleme ve arama tarayıcınızda yapılır. Veritabanı turlar arasında Actions önbelleğinde saklanır.</li>
+        <li><b>Koşullu istek:</b> Kaynak sunucu <code>ETag</code>/<code>Last-Modified</code> destekliyorsa dosya değişmediğinde hiç indirilmez.</li>
         <li><b>Tam liste kaynakları</b> (KEV, Metasploit, Nuclei…) her seferinde tüm listeyi verir; listeden çıkan kayıtların kanıtı silinir. Liste eksik gelirse (ör. sayfalama yarıda kesilirse) hiçbir şey silinmez.</li>
         <li><b>İlk çalıştırma sessizdir:</b> Bir kaynak ilk kez başarıyla çalıştığında binlerce eski kaydı "yeni yükselme" sayıp bildirim yağdırmaz. Olaylar ancak sonraki çalışmalarda gerçekten yeni olan kanıtlardan doğar.</li>
         <li>Bir kaynak hata verirse yalnızca o kaynağın değişiklikleri geri alınır; diğerleri etkilenmez. Hata, üst bardaki <b>📡 Kaynaklar</b> rozetinde görünür.</li>
-        <li><b>⟳ Şimdi tara</b> tüm kaynakları aralıklarını beklemeden çalıştırır. Yalnızca yerel kurulumda vardır; herkese açık sunucuda tarama sadece otomatik yapılır.</li>
+        <li>Açık sayfa her dakika yeni bir sonuç yayınlanıp yayınlanmadığını kontrol eder ve varsa listeyi kendiliğinden yeniler.</li>
       </ul>
     </section>
 
@@ -346,8 +347,9 @@
       <h2>Bildirimler</h2>
       <ul class="plain">
         <li>Bir CVE'nin seviyesi <b>eşiğinize veya üstüne yükseldiğinde</b> bildirim gelir (E3, E2+ veya E1+).</li>
-        <li>Bir taramada 3'ten fazla olay varsa tek bir <b>özet bildirim</b> gönderilir; tıklayınca "Acil" görünümü açılır.</li>
-        <li>Web Push kullanılır: sekme kapalıyken de gelir (tarayıcının arka planda açık olması yeterli).</li>
+        <li>Bir seferde 3'ten fazla olay varsa tek bir <b>özet bildirim</b> gösterilir; tıklayınca "Acil" görünümü açılır.</li>
+        <li>Bildirimler <b>yalnızca sekme açıkken</b> gelir: site statik olduğu için abonelik tutacak bir sunucu yoktur. Sayfayı yeniden açtığınızda son 24 saatte kaçırdığınız yükselmeler bildirilir.</li>
+        <li>Ayarlar (eşik, gündem) yalnızca sizin tarayıcınızda saklanır.</li>
         <li>Bir CVE için aynı yükselme iki kez bildirilmez; seviye düşüşleri bildirilmez.</li>
       </ul>
     </section>
@@ -359,18 +361,20 @@
         <li><b>Kaynak gecikmesi.</b> Resmi kataloglar sömürüyü genellikle gerçekleştikten sonra kaydeder; bu yüzden düşük güvenli haber ve gündem sinyalleri de gösterilir.</li>
         <li><b>Metin sınıflandırma kurallara dayanır.</b> Alışılmadık bir ifade kaçabilir; hatalı eşleşmeler olumsuz cümle süzgecine rağmen nadiren olabilir. Her kanıtın kaynak cümlesi bu yüzden görünürdür.</li>
         <li><b>Envanter yok.</b> Heimdal sizin sistemlerinizde ne çalıştığını bilmez; "bizi etkiliyor mu" sorusu için vendor filtresini kullanın.</li>
-        <li><b>Bazı kaynaklar anahtar ister.</b> VulnCheck için token, PoC güven analizinin hızlı çalışması için GitHub token gerekir (yerel kurulumda 🔑 API anahtarları paneli, sunucuda ortam değişkenleri).</li>
+        <li><b>Bazı kaynaklar anahtar ister.</b> VulnCheck için token, PoC güven analizinin hızlı çalışması için GitHub token gerekir (GitHub deposunda Actions secret olarak tanımlanır).</li>
       </ul>
     </section>
   </article>
 </div>
 
+<script src="data.js"></script>
 <script>
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const safeUrl = u => /^https?:\/\//i.test(u || "") ? u : "#";
 const fmt = n => Number(n || 0).toLocaleString("tr-TR");
 const pct = x => x == null ? "–" : (x * 100).toFixed(x < 0.1 ? 2 : 1) + "%";
-const getJSON = async u => { const r = await fetch(u); if (!r.ok) throw new Error(r.status); return r.json(); };
+// Veriler statik JSON dosyalarından gelir; HD (data.js) eski API yollarını tarayıcıda karşılar.
+const getJSON = u => HD.get(u);
 const KIND_LEVEL = { active: 3, weaponized: 2, poc: 1 };
 const KIND_TXT = { active: "aktif sömürü", weaponized: "silahlanmış exploit", poc: "public PoC" };
 const LEVEL_TXT = { 3: "Aktif sömürü", 2: "Silahlanmış exploit", 1: "Public PoC", 0: "Kanıt yok" };
@@ -490,7 +494,7 @@ async function inspect(cve) {
 
   box.innerHTML = `<div class="vhead"><span class="lvl l${stored}">E${stored}</span>
       <div><h3>${esc(v.cve_id)}</h3><div class="sub">${esc(v.title || "")}</div></div>
-      <a href="/?cve=${encodeURIComponent(v.cve_id)}">Radarda aç →</a></div>
+      <a href="./?cve=${encodeURIComponent(v.cve_id)}">Radarda aç →</a></div>
     <ol class="steps">${steps.join("")}</ol>`;
 }
 

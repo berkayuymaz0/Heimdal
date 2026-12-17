@@ -289,12 +289,10 @@
   </div>
   <div class="toolbar">
     <div id="scanStatus"><span>Tarama durumu alınıyor…</span></div>
-    <button id="scanBtn" class="primary" hidden title="Tüm kaynakları şimdi tara">⟳ Şimdi tara</button>
     <span class="sep"></span>
-    <a class="navlink" href="/nasil.html" title="Karar mekanizması ve kaynaklar">❓ Nasıl çalışır</a>
+    <a class="navlink" href="nasil.html" title="Karar mekanizması ve kaynaklar">❓ Nasıl çalışır</a>
     <button id="srcBtn" class="ghost" data-panel="srcPanel" title="Kaynak durumu">📡 Kaynaklar <span class="cnt" id="srcBadge"></span></button>
     <button id="pushBtn" class="ghost" data-panel="pushPanel" title="Tarayıcı bildirimleri">🔔 Bildirimler</button>
-    <button id="keysBtn" class="ghost" hidden data-panel="keysPanel" title="API anahtarlarını yönet">🔑 API anahtarları <span class="cnt" id="keysBadge"></span></button>
   </div>
 </header>
 <main>
@@ -314,16 +312,10 @@
       <button id="pushDisable">Kapat</button>
       <button id="pushEnable" class="primary">Bildirimleri aç</button>
     </div>
-    <div class="sub">Bildirimler Web Push ile gelir; sekme kapalıyken de ulaşır (tarayıcı uygulaması arka planda açık olmalı).
-      Bir CVE'nin seviyesi eşiğe veya üstüne yükseldiğinde bildirim gönderilir. Çok sayıda olay tek özet bildirimde toplanır.
+    <div class="sub">Bildirimler <b>bu sekme açıkken</b> gelir: sayfa her dakika yeni tarama sonucunu kontrol eder ve
+      seviyesi eşiğinize veya üstüne yükselen CVE'leri bildirir. Sekme kapalıyken bildirim gelmez; sayfayı tekrar açtığınızda
+      son 24 saatte kaçırdığınız yükselmeler tek seferde bildirilir. Çok sayıda olay tek özet bildirimde toplanır.
       Gündem bildirimi: bir CVE'den sosyal medyada 24 saatte ≥5 ve önceki haftanın 3 katı bahsedildiğinde (seviyeden bağımsız).</div>
-  </details>
-  <details class="panel" id="keysPanel">
-    <summary>🔑 API anahtarları <span class="st">· <span id="keysState">yükleniyor…</span></span></summary>
-    <div class="sub" style="margin:4px 0 6px">Anahtarlar sunucudaki veritabanında saklanır (dosya izni 600) ve bir daha tam olarak gösterilmez.
-      Yalnızca bu bilgisayardan (localhost) yönetilebilir. Arayüzden girilen değer, aynı adlı ortam değişkeninin önüne geçer.
-      Kaydedilen anahtar bir sonraki taramada kullanılır.</div>
-    <div id="keyRows"></div>
   </details>
   <details class="panel" id="srcPanel">
     <summary>📡 Kaynak durumu</summary>
@@ -421,6 +413,7 @@
 <aside id="drawer" aria-hidden="true"></aside>
 <div id="toast" role="status"></div>
 
+<script src="data.js"></script>
 <script>
 const SRC = { cisa_kev: "KEV", cisa_ssvc: "SSVC", metasploit: "MSF", nuclei: "Nuclei", exploitdb: "EDB", poc_github: "PoC-GH",
   euvd: "EUVD", msrc: "MSRC", vulncheck_kev: "VC-KEV", fortinet: "Fortinet", cisco: "Cisco", paloalto: "PAN",
@@ -452,11 +445,8 @@ const day = s => {
 };
 const fmt = n => Number(n || 0).toLocaleString("tr-TR");
 
-async function getJSON(url) {
-  const r = await fetch(url);
-  if (!r.ok) throw new Error(r.status + " " + url);
-  return r.json();
-}
+// Veriler statik JSON dosyalarından gelir; HD (data.js) eski API yollarını tarayıcıda karşılar.
+const getJSON = url => HD.get(url);
 
 const sev = c => c == null ? "s0" : c >= 9 ? "s3" : c >= 7 ? "s2" : c >= 4 ? "s1" : "s0";
 const epc = e => e == null ? "s0" : e >= 0.5 ? "s3" : e >= 0.1 ? "s2" : e >= 0.01 ? "s1" : "s0";
@@ -695,7 +685,7 @@ async function openDetail(cve) {
         <dt>CVSS vektörü</dt><dd class="mono sub">${esc(v.cvss_vector || "–")}</dd>
         <dt>SSVC</dt><dd>Exploitation: ${esc(v.ssvc_exploitation || "–")} · Automatable: ${esc(v.ssvc_automatable || "–")} · Impact: ${esc(v.ssvc_impact || "–")}</dd>
       </dl>
-      <h3>Neden exploitable? (kanıtlar) · <a href="/nasil.html?cve=${encodeURIComponent(v.cve_id)}#inceleyici" style="text-transform:none;letter-spacing:0">Bu karar nasıl verildi? →</a></h3><ul class="lst">${ev || "<li class='sub'>Kanıt yok</li>"}</ul>
+      <h3>Neden exploitable? (kanıtlar) · <a href="nasil.html?cve=${encodeURIComponent(v.cve_id)}#inceleyici" style="text-transform:none;letter-spacing:0">Bu karar nasıl verildi? →</a></h3><ul class="lst">${ev || "<li class='sub'>Kanıt yok</li>"}</ul>
       ${pocSection(v)}
       ${signalSection(v)}
       <h3>Zaman çizelgesi</h3><ul class="timeline">${timeline.map(([t, d, c]) => `<li class="${c}">${esc(t)} <span class="sub">· ${esc(day(d))}</span></li>`).join("")}</ul>
@@ -866,198 +856,96 @@ async function loadSources() {
     <td class="sub">${esc(s.message || "")}</td></tr>`).join("");
 }
 
-// ---- Tarama ----
-let lastFinished = null;
-async function pollScan() {
+// ---- Tarama (GitHub Actions) ----
+// Tarama sunucuda değil GitHub Actions'ta çalışır; sayfa her dakika data/meta.json'ı yoklar ve
+// yeni bir sürüm yayınlandıysa istatistikleri, listeyi ve kaynakları yeniler.
+async function renderScan() {
   let s;
   try { s = await getJSON("/api/scan"); } catch { return; }
-  const el = document.getElementById("scanStatus"), btn = document.getElementById("scanBtn");
-  if (s.running) {
-    el.className = "busy";
-    el.innerHTML = `<span>Taranıyor (${esc(s.trigger)}): ${esc(s.current || "…")}</span>`;
-    btn.disabled = true;
-  } else {
-    el.className = "";
-    el.innerHTML = `<span>Son tarama ${esc(time(s.last_finished))} · sonraki ${esc(time(s.next_at))}</span>`;
-    el.title = `Otomatik tarama her ${Math.round(s.interval_seconds / 60)} dakikada bir`;
-    btn.disabled = false;
-  }
-  if (s.last_finished && s.last_finished !== lastFinished) {
-    const first = lastFinished === null;
-    lastFinished = s.last_finished;
-    if (!first) {
-      loadStats(); loadList(); loadSources();
-      const ev = (s.results || []).reduce((a, r) => a + (r.events || 0), 0);
-      toast(ev ? `Tarama bitti: ${ev} yeni seviye yükselmesi` : "Tarama bitti: yeni seviye yükselmesi yok");
-    }
+  const el = document.getElementById("scanStatus");
+  el.className = "";
+  el.innerHTML = `<span>Son tarama ${esc(time(s.last_finished))} <span class="sub">(${esc(ago(s.last_finished))})</span></span>`;
+  el.title = `Tarama GitHub Actions ile yaklaşık ${Math.round(s.interval_seconds / 60)} dakikada bir çalışır; `
+    + "GitHub zamanlanmış işleri birkaç dakika geciktirebilir. Veri: " + day(s.generated_at);
+}
+async function pollScan() {
+  let changed = false;
+  try { changed = await HD.refreshMeta(); } catch { return; }
+  renderScan();
+  if (changed) {
+    loadStats(); loadList(); loadSources();
+    notifyNewEvents();
+    toast("Yeni tarama sonucu yüklendi");
   }
 }
-document.getElementById("scanBtn").onclick = async () => {
-  const r = await fetch("/api/scan", { method: "POST" });
-  if (r.status === 409) toast("Tarama zaten sürüyor");
-  else if (!r.ok) toast("Tarama başlatılamadı: " + r.status);
-  else toast("Tarama başlatıldı");
-  setTimeout(pollScan, 500);
-};
 
-// ---- API anahtarları ----
-const SRC_TXT = { ui: "arayüzden girildi", env: "ortam değişkeninden", default: "varsayılan" };
-async function loadKeys() {
-  const box = document.getElementById("keyRows"), st = document.getElementById("keysState");
-  let list;
-  try { list = await getJSON("/api/settings"); }
-  catch (e) {
-    st.textContent = String(e.message).startsWith("403") ? "yalnızca localhost'tan yönetilebilir" : "alınamadı";
-    box.innerHTML = "";
-    return;
-  }
-  const set = list.filter(k => k.is_set).length;
-  st.textContent = `${set}/${list.length} tanımlı`;
-  document.getElementById("keysBadge").textContent = `${set}/${list.length}`;
-  box.innerHTML = list.map(k => `
-    <div class="keyrow" data-key="${esc(k.key)}">
-      <div><b>${esc(k.label)}</b><div class="sub">${esc(k.key)}</div>
-        <div>${k.is_set ? `<span class="badge b-ok">tanımlı · ${esc(SRC_TXT[k.source])}</span>`
-              : k.source === "default" ? `<span class="badge">${esc(SRC_TXT.default)}</span>` : '<span class="badge b-low">tanımlı değil</span>'}</div></div>
-      <div>
-        <div class="ctl">
-          <input type="${k.secret ? "password" : "text"}" autocomplete="off" spellcheck="false"
-            placeholder="${esc(k.masked ? "Mevcut: " + k.masked : "Değer girin")}">
-          ${k.secret ? '<button data-act="show" title="Göster/gizle">👁</button>' : ""}
-          <button data-act="test">Test et</button>
-          <button data-act="save" class="primary">Kaydet</button>
-          ${k.source === "ui" ? '<button data-act="del">Sil</button>' : ""}
-        </div>
-        <div class="sub">${esc(k.help)} ${k.url ? `<a href="${esc(safeUrl(k.url))}" target="_blank" rel="noopener noreferrer">Anahtar al ↗</a>` : ""}
-          ${k.updated_at ? ` · son güncelleme ${esc(day(k.updated_at))}` : ""}</div>
-        <div class="keymsg"></div>
-      </div>
-    </div>`).join("");
-}
-document.getElementById("keyRows").addEventListener("click", async e => {
-  const btn = e.target.closest("button[data-act]");
-  if (!btn) return;
-  const row = btn.closest(".keyrow"), key = row.dataset.key, input = row.querySelector("input");
-  const msg = row.querySelector(".keymsg");
-  const say = (t, ok) => { msg.textContent = t; msg.className = "keymsg " + (ok ? "ok" : "bad"); };
-  const call = async (method, path, body) => {
-    const r = await fetch(path, { method, headers: { "Content-Type": "application/json" },
-      body: body ? JSON.stringify(body) : undefined });
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(j.detail || r.status);
-    return j;
-  };
-  try {
-    if (btn.dataset.act === "show") { input.type = input.type === "password" ? "text" : "password"; return; }
-    btn.disabled = true;
-    if (btn.dataset.act === "test") {
-      say("Deneniyor…", true);
-      const r = await call("POST", `/api/settings/${key}/test`, { value: input.value || null });
-      say(r.message, r.ok);
-    } else if (btn.dataset.act === "save") {
-      if (!input.value.trim()) { say("Önce bir değer girin", false); return; }
-      await call("PUT", `/api/settings/${key}`, { value: input.value });
-      input.value = "";
-      await loadKeys();
-      toast("Kaydedildi. Bir sonraki taramada kullanılacak (⟳ Şimdi tara ile hemen deneyebilirsiniz)");
-      loadSources();
-    } else if (btn.dataset.act === "del") {
-      if (!confirm("Bu anahtar silinsin mi?")) return;
-      await call("DELETE", `/api/settings/${key}`);
-      await loadKeys();
-      toast("Anahtar silindi");
-    }
-  } catch (err) { say("Hata: " + err.message, false); }
-  finally { btn.disabled = false; }
-});
-// Üst bardaki butonlar ayar panellerini açar; aynı anda tek panel açık
-document.querySelectorAll("[data-panel]").forEach(btn => btn.addEventListener("click", () => {
-  const target = document.getElementById(btn.dataset.panel), open = !target.open;
-  document.querySelectorAll("details.panel").forEach(p => (p.open = false));
-  target.open = open;
-  if (open) window.scrollTo({ top: 0, behavior: "smooth" });
-}));
-document.querySelectorAll("details.panel").forEach(p => p.addEventListener("toggle", () => {
-  document.querySelector(`[data-panel="${p.id}"]`)?.classList.toggle("on", p.open);
-}));
-const setHdr = () => document.documentElement.style.setProperty("--hdr", document.getElementById("top").offsetHeight + "px");
-setHdr();
-addEventListener("resize", setHdr);
-
-// ---- Web Push ----
-const pushSupported = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
-function b64ToBytes(b64) {
-  const pad = "=".repeat((4 - (b64.length % 4)) % 4);
-  const raw = atob((b64 + pad).replace(/-/g, "+").replace(/_/g, "/"));
-  return Uint8Array.from(raw, c => c.charCodeAt(0));
-}
-async function currentSub() {
-  if (!pushSupported) return null;
-  const reg = await navigator.serviceWorker.ready;
-  return reg.pushManager.getSubscription();
-}
-async function renderPush() {
+// ---- Tarayıcı bildirimleri (sekme açıkken) ----
+const notifSupported = "Notification" in window;
+const LAST_EVENT_KEY = "heimdalLastEvent";
+const notifOn = () => notifSupported && Notification.permission === "granted" && localStorage.getItem("notifOn") === "1";
+function renderPush() {
   const st = document.getElementById("pushState"), bell = document.getElementById("pushBtn");
   const en = document.getElementById("pushEnable"), te = document.getElementById("pushTest"), di = document.getElementById("pushDisable");
-  if (!pushSupported) {
-    st.textContent = window.isSecureContext ? "bu tarayıcı desteklemiyor" : "HTTPS veya localhost gerekli";
+  document.getElementById("pushLevel").value = localStorage.getItem("pushLevel") || "3";
+  document.getElementById("pushTrend").checked = localStorage.getItem("pushTrend") === "1";
+  if (!notifSupported) {
+    st.textContent = "bu tarayıcı bildirimleri desteklemiyor";
     en.disabled = te.disabled = di.disabled = true;
     return;
   }
-  const sub = await currentSub();
-  const lvl = localStorage.getItem("pushLevel") || "3";
-  const trendOn = localStorage.getItem("pushTrend") === "1";
-  document.getElementById("pushTrend").checked = trendOn;
-  document.getElementById("pushLevel").value = lvl;
+  const on = notifOn();
   if (Notification.permission === "denied") st.textContent = "tarayıcı izni reddedilmiş (site ayarlarından açın)";
-  else st.textContent = sub ? `açık (E${lvl} ve üstü${trendOn ? " + gündem" : ""})` : "kapalı";
-  bell.textContent = sub ? "🔔 Bildirimler açık" : "🔕 Bildirimler kapalı";
-  bell.classList.toggle("on", !!sub || document.getElementById("pushPanel").open);
-  en.textContent = sub ? "Eşiği kaydet" : "Bildirimleri aç";
-  te.disabled = di.disabled = !sub;
+  else st.textContent = on ? "açık (bu sekme açıkken)" : "kapalı";
+  en.textContent = on ? "Ayarları kaydet" : "Bildirimleri aç";
+  te.disabled = di.disabled = !on;
+  bell.classList.toggle("on", on);
 }
-async function enablePush() {
+function showNotification(title, body, tag, onclick) {
   try {
-    if (await Notification.requestPermission() !== "granted") { toast("Bildirim izni verilmedi"); return renderPush(); }
-    const reg = await navigator.serviceWorker.ready;
-    let sub = await reg.pushManager.getSubscription();
-    if (!sub) {
-      const { publicKey } = await getJSON("/api/push/key");
-      sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(publicKey) });
-    }
-    const min_level = Number(document.getElementById("pushLevel").value);
-    const r = await fetch("/api/push/subscribe", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ subscription: sub.toJSON(), min_level,
-                             notify_trending: document.getElementById("pushTrend").checked }) });
-    if (!r.ok) throw new Error("sunucu " + r.status);
-    localStorage.setItem("pushLevel", String(min_level));
-    localStorage.setItem("pushTrend", document.getElementById("pushTrend").checked ? "1" : "0");
-    toast("Bildirimler açıldı");
-  } catch (e) { toast("Bildirim açılamadı: " + e.message); }
-  renderPush();
+    const n = new Notification(title, { body, tag, icon: undefined, requireInteraction: /^E3/.test(title) });
+    n.onclick = () => { window.focus(); onclick && onclick(); n.close(); };
+  } catch { toast(title + (body ? " · " + body : "")); }   // ör. Android Chrome yalnızca service worker ile izin verir
 }
-async function testPush() {
-  const sub = await currentSub();
-  if (!sub) return;
-  const r = await fetch("/api/push/test", { method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ endpoint: sub.endpoint }) });
-  toast(r.ok ? "Test bildirimi gönderildi" : "Test başarısız: " + (await r.text()));
-}
-async function disablePush() {
-  const sub = await currentSub();
-  if (sub) {
-    await fetch("/api/push/unsubscribe", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ endpoint: sub.endpoint }) });
-    await sub.unsubscribe();
+const MAX_SINGLE = 3;
+function notifyNewEvents() {
+  const evs = HD.meta()?.events || [];
+  if (!evs.length) return;
+  const maxId = Math.max(...evs.map(e => e.id));
+  const last = Number(localStorage.getItem(LAST_EVENT_KEY) || 0);
+  localStorage.setItem(LAST_EVENT_KEY, String(maxId));
+  if (!last || !notifOn()) return;   // ilk ziyarette eski olaylar bildirilmez
+  const min = Number(localStorage.getItem("pushLevel") || 3), trend = localStorage.getItem("pushTrend") === "1";
+  const cutoff = new Date(Date.now() - 24 * 3600e3).toISOString();
+  const fresh = evs.filter(e => e.id > last && e.at >= cutoff.slice(0, 19))
+    .filter(e => e.kind === "trend" ? trend : e.new_level >= min);
+  if (!fresh.length) return;
+  if (fresh.length > MAX_SINGLE) {
+    const lv = fresh.filter(e => e.kind !== "trend"), top = Math.max(0, ...lv.map(e => e.new_level));
+    return showNotification(`Heimdal: ${fresh.length} yeni olay`,
+      (lv.length ? `${lv.length} seviye yükselmesi (en yüksek E${top})` : "") + (lv.length < fresh.length ? ` · ${fresh.length - lv.length} gündem` : ""),
+      "heimdal-summary", () => applyState(presetState(lv.length ? "urgent" : "trending")));
   }
-  toast("Bildirimler kapatıldı");
-  renderPush();
+  for (const e of fresh) {
+    const what = [e.vendor, e.product].filter(Boolean).join(" ") || (e.title || "").slice(0, 80);
+    const title = e.kind === "trend" ? `🔥 Gündemde: ${e.cve_id}` : `E${e.new_level} · ${e.cve_id}`;
+    const body = e.kind === "trend" ? `24 saatte ${e.seen_24h || "?"} bahsetme · ${what}` : `E${e.old_level} → E${e.new_level} · ${what}`;
+    showNotification(title, body, e.cve_id, () => openDetail(e.cve_id));
+  }
 }
-document.getElementById("pushEnable").onclick = enablePush;
-document.getElementById("pushTest").onclick = testPush;
-document.getElementById("pushDisable").onclick = disablePush;
-if (pushSupported) navigator.serviceWorker.register("/sw.js").then(renderPush, e => toast("Service worker hatası: " + e.message));
-else renderPush();
+document.getElementById("pushEnable").onclick = async () => {
+  if (Notification.permission !== "granted" && await Notification.requestPermission() !== "granted") {
+    toast("Bildirim izni verilmedi"); return renderPush();
+  }
+  localStorage.setItem("notifOn", "1");
+  localStorage.setItem("pushLevel", document.getElementById("pushLevel").value);
+  localStorage.setItem("pushTrend", document.getElementById("pushTrend").checked ? "1" : "0");
+  toast("Bildirimler açık: bu sekme açıkken gelir");
+  renderPush();
+};
+document.getElementById("pushTest").onclick = () =>
+  showNotification("Heimdal test bildirimi", "Bildirimler çalışıyor. Bu sekme açık kaldıkça gelir.", "heimdal-test");
+document.getElementById("pushDisable").onclick = () => { localStorage.setItem("notifOn", "0"); renderPush(); toast("Bildirimler kapatıldı"); };
+renderPush();
 
 // ---- URL parametreleri (bildirime tıklayınca) ----
 const qp = new URLSearchParams(location.search);
@@ -1075,14 +963,8 @@ if (qp.get("cve")) openDetail(qp.get("cve")).catch(() => toast("CVE bulunamadı"
 
 loadStats();
 loadSources();
-getJSON("/api/config").then(cfg => {
-  // Herkese açık kurulumda anahtar yönetimi ve elle tarama sunucuda kapalıdır; butonlar gösterilmez.
-  document.getElementById("scanBtn").hidden = !cfg.manual_scan;
-  document.getElementById("keysBtn").hidden = !cfg.settings;
-  if (cfg.settings) loadKeys();
-}).catch(() => {});
-pollScan();
-setInterval(pollScan, 10 * 1000);
+HD.refreshMeta().then(() => { renderScan(); notifyNewEvents(); }).catch(e => toast("Veri alınamadı: " + e.message));
+setInterval(pollScan, 60 * 1000);
 </script>
 </body>
 </html>

@@ -17,45 +17,56 @@ haber çıkarımları, CIRCL'deki ticari/topluluk KEV katalogları (Previdian, S
 bildirimleri ve **şüpheli veya kaldırılmış PoC depoları**. EPSS, CVSS, SSVC Automatable ve ransomware bilgisi
 yalnızca sıralama/bağlam içindir.
 
-## Çalıştırma
+## Nasıl çalışır (mimari)
+
+Sunucu yoktur. Site **GitHub Pages** üzerinde statik olarak yayınlanır:
+
+1. **GitHub Actions** (`.github/workflows/scan.yml`) yaklaşık 5 dakikada bir çalışır. Süresi dolan kaynakları tarar
+   (EUVD/MSRC 30 dk, EPSS ve VulnCheck 60 dk, diğerleri 5 dk; değişmeyen dosyalar ETag ile indirilmez).
+2. SQLite veritabanı turlar arasında **Actions önbelleğinde** saklanır.
+3. Tarama sonunda `scheduler.py --export site` veritabanını statik JSON dosyalarına dönüştürür
+   (`data/meta.json`, `data/index.json`, `data/cve/NNN.json`) ve site Pages'e yüklenir.
+4. Filtreleme, sıralama, arama ve sayfalama tarayıcıda `web/data.js` ile yapılır.
+5. Açık sayfa her dakika `meta.json`'ı yoklar; yeni bir sonuç varsa listeyi yeniler ve bildirim gösterir.
+
+GitHub zamanlanmış işleri yoğunlukta birkaç dakika geciktirebilir. Depoda 60 gün hiç etkinlik olmazsa
+GitHub zamanlanmış iş akışlarını durdurur; **Actions → Tara ve yayınla → Enable workflow** ile yeniden açılır.
+
+## GitHub Pages kurulumu
+
+1. Depo **Settings → Pages → Build and deployment → Source: GitHub Actions** seçilir.
+2. İsteğe bağlı **Settings → Secrets and variables → Actions → New repository secret**:
+   - `VULNCHECK_API_TOKEN`: VulnCheck KEV kaynağını açar (ücretsiz community hesabı).
+   - `HEIMDAL_GITHUB_TOKEN`: Kendi GitHub token'ınız (yalnızca public repo okuma). Verilmezse Actions'ın otomatik
+     token'ı kullanılır; PoC güven analizi için çoğu zaman yeterlidir.
+3. **Actions → Tara ve yayınla → Run workflow** ile ilk çalıştırma başlatılır. İsterseniz "Tüm kaynakları tara"
+   işaretlenir. İlk tur tüm geçmişi çeker (uzun sürebilir) ve bildirim üretmez.
+4. Site `https://<kullanıcı>.github.io/<depo>/` adresinde yayınlanır.
+
+Anahtarlar yalnızca Actions ortam değişkeni olarak kullanılır; veritabanına ve yayınlanan dosyalara yazılmaz.
+Actions önbelleği silinirse (7 gün kullanılmazsa) tarama sıfırdan başlar ve seviye geçmişi kaybolur.
+
+## Yerelde çalıştırma
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
-.venv/bin/uvicorn api.app:app --port 8000      # http://localhost:8000
+.venv/bin/python scheduler.py --once --export site     # tüm kaynakları tara + siteyi üret
+python3 -m http.server -d site 8000                     # http://localhost:8000
 ```
 
-Sunucu açılır açılmaz tarama motoru başlar ve **5 dakikada bir** tarar (`HEIMDAL_SCAN_INTERVAL`, saniye).
-Her kaynak kendi en kısa periyoduna uyar (EUVD/MSRC 30 dk, EPSS ve VulnCheck 60 dk, diğerleri 5 dk).
-Değişmeyen dosyalar ETag ile tekrar indirilmez. Arayüzdeki **⟳ Şimdi tara** tüm kaynakları hemen çalıştırır.
+`--due` yalnızca süresi dolan kaynakları tarar; `--export` tek başına taramadan siteyi üretir;
+`--only cisa_kev nuclei` belirli kaynakları çalıştırır. Testler: `.venv/bin/python -m pytest -q` (JS testleri için Node gerekir).
 
-İlk kurulumda geçmiş veriyi tek seferde doldurmak için (~20 dk):
-
-```bash
-HEIMDAL_SCANNER=0 .venv/bin/python scheduler.py --once --enrich-limit 60000
-```
-
-Tek süreç/tek worker çalıştırın: tarama motoru API sürecinin içinde bir iş parçacığıdır.
-
-### API anahtarları
-
-Arayüzde **🔑 API anahtarları** bölümünden girilir: GitHub token, VulnCheck token ve bildirim iletişim adresi.
-Her anahtar **Test et** ile ilgili servise karşı denenebilir (kaydetmeden). Anahtarlar `data/heimdal.db` içinde
-saklanır (dosya izni 600), API'den yalnızca maskeli döner ve uç noktalar yalnızca localhost'tan kabul edilir.
-Arayüzden girilen değer aynı adlı ortam değişkeninin önüne geçer.
-
-### Ortam değişkenleri
-
-| Değişken | Açıklama |
+| Ortam değişkeni | Açıklama |
 |---|---|
-| `HEIMDAL_SCAN_INTERVAL` | Tarama döngüsü (sn), varsayılan 300 |
-| `HEIMDAL_SCANNER=0` | API içindeki tarama motorunu kapatır |
-| `GITHUB_TOKEN` | GitHub API limiti (60/saat) yerine 5000/saat (arayüzden de girilebilir) |
-| `VULNCHECK_API_TOKEN` | VulnCheck KEV kaynağını açar (arayüzden de girilebilir) |
-| `HEIMDAL_VAPID_SUB` | Web Push iletişim adresi (`mailto:...`, arayüzden de girilebilir) |
+| `GITHUB_TOKEN` | GitHub API limiti (tokensız 60/saat) |
+| `VULNCHECK_API_TOKEN` | VulnCheck KEV kaynağını açar |
+| `HEIMDAL_DATA_DIR` | Veritabanı klasörü (varsayılan `data/`) |
+| `HEIMDAL_SCAN_INTERVAL` | Tarama aralığı (sn), varsayılan 300; arayüzdeki "sonraki tarama" tahmini için de kullanılır |
 
 ## Nasıl çalışır sayfası
 
-`http://localhost:8000/nasil.html` (üst bardaki "❓ Nasıl çalışır"): karar akışı, seviye ve güven kuralları, kaynak tablosu (canlı),
+`nasil.html` (üst bardaki "❓ Nasıl çalışır"): karar akışı, seviye ve güven kuralları, kaynak tablosu (canlı),
 tarama döngüsü, gündem ve PoC güven analizi. **Karar inceleyici** bir CVE için seviyenin hangi kanıtlarla, hangi adımlarla
 belirlendiğini gösterir; detay panelindeki "Bu karar nasıl verildi?" bağlantısı da buraya gelir.
 
@@ -99,54 +110,28 @@ Her PoC deposu statik sinyallerle **Güvenilir / Belirsiz / Şüpheli / Kaldır�
 Yalnızca PoC deposu olan URL'ler analiz edilir (projenin kendi advisory/issue sayfaları değil). Analiz depo başına
 3 GitHub API isteği kullanır: **tokensız saatte ~15 depo**, `GITHUB_TOKEN` ile tur başına 150 depo. 30 günde bir yenilenir.
 
-## Tarayıcı bildirimleri (Web Push)
+## Tarayıcı bildirimleri
 
-🔔 **Bildirimler** → eşik seç (E3 / E2+ / E1+) → **Bildirimleri aç**. Bir CVE'nin seviyesi eşiğe
-yükseldiğinde bildirim gelir; sekme kapalıyken de (tarayıcı uygulaması arka planda çalışıyor olmalı).
-"🔥 Gündemdeki zafiyetler için de bildir" seçilirse gündeme giren CVE'ler de bildirilir.
-Bir taramada 3'ten fazla olay varsa tek özet bildirim gönderilir. Bir kaynağın ilk çalıştırması
-(bootstrap) bildirim üretmez.
-
-Web Push yalnızca **HTTPS veya localhost** üzerinde çalışır. Sunucuyu ağda paylaşacaksanız önüne
-TLS sonlandıran bir ters vekil (Caddy, nginx) koyun. VAPID anahtarı `data/vapid_private.pem`
-dosyasındadır; silinirse mevcut abonelikler geçersizleşir.
+🔔 **Bildirimler** → eşik seç (E3 / E2+ / E1+) → **Bildirimleri aç**. Site statik olduğu için bildirimler
+**yalnızca sekme açıkken** gelir: sayfa her dakika yeni tarama sonucunu kontrol eder ve seviyesi eşiğe yükselen
+CVE'leri bildirir. Sayfa yeniden açıldığında son 24 saatte kaçırılan yükselmeler bildirilir. 3'ten fazla olay
+tek özet bildirimde toplanır. "🔥 Gündemdeki zafiyetler için de bildir" gündeme girenleri de ekler.
+Ayarlar yalnızca tarayıcıda (localStorage) saklanır. Bir kaynağın ilk çalıştırması (bootstrap) olay üretmez.
 
 ## Yapı
 
 - `collectors/` kaynak başına modül; `feeds.py` RSS tabanlı vendor PSIRT ve haber kaynakları.
 - `core/exploitability.py` E-level hesabı ve seviye yükselme olayları.
 - `core/textclass.py` vendor/haber metninden exploitation sınıflandırması (olumsuz cümleleri ayıklar).
-- `core/scanner.py` 5 dakikalık tarama motoru, `core/notifier.py` Web Push.
-- `api/app.py` FastAPI: `/api/stats`, `/api/vulns`, `/api/vulns/{cve}`, `/api/events`, `/api/sources`,
-  `GET/POST /api/scan`, `/api/push/{key,subscribe,unsubscribe,test}`.
-- `web/index.html` arayüz, `web/sw.js` push service worker.
+- `core/scanner.py` tarama motoru, `core/export.py` statik site üretimi.
+- `scheduler.py` komut satırı (tarama + dışa aktarma).
+- `web/index.html` radar, `web/nasil.html` nasıl çalışır sayfası, `web/data.js` tarayıcı tarafı veri katmanı ve filtreler.
+- `.github/workflows/scan.yml` zamanlanmış tarama + Pages yayını, `test.yml` testler.
 
 ## Yol haritası
 
 1. ✅ MVP: KEV, SSVC, Metasploit, Nuclei, Exploit-DB, PoC-in-GitHub, EPSS, cvelistV5
-2. ✅ Web Push, 5 dk otomatik tarama, manuel tarama; EUVD, MSRC, Fortinet, Cisco, Palo Alto, THN, BleepingComputer, VulnCheck KEV
+2. ✅ Bildirimler, 5 dk otomatik tarama; EUVD, MSRC, Fortinet, Cisco, Palo Alto, THN, BleepingComputer, VulnCheck KEV
 3. ✅ CIRCL sightings (Shadowserver honeypot, KEV katalogları, gündem), PoC güven analizi
 4. (Ertelendi) Envanter + eşleştirme, SSVC karar ağacı, Nuclei ile aktif doğrulama
-
-## Railway'e kurulum
-
-1. Railway'de **New Project → Deploy from GitHub repo** ile bu depoyu seç. Başlatma komutu `railway.json` içinde tanımlı.
-2. Servise bir **Volume** ekle ve bağlama yolunu `/data` yap. Veritabanı ve VAPID anahtarı burada saklanır; volume olmazsa her deploy'da veriler ve push abonelikleri sıfırlanır.
-3. **Variables** bölümüne ekle:
-   - `HEIMDAL_DATA_DIR=/data`
-   - İsteğe bağlı API anahtarları: `GITHUB_TOKEN`, `VULNCHECK_API_TOKEN` vb. (arayüzdeki anahtar paneli yalnızca localhost'tan çalışır; sunucuda anahtarlar ortam değişkeniyle verilir)
-   - `HEIMDAL_VAPID_SUB=mailto:<adresin>` (push bildirimleri için iletişim adresi)
-4. **Settings → Networking → Generate Domain** ile HTTPS adresi al. Push bildirimleri HTTPS gerektirir.
-
-### Herkese açık mod
-
-Railway'de (`RAILWAY_ENVIRONMENT` tanımlıyken) veya `HEIMDAL_PUBLIC=1` ile çalışınca:
-
-- API anahtarı yönetimi uç noktaları (`/api/settings…`) hiç tanımlanmaz, arayüzde 🔑 butonu görünmez. Anahtarlar ortam değişkeniyle verilir.
-- Elle tarama (`POST /api/scan`) ve "⟳ Şimdi tara" butonu kapalıdır. Otomatik tarama 5 dakikada bir sürer.
-- `/docs`, `/redoc` ve `/openapi.json` kapalıdır.
-- Push aboneliği sayısı sınırlıdır (`HEIMDAL_MAX_SUBSCRIPTIONS`, varsayılan 2000) ve test bildirimi abonelik başına dakikada birle sınırlanır.
-
-Yerelde bu özellikler açık kalır; Railway'de açmak istersen `HEIMDAL_PUBLIC=0` ver (önerilmez).
-
-İlk açılışta veritabanı boştur; ilk tarama tüm kaynakları çekene kadar (birkaç dakika–saat) liste dolmaya devam eder ve bu ilk turda bildirim gönderilmez.
+5. ✅ GitHub Actions + GitHub Pages ile sunucusuz yayın

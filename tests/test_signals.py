@@ -5,7 +5,7 @@ import pytest
 
 from collectors.circl import CirclCollector, classify_sighting, norm_ts
 from collectors.poctrust import apply_verdict
-from core import db, notifier, poctrust, trend
+from core import db, poctrust, trend
 
 NOW = datetime(2026, 12, 17, 12, 0, tzinfo=timezone.utc)
 OLD = "2018-01-01T00:00:00Z"
@@ -148,21 +148,6 @@ def test_migration_adds_columns(tmp_path):
     cols = {r[1] for r in conn.execute("PRAGMA table_info(vulns)")}
     assert {"seen_24h", "seen_7d", "trending_at"} <= cols
     assert conn.execute("SELECT e_level FROM vulns").fetchone()[0] == 2
-
-
-def test_trend_event_only_to_opted_in(tmp_path, monkeypatch):
-    conn = db.connect(tmp_path / "t.db")
-    db.ensure_vuln(conn, "CVE-2026-5")
-    conn.execute("UPDATE vulns SET seen_24h = 9 WHERE cve_id = 'CVE-2026-5'")
-    conn.execute("INSERT INTO events(cve_id, old_level, new_level, at, kind) VALUES ('CVE-2026-5', 1, 1, 'x', 'trend')")
-    for ep, opt in [("https://p/1", 0), ("https://p/2", 1)]:
-        conn.execute("INSERT INTO push_subscriptions(endpoint, p256dh, auth, min_level, notify_trending, created)"
-                     " VALUES (?, 'k', 'a', 1, ?, 'x')", (ep, opt))
-    sent = []
-    monkeypatch.setattr(notifier, "_vapid", lambda: None)
-    monkeypatch.setattr(notifier, "send", lambda conn, s, p: sent.append((s["endpoint"], p["title"])) or True)
-    notifier.dispatch(conn)
-    assert sent == [("https://p/2", "🔥 Gündemde: CVE-2026-5 (24 saatte 9 bahsetme)")]
 
 
 @pytest.mark.parametrize("url,from_list,ok", [
