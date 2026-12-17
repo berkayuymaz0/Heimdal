@@ -1,0 +1,159 @@
+"""CVE Program cvelistV5: yeni/güncellenen CVE'ler ve metadata zenginleştirme.
+
+- deltaLog.json ile son değişen CVE'ler alınır.
+- Evidence'ı olup metadatası eksik CVE'ler kayıt dosyasından zenginleştirilir.
+- CISA Vulnrichment ADP container'ındaki SSVC `Exploitation` değeri evidence olur
+  (active -> E3, poc -> E1).
+"""
+import json
+import logging
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
+
+from core import db
+from core.exploitability import recompute
+from .base import Collector, http_get, norm_cve
+
+log = logging.getLogger("heimdal")
+RAW = "https://raw.githubusercontent.com/CVEProject/cvelistV5/main/cves"
+DELTA_LOG = f"{RAW}/deltaLog.json"
+SSVC_KIND = {"active": "active", "poc": "poc"}
+
+
+def record_url(cve: str) -> str:
+    _, year, num = cve.split("-")
+    return f"{RAW}/{year}/{int(num) // 1000}xxx/{cve}.json"
+
+
+def _cvss(metrics: list) -> tuple[float | None, str | None]:
+    for key in ("cvssV4_0", "cvssV3_1", "cvssV3_0", "cvssV2_0"):
+        for m in metrics or []:
+            if key in m and m[key].get("baseScore") is not None:
+                return float(m[key]["baseScore"]), m[key].get("vectorString")
+    return None, None
+
+
+def parse_record(rec: dict) -> dict | None:
+    """cvelistV5 JSON kaydını düz bir sözlüğe çevirir. REJECTED kayıtlar için None."""
+    meta = rec.get("cveMetadata", {})
+    if meta.get("state") != "PUBLISHED":
+        return None
+    cna = rec.get("containers", {}).get("cna", {})
+    adps = rec.get("containers", {}).get("adp", []) or []
+    desc = next((d["value"] for d in cna.get("descriptions", []) if d.get("lang", "").startswith("en")),
+                (cna.get("descriptions") or [{}])[0].get("value"))
+    cvss, vector = _cvss(cna.get("metrics"))
+    ssvc = {}
+    for adp in adps:
+        for m in adp.get("metrics", []) or []:
+            other = m.get("other") or {}
+            if other.get("type") == "ssvc":
+                for opt in other.get("content", {}).get("options", []):
+                    ssvc.update(opt)
+        if cvss is None:
+            cvss, vector = _cvss(adp.get("metrics"))
+    affected = [
+        {"vendor": a.get("vendor"), "product": a.get("product"),
+         "versions": a.get("versions") or [], "cpes": a.get("cpes") or []}
+        for a in cna.get("affected", []) or []
+    ]
+    first = affected[0] if affected else {}
+    title = cna.get("title") or (desc[:140] if desc else None)
+    return {
+        "cve_id": norm_cve(meta["cveId"]),
+        "title": title, "description": desc,
+        "vendor": first.get("vendor"), "product": first.get("product"),
+        "cvss": cvss, "cvss_vector": vector,
+        "published": meta.get("datePublished"), "updated": meta.get("dateUpdated"),
+        "ssvc_exploitation": (ssvc.get("Exploitation") or "").lower() or None,
+        "ssvc_automatable": (ssvc.get("Automatable") or "").lower() or None,
+        "ssvc_impact": (ssvc.get("Technical Impact") or "").lower() or None,
+        "affected": affected,
+    }
+
+
+def store_parsed(conn, p: dict) -> None:
+    cve = p["cve_id"]
+    # Başlık/vendor KEV'den gelmiş olabilir; CVE kaydı daha yetkili kaynak, üzerine yaz
+    db.update_vuln(conn, cve, {k: v for k, v in p.items() if k != "affected"} | {"enriched_at": db.now()})
+    conn.execute("DELETE FROM affected WHERE cve_id = ?", (cve,))
+    conn.executemany(
+        "INSERT INTO affected(cve_id, vendor, product, versions, cpes) VALUES (?,?,?,?,?)",
+        [(cve, a["vendor"], a["product"], json.dumps(a["versions"]), json.dumps(a["cpes"])) for a in p["affected"]],
+    )
+    # SSVC evidence: tek satır, değer değişirse güncellenir
+    kind = SSVC_KIND.get(p.get("ssvc_exploitation") or "")
+    url = f"https://www.cve.org/CVERecord?id={cve}"
+    existing = conn.execute("SELECT kind FROM evidence WHERE cve_id=? AND source='cisa_ssvc'", (cve,)).fetchone()
+    if kind is None:
+        conn.execute("DELETE FROM evidence WHERE cve_id=? AND source='cisa_ssvc'", (cve,))
+    elif existing is None:
+        db.add_evidence(conn, cve, "cisa_ssvc", kind, url, f"SSVC Exploitation: {p['ssvc_exploitation']}")
+    elif existing["kind"] != kind:
+        conn.execute("UPDATE evidence SET kind=?, detail=? WHERE cve_id=? AND source='cisa_ssvc'",
+                     (kind, f"SSVC Exploitation: {p['ssvc_exploitation']}", cve))
+
+
+def _fetch(cve: str) -> tuple[str, dict | None, str | None]:
+    try:
+        return cve, http_get(record_url(cve), timeout=30).json(), None
+    except Exception as e:
+        status = getattr(getattr(e, "response", None), "status_code", None)
+        return cve, None, "404" if status == 404 else str(e)
+
+
+class CveListCollector(Collector):
+    name = "cvelist"
+    label = "CVE Program (cvelistV5)"
+    enrich_limit = 1500
+    first_run_days = 3
+
+    def _delta_cves(self, conn) -> set[str]:
+        state = conn.execute("SELECT last_ok FROM source_state WHERE source=?", (self.name,)).fetchone()
+        since = (state["last_ok"] if state and state["last_ok"]
+                 else (datetime.now(timezone.utc) - timedelta(days=self.first_run_days)).strftime("%Y-%m-%dT%H:%M:%SZ"))
+        out = set()
+        for entry in http_get(DELTA_LOG, timeout=120).json():
+            if entry.get("fetchTime", "") < since:
+                continue
+            for item in (entry.get("new") or []) + (entry.get("updated") or []):
+                out.add(norm_cve(item["cveId"]))
+        return out
+
+    def run(self, conn):
+        first_run = not db.source_has_run(conn, self.name)
+        try:
+            delta = self._delta_cves(conn)
+        except Exception as e:
+            db.set_source_state(conn, self.name, "error", message=str(e)[:500])
+            conn.commit()
+            return {"source": self.name, "status": "error", "error": str(e)}
+        backlog = [r[0] for r in conn.execute(
+            "SELECT cve_id FROM vulns WHERE enriched_at IS NULL"
+            " ORDER BY e_level DESC, kev_date DESC, cve_id DESC LIMIT ?", (self.enrich_limit,))]
+        todo = list(dict.fromkeys(list(delta) + backlog))
+        ok = failed = 0
+        with ThreadPoolExecutor(max_workers=16) as pool:
+            for i, (cve, rec, err) in enumerate(pool.map(_fetch, todo), 1):
+                if i % 500 == 0:
+                    conn.commit()  # uzun zenginleştirmede yazma kilidini tutma
+                if rec is None:
+                    if err == "404":
+                        # Henüz yayınlanmamış (RESERVED) CVE; yayınlanınca deltaLog'dan tekrar gelir
+                        db.update_vuln(conn, cve, {"enriched_at": db.now()})
+                    else:
+                        failed += 1
+                    continue
+                p = parse_record(rec)
+                if p is None:
+                    # Reddedilmiş kayıt: tekrar denenmesin
+                    db.update_vuln(conn, cve, {"enriched_at": db.now(), "title": "REJECTED"}, only_if_empty=True)
+                    continue
+                store_parsed(conn, p)
+                ok += 1
+        events = recompute(conn, todo, emit_events=not first_run)
+        msg = f"{len(delta)} delta, {ok} zenginleştirildi, {failed} hata"
+        db.set_source_state(conn, self.name, "ok", count=ok, message=msg)
+        conn.commit()
+        log.info("cvelist: %s, %d olay", msg, events)
+        return {"source": self.name, "status": "ok", "records": ok, "failed": failed, "events": events}

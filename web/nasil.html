@@ -1,0 +1,526 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nasıl çalışır · Heimdal</title>
+<style>
+  :root {
+    --bg: #0e1116; --panel: #161b22; --line: #2a313c; --text: #e6edf3; --muted: #8b949e;
+    --e3: #f85149; --e2: #f0883e; --e1: #d29922; --e0: #6e7681; --accent: #58a6ff;
+    --ok: #3fb950; --trend: #db61a2; --hover: #1c2230; --sel: #1c2a3f; --r: 10px;
+  }
+  * { box-sizing: border-box; }
+  html { color-scheme: dark; scroll-behavior: smooth; scroll-padding-top: 76px; }
+  body { margin: 0; font: 15px/1.65 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); -webkit-font-smoothing: antialiased; }
+  a { color: var(--accent); text-decoration: none; } a:hover { text-decoration: underline; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  code, .mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: .88em; }
+  code { background: var(--panel); border: 1px solid var(--line); border-radius: 5px; padding: 0 5px; }
+  .sub { color: var(--muted); font-size: 13px; }
+
+  header { position: sticky; top: 0; z-index: 30; display: flex; align-items: center; gap: 16px; padding: 10px 24px;
+    background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
+  .brand { display: flex; align-items: center; gap: 10px; color: var(--text); }
+  .brand:hover { text-decoration: none; }
+  .brand svg { width: 30px; height: 30px; }
+  .brand h1 { margin: 0; font-size: 17px; line-height: 1.2; }
+  .brand p { margin: 0; color: var(--muted); font-size: 12px; }
+  .back { margin-left: auto; border: 1px solid var(--line); border-radius: 8px; padding: 5px 12px; font-size: 13px; color: var(--text); background: var(--panel); }
+  .back:hover { text-decoration: none; border-color: var(--accent); }
+
+  .layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 40px; max-width: 1180px; margin: 0 auto; padding: 32px 24px 80px; }
+  nav.toc { position: sticky; top: 80px; align-self: start; font-size: 13px; }
+  nav.toc b { display: block; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; margin-bottom: 8px; }
+  nav.toc a { display: block; color: var(--muted); padding: 4px 10px; border-left: 2px solid var(--line); }
+  nav.toc a:hover { color: var(--text); text-decoration: none; border-left-color: var(--muted); }
+  nav.toc a.on { color: var(--text); border-left-color: var(--accent); }
+
+  article { min-width: 0; }
+  article > section { margin-bottom: 56px; }
+  h2 { font-size: 22px; margin: 0 0 6px; letter-spacing: -.01em; }
+  h2 + .lead { margin-top: 0; }
+  h3 { font-size: 15px; margin: 26px 0 8px; }
+  .lead { color: color-mix(in srgb, var(--text) 80%, var(--muted)); font-size: 16px; }
+  p { margin: 0 0 12px; }
+  ul.plain { padding-left: 20px; margin: 0 0 12px; } ul.plain li { margin-bottom: 4px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 18px 20px; }
+  .hero h2 { font-size: 30px; margin-bottom: 10px; }
+  .hero .lead { font-size: 17px; max-width: 760px; }
+  .principles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 20px; }
+  .principles .card b { display: block; margin-bottom: 4px; }
+  .principles .card p { color: var(--muted); font-size: 14px; margin: 0; }
+
+  .lvl { display: inline-flex; align-items: center; justify-content: center; min-width: 30px; height: 20px; padding: 0 6px; border-radius: 5px;
+    font-size: 11.5px; font-weight: 700; color: var(--bg); vertical-align: 1px; }
+  .l3 { background: var(--e3); } .l2 { background: var(--e2); } .l1 { background: var(--e1); } .l0 { background: var(--e0); }
+  .badge { display: inline-flex; align-items: center; font-size: 11.5px; line-height: 19px; padding: 0 8px; margin: 2px 3px 2px 0;
+    border: 1px solid var(--line); border-radius: 999px; white-space: nowrap; color: var(--muted); }
+  .b-active { color: var(--e3); border-color: color-mix(in srgb, var(--e3) 55%, transparent); background: color-mix(in srgb, var(--e3) 10%, transparent); }
+  .b-weaponized { color: var(--e2); border-color: color-mix(in srgb, var(--e2) 55%, transparent); background: color-mix(in srgb, var(--e2) 10%, transparent); }
+  .b-poc { color: var(--e1); border-color: color-mix(in srgb, var(--e1) 55%, transparent); background: color-mix(in srgb, var(--e1) 9%, transparent); }
+  .b-low { border-style: dashed; }
+  .b-ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 55%, transparent); background: color-mix(in srgb, var(--ok) 9%, transparent); }
+  .b-warn { background: var(--e2); color: var(--bg); border-color: var(--e2); font-weight: 600; }
+  .b-trend { color: var(--trend); border-color: color-mix(in srgb, var(--trend) 55%, transparent); }
+  .b-info { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 50%, transparent); }
+
+  /* akış şeması */
+  .flow { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 0; margin: 20px 0 8px; }
+  .flow .step { position: relative; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 14px 12px; margin-right: 22px; }
+  .flow .step:last-child { margin-right: 0; }
+  .flow .step:not(:last-child)::after { content: "→"; position: absolute; right: -19px; top: 50%; transform: translateY(-50%); color: var(--muted); font-size: 16px; }
+  .flow .n { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--sel); color: var(--accent); font-size: 12px; font-weight: 700; margin-bottom: 6px; }
+  .flow b { display: block; font-size: 13.5px; line-height: 1.3; margin-bottom: 4px; }
+  .flow span.d { display: block; color: var(--muted); font-size: 12px; line-height: 1.45; }
+  .flow .step.key { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 7%, var(--panel)); }
+
+  /* seviye merdiveni */
+  .ladder { display: grid; gap: 8px; margin: 16px 0; }
+  .rung { display: grid; grid-template-columns: 54px 200px minmax(0, 1fr); gap: 14px; align-items: center; background: var(--panel);
+    border: 1px solid var(--line); border-left: 3px solid var(--c); border-radius: var(--r); padding: 12px 16px; }
+  .rung .lvl { height: 26px; min-width: 40px; font-size: 13px; }
+  .rung b { font-size: 14px; }
+  .rung .sub { font-size: 13px; }
+  .rung .n { font-variant-numeric: tabular-nums; color: var(--text); }
+  .r3 { --c: var(--e3); } .r2 { --c: var(--e2); } .r1 { --c: var(--e1); } .r0 { --c: var(--e0); }
+
+  .rule { border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line)); background: color-mix(in srgb, var(--accent) 6%, var(--panel));
+    border-radius: var(--r); padding: 14px 18px; margin: 14px 0; font-size: 15px; }
+  .rule b { color: var(--accent); }
+  .note { border-left: 3px solid var(--e1); padding: 6px 14px; margin: 12px 0; color: color-mix(in srgb, var(--text) 85%, var(--muted)); font-size: 14px; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .two .card h3 { margin-top: 0; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+  th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; }
+  tr:last-child td { border-bottom: 0; }
+  .tablecard { padding: 4px 8px; overflow-x: auto; }
+  .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .st-ok { color: var(--ok); } .st-error { color: var(--e3); } .st-disabled { color: var(--muted); }
+
+  /* karar inceleyici */
+  .inspector { padding: 20px; }
+  .inspector form { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .inspector input { flex: 1 1 240px; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; font: inherit; font-family: ui-monospace, Menlo, monospace; }
+  .inspector input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 20%, transparent); }
+  button { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 8px 14px; font: inherit; font-size: 13.5px; cursor: pointer; }
+  button:hover { border-color: var(--accent); background: var(--hover); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--bg); font-weight: 600; }
+  .examples { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 10px; font-size: 13px; color: var(--muted); }
+  .examples button { padding: 3px 10px; font-size: 12.5px; border-radius: 999px; background: var(--bg); }
+  #verdict { margin-top: 18px; }
+  .vhead { display: flex; align-items: center; gap: 12px; padding-bottom: 14px; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
+  .vhead .lvl { height: 30px; min-width: 44px; font-size: 14px; }
+  .vhead h3 { margin: 0; font-family: ui-monospace, Menlo, monospace; font-size: 17px; }
+  .vhead a { margin-left: auto; font-size: 13px; }
+  ol.steps { list-style: none; padding: 0; margin: 0; counter-reset: s; }
+  ol.steps > li { position: relative; padding: 14px 0 14px 40px; border-bottom: 1px solid var(--line); counter-increment: s; }
+  ol.steps > li:last-child { border-bottom: 0; }
+  ol.steps > li::before { content: counter(s); position: absolute; left: 0; top: 14px; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center;
+    background: var(--sel); color: var(--accent); font-size: 12.5px; font-weight: 700; }
+  ol.steps > li.final::before { content: "✓"; background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); }
+  ol.steps b.t { display: block; margin-bottom: 4px; }
+  .evgrid { display: grid; grid-template-columns: 70px minmax(0, 1fr); gap: 6px 12px; margin-top: 8px; font-size: 13.5px; align-items: start; }
+  .evgrid .k { color: var(--muted); font-size: 12px; padding-top: 2px; }
+  .evgrid .dim { opacity: .45; }
+  .muted-list { color: var(--muted); font-size: 13px; margin: 6px 0 0; padding-left: 18px; }
+  .err { color: var(--e3); }
+
+  .formula { font-family: ui-monospace, Menlo, monospace; font-size: 13.5px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px; margin: 10px 0; overflow-x: auto; }
+
+  @media (max-width: 980px) {
+    .layout { grid-template-columns: 1fr; } nav.toc { display: none; }
+    .flow { grid-template-columns: 1fr 1fr; gap: 10px; } .flow .step { margin-right: 0; } .flow .step::after { display: none; }
+    .principles, .two { grid-template-columns: 1fr; }
+    .rung { grid-template-columns: 50px 1fr; } .rung .sub { grid-column: 1 / -1; }
+    .brand p { display: none; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <a class="brand" href="/">
+    <svg viewBox="0 0 32 32" aria-hidden="true">
+      <circle cx="16" cy="16" r="14" fill="none" stroke="#2a313c" stroke-width="2"/>
+      <circle cx="16" cy="16" r="8" fill="none" stroke="#2a313c" stroke-width="2"/>
+      <path d="M16 16 L16 2 A14 14 0 0 1 29.2 11.3 Z" fill="#58a6ff" opacity=".35"/>
+      <circle cx="16" cy="16" r="2.4" fill="#58a6ff"/>
+      <circle cx="23" cy="8.5" r="2.2" fill="#f85149"/>
+    </svg>
+    <div><h1>Heimdal</h1><p>Nasıl çalışır</p></div>
+  </a>
+  <a class="back" href="/">← Radara dön</a>
+</header>
+
+<div class="layout">
+  <nav class="toc" id="toc">
+    <b>İçindekiler</b>
+    <a href="#ozet">Özet</a>
+    <a href="#akis">Karar akışı</a>
+    <a href="#seviyeler">Seviyeler</a>
+    <a href="#guven">Güven: yüksek / düşük</a>
+    <a href="#inceleyici">Bir kararı incele</a>
+    <a href="#kaynaklar">Kaynaklar</a>
+    <a href="#metin">Metinden kanıt çıkarma</a>
+    <a href="#tarama">Tarama döngüsü</a>
+    <a href="#gundem">Gündem sinyali</a>
+    <a href="#poc">PoC güven analizi</a>
+    <a href="#skorlar">CVSS, EPSS, SSVC</a>
+    <a href="#bildirim">Bildirimler</a>
+    <a href="#sinirlar">Sınırlar</a>
+  </nav>
+
+  <article>
+    <section id="ozet" class="hero">
+      <h2>Skor değil, kanıt.</h2>
+      <p class="lead">Heimdal bir zafiyetin ne kadar <i>ciddi göründüğüne</i> değil, <b>gerçekten sömürülebilir olduğuna dair kanıt bulunup bulunmadığına</b> bakar.
+        CVSS 5 olup aktif olarak sömürülen bir açık, CVSS 10 olup hiç exploit'i olmayan bir açıktan önce gelir.</p>
+      <p class="sub" id="liveSummary"></p>
+      <div class="principles">
+        <div class="card"><b>📎 Her karar bir kanıta dayanır</b><p>Her seviye, tıklanıp açılabilen somut bir kaynağa (katalog kaydı, exploit modülü, PoC deposu, vendor bülteni) bağlıdır.</p></div>
+        <div class="card"><b>🔒 Yalnızca güvenilir kanıt sayılır</b><p>Haber ve topluluk bildirimleri gösterilir ama seviyeyi yükseltmez. Şüpheli PoC depoları da sayılmaz.</p></div>
+        <div class="card"><b>🔔 Değişim bildirilir</b><p>Bir zafiyetin seviyesi yükseldiği an olay kaydedilir; eşiğinize uyuyorsa tarayıcı bildirimi gelir.</p></div>
+      </div>
+    </section>
+
+    <section id="akis">
+      <h2>Karar akışı</h2>
+      <p class="lead">Her 5 dakikada bir şu zincir çalışır:</p>
+      <div class="flow">
+        <div class="step"><span class="n">1</span><b>Kaynaklar taranır</b><span class="d">KEV, EUVD, MSRC, PSIRT'ler, Metasploit, Nuclei, Exploit-DB, GitHub PoC, CIRCL…</span></div>
+        <div class="step"><span class="n">2</span><b>Kanıt kaydedilir</b><span class="d">CVE · kaynak · tür (aktif / silah / PoC) · güven · bağlantı</span></div>
+        <div class="step"><span class="n">3</span><b>Güven süzgeci</b><span class="d">Düşük güvenli kanıtlar seviye hesabından çıkarılır</span></div>
+        <div class="step key"><span class="n">4</span><b>Seviye = en güçlü kanıt</b><span class="d">Aktif → E3, silah → E2, PoC → E1, yoksa E0</span></div>
+        <div class="step"><span class="n">5</span><b>Yükseldiyse olay</b><span class="d">Eski ve yeni seviye zamanıyla kaydedilir</span></div>
+        <div class="step"><span class="n">6</span><b>Bildirim ve liste</b><span class="d">Eşiğe uyan olaylar push ile gönderilir</span></div>
+      </div>
+      <p class="sub">Seviye her kanıt değişiminde sıfırdan hesaplanır; geçmişte ne olduğu değil, şu an elde hangi kanıtın bulunduğu belirler.</p>
+    </section>
+
+    <section id="seviyeler">
+      <h2>Seviyeler (E-level)</h2>
+      <p class="lead">Dört seviye, saldırganın elinde ne olduğunu anlatır: hiçbir şey, bir kavram kanıtı, kullanıma hazır bir silah ya da sahada gerçekleşmiş saldırılar.</p>
+      <div class="ladder">
+        <div class="rung r3"><span class="lvl l3">E3</span><div><b>Aktif sömürü</b><div class="sub"><span class="n" data-n="3"></span></div></div>
+          <div class="sub">Gerçek saldırılarda kullanıldığı doğrulanmış: CISA KEV, VulnCheck KEV, ENISA EUVD, Microsoft "Exploited: Yes", vendor PSIRT'in "aktif sömürü" ifadesi, Shadowserver honeypot gözlemi, CISA SSVC <code>active</code>.</div></div>
+        <div class="rung r2"><span class="lvl l2">E2</span><div><b>Silahlanmış exploit</b><div class="sub"><span class="n" data-n="2"></span></div></div>
+          <div class="sub">Herkesin tek komutla çalıştırabileceği, bakımı yapılan araçlarda hazır: Metasploit modülü, Nuclei şablonu, Exploit-DB'de doğrulanmış (DoS olmayan) exploit.</div></div>
+        <div class="rung r1"><span class="lvl l1">E1</span><div><b>Public PoC</b><div class="sub"><span class="n" data-n="1"></span></div></div>
+          <div class="sub">Kamuya açık kavram kanıtı kodu var ama olgun bir araçta değil: GitHub PoC depoları, doğrulanmamış Exploit-DB kayıtları, CISA SSVC <code>poc</code>, VulnCheck XDB.</div></div>
+        <div class="rung r0"><span class="lvl l0">E0</span><div><b>Kanıt yok</b><div class="sub"><span class="n" data-n="0"></span></div></div>
+          <div class="sub">İzleniyor (ör. gündemde olduğu için) ama güvenilir bir sömürü kanıtı henüz yok. Bu "güvenli" demek değildir, sadece "kanıt görülmedi" demektir.</div></div>
+      </div>
+      <div class="rule"><b>Kural:</b> Bir CVE'nin seviyesi, ona ait <b>yüksek güvenli</b> kanıtlar içindeki en güçlü türdür. Kanıtlar toplanmaz veya puanlanmaz:
+        on tane PoC bir CVE'yi E2 yapmaz; tek bir KEV kaydı E3 yapar.</div>
+      <p>Bir kaynak kaydı listesinden kaldırırsa (ör. KEV'den düşen hatalı kayıt) o kanıt da silinir ve seviye kendiliğinden düşebilir. Düşüşler bildirim üretmez, yalnızca yükselmeler üretir.</p>
+    </section>
+
+    <section id="guven">
+      <h2>Güven: yüksek ve düşük kanıt</h2>
+      <p class="lead">Her kanıt bir güven derecesi taşır. Yalnızca yüksek güvenli kanıt seviyeyi belirler; düşük güvenliler bağlam olarak gösterilir.</p>
+      <div class="two">
+        <div class="card"><h3><span class="badge b-active">yüksek</span> Seviyeyi belirler</h3>
+          <ul class="plain">
+            <li>Resmi kataloglar: CISA KEV, ENISA EUVD, VulnCheck KEV, CIRCL/CISA/ENISA/Shadowserver KEV katalogları</li>
+            <li>Vendor'ın kendi beyanı: MSRC, Fortinet, Cisco, Palo Alto</li>
+            <li>Exploit araçlarının kendi veritabanları: Metasploit, Nuclei, Exploit-DB</li>
+            <li>PoC depoları (güven analizinde şüpheli çıkmadıkça)</li>
+          </ul></div>
+        <div class="card"><h3><span class="badge b-low">düşük</span> Gösterilir, seviyeyi yükseltmez</h3>
+          <ul class="plain">
+            <li>Haber siteleri (The Hacker News, BleepingComputer): ikinci el, başlıklar abartılı olabilir</li>
+            <li>CIRCL topluluk "sömürüldü" bildirimleri (bir Telegram kanalı, blog vb.)</li>
+            <li>Toplayıcı KEV listeleri (Previdian, SiberKapan): başka listelerin kopyası</li>
+            <li>Şüpheli veya kaldırılmış bulunan PoC depoları</li>
+          </ul></div>
+      </div>
+      <p class="note">Düşük güvenli kanıt boşuna değildir: bir haber genellikle resmi kataloglardan saatler veya günler önce çıkar. Listede kesikli rozetle görünür, erken bir uyarı işaretidir.</p>
+    </section>
+
+    <section id="inceleyici">
+      <h2>Bir kararı incele</h2>
+      <p class="lead">Bir CVE girin; Heimdal'ın o CVE için seviyeye nasıl karar verdiğini adım adım görün.</p>
+      <div class="card inspector">
+        <form id="inspectForm">
+          <input id="cveInput" placeholder="CVE-2021-44228" spellcheck="false" autocomplete="off" aria-label="CVE ID">
+          <button class="primary">Kararı göster</button>
+        </form>
+        <div class="examples" id="examples">Örnekler:</div>
+        <div id="verdict"></div>
+      </div>
+    </section>
+
+    <section id="kaynaklar">
+      <h2>Kaynaklar</h2>
+      <p class="lead">Her kaynak belirli bir kanıt türü üretir. Tablodaki durum ve kayıt sayıları canlıdır.</p>
+      <div class="card tablecard">
+        <table>
+          <thead><tr><th>Kaynak</th><th>Ürettiği kanıt</th><th>Güven</th><th>Sıklık</th><th>Durum</th><th class="num">Kayıt</th></tr></thead>
+          <tbody id="srcRows"><tr><td colspan="6" class="sub">Yükleniyor…</td></tr></tbody>
+        </table>
+      </div>
+      <p class="sub" style="margin-top:10px">Ek olarak CISA SSVC (Vulnrichment) kararları CVE Programı kaynağıyla birlikte okunur ve Shadowserver honeypot gözlemleri CIRCL üzerinden gelir.</p>
+    </section>
+
+    <section id="metin">
+      <h2>Metinden kanıt çıkarma</h2>
+      <p class="lead">Vendor bültenleri ve haberler yapılandırılmış alan yerine düz metin verir. Heimdal bu metni cümle cümle okur.</p>
+      <ul class="plain">
+        <li>"actively exploited", "exploited in the wild", "aware of … attacks", "zero-day attacks" gibi ifadeler → <span class="badge b-active">aktif sömürü</span></li>
+        <li>"proof-of-concept", "exploit code is publicly available" gibi ifadeler → <span class="badge b-poc">PoC</span></li>
+        <li><b>Olumsuz cümleler atlanır.</b> "We are not aware of any malicious use" veya "no known exploitation" içeren cümle kanıt sayılmaz.</li>
+      </ul>
+      <div class="formula">"A proof-of-concept is publicly available. Fortinet is not aware of exploitation in the wild."<br>
+        <span class="sub">→ 1. cümle: PoC ✓ · 2. cümle: olumsuz, atlandı · sonuç: <span class="badge b-poc">PoC</span></span></div>
+      <p>Bulunan cümle kanıtın açıklaması olarak saklanır; detay panelinde "neden" sorusunun cevabı olarak görünür. Cisco'da yalnızca CSAF belgesindeki "Exploitation" notu, Palo Alto'da yalnızca bültenin <code>exploit</code> alanları okunur; böylece genel açıklama metnindeki tesadüfi kelimeler yanlış sınıflandırma yapmaz.</p>
+    </section>
+
+    <section id="tarama">
+      <h2>Tarama döngüsü</h2>
+      <ul class="plain">
+        <li>Tarayıcı her <b>5 dakikada</b> bir uyanır. Her kaynağın kendi en kısa aralığı vardır (ör. EUVD ve MSRC 30 dk, EPSS ve VulnCheck 60 dk); süresi dolmamış kaynak o turda atlanır.</li>
+        <li><b>Koşullu istek:</b> Sunucu <code>ETag</code>/<code>Last-Modified</code> destekliyorsa dosya değişmediğinde hiç indirilmez.</li>
+        <li><b>Tam liste kaynakları</b> (KEV, Metasploit, Nuclei…) her seferinde tüm listeyi verir; listeden çıkan kayıtların kanıtı silinir. Liste eksik gelirse (ör. sayfalama yarıda kesilirse) hiçbir şey silinmez.</li>
+        <li><b>İlk çalıştırma sessizdir:</b> Bir kaynak ilk kez başarıyla çalıştığında binlerce eski kaydı "yeni yükselme" sayıp bildirim yağdırmaz. Olaylar ancak sonraki çalışmalarda gerçekten yeni olan kanıtlardan doğar.</li>
+        <li>Bir kaynak hata verirse yalnızca o kaynağın değişiklikleri geri alınır; diğerleri etkilenmez. Hata, üst bardaki <b>📡 Kaynaklar</b> rozetinde görünür.</li>
+        <li><b>⟳ Şimdi tara</b> tüm kaynakları aralıklarını beklemeden çalıştırır.</li>
+      </ul>
+    </section>
+
+    <section id="gundem">
+      <h2>Gündem sinyali 🔥</h2>
+      <p class="lead">CIRCL Vulnerability-Lookup, sosyal medyada (Mastodon, Bluesky vb.) CVE'lerden bahsedilmesini toplar. Heimdal bunu bir seviye kanıtı olarak değil, <b>ayrı bir dikkat sinyali</b> olarak kullanır.</p>
+      <div class="formula">gündeme girer ⇔ son 24 saat ≥ 5 bahsetme<br>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;VE son 24 saat ≥ 3 × (önceki 7 günün günlük ortalaması, en az 1)</div>
+      <ul class="plain">
+        <li>Hep konuşulan eski CVE'ler değil, <b>ani artış</b> yakalanır.</li>
+        <li>Aynı CVE en fazla 7 günde bir gündem olayı üretir.</li>
+        <li>Seviyeden bağımsızdır: E0 bir CVE de gündeme girebilir; bu genellikle exploit çıkmak üzere olduğunun işaretidir.</li>
+        <li>Gündem bildirimleri ayrı bir seçenektir (🔔 Bildirimler → "Gündemdeki zafiyetler için de bildir").</li>
+      </ul>
+    </section>
+
+    <section id="poc">
+      <h2>PoC güven analizi</h2>
+      <p class="lead">GitHub'daki "PoC" depolarının bir kısmı sahtedir ve araştırmacıları hedef alan zararlı yazılım içerir. Heimdal PoC depolarını kodunu çalıştırmadan, statik olarak inceler.</p>
+      <div class="two">
+        <div class="card"><h3>Güçlü işaretler (tek başına yeterli)</h3>
+          <ul class="plain">
+            <li>Gizlenmiş kodun çözülüp çalıştırılması (<code>exec(b64decode(…))</code>)</li>
+            <li>Uzun base64 bloğu + çözücü</li>
+            <li>Kodlanmış PowerShell (<code>-enc</code>)</li>
+            <li>Veri sızdırma izleri (Discord/Telegram webhook vb.)</li>
+            <li>Kurulum dosyasında <code>curl … | sh</code></li>
+            <li>Derlenmiş dosya/arşiv (köklü depolar hariç)</li>
+          </ul></div>
+        <div class="card"><h3>Zayıf işaretler (iki tanesi yeterli)</h3>
+          <ul class="plain">
+            <li>Sahip hesabı 30 günden yeni</li>
+            <li>Depo 3 günden yeni ve hiç yıldızı yok</li>
+            <li>README/kodda CVE numarası geçmiyor</li>
+            <li>Kodda indirip shell'e veren komut</li>
+          </ul></div>
+      </div>
+      <p style="margin-top:14px">Sonuç: <span class="badge b-ok">✓ güvenilir</span> (≥20 yıldız, 1+ yıllık hesap, işaret yok) ·
+        <span class="badge">? belirsiz</span> · <span class="badge b-warn">⚠ şüpheli</span> · <span class="badge b-low">✕ kaldırılmış</span>.
+        Şüpheli veya kaldırılmış depoya dayanan kanıt <b>düşük güvene indirilir</b> ve seviyeyi yükseltmez.</p>
+      <p class="note">Bu analiz bir ön elemedir, güvence değildir. "Güvenilir" işaretli bir PoC'yi bile kodunu okumadan ve izole bir ortam dışında çalıştırmayın.</p>
+    </section>
+
+    <section id="skorlar">
+      <h2>CVSS, EPSS ve SSVC ne işe yarar?</h2>
+      <p class="lead">Skorlar seviyeyi <b>belirlemez</b>; aynı seviyedeki kayıtları önceliklendirmek ve süzmek için kullanılır.</p>
+      <table>
+        <thead><tr><th>Ölçü</th><th>Ne söyler</th><th>Heimdal'da kullanımı</th></tr></thead>
+        <tbody>
+          <tr><td><b>CVSS</b></td><td>Sömürülürse etkisi ne kadar ağır olur (teorik)</td><td>Gösterim, sıralama; vektörden "Uzaktan + yetkisiz" filtresi (<code>AV:N</code> ve <code>PR:N</code>)</td></tr>
+          <tr><td><b>EPSS</b></td><td>Önümüzdeki 30 günde sömürülme olasılığı (istatistiksel tahmin)</td><td>Gösterim, sıralama; "Erken uyarı" görünümünün sıralaması</td></tr>
+          <tr><td><b>SSVC</b></td><td>CISA'nın karar ağacı girdileri: Exploitation, Automatable, Technical Impact</td><td>Exploitation <code>active</code>/<code>poc</code> kanıt olarak sayılır; Automatable filtre olarak kullanılır</td></tr>
+        </tbody>
+      </table>
+      <p class="sub" style="margin-top:10px">Neden skor kullanılmıyor? Sömürülen açıkların önemli bir kısmı "orta" CVSS'e sahiptir; yüksek CVSS'li açıkların çoğu ise hiç sömürülmez. Kanıt, tahminden daha güçlü bir sinyaldir.</p>
+    </section>
+
+    <section id="bildirim">
+      <h2>Bildirimler</h2>
+      <ul class="plain">
+        <li>Bir CVE'nin seviyesi <b>eşiğinize veya üstüne yükseldiğinde</b> bildirim gelir (E3, E2+ veya E1+).</li>
+        <li>Bir taramada 3'ten fazla olay varsa tek bir <b>özet bildirim</b> gönderilir; tıklayınca "Acil" görünümü açılır.</li>
+        <li>Web Push kullanılır: sekme kapalıyken de gelir (tarayıcının arka planda açık olması yeterli).</li>
+        <li>Bir CVE için aynı yükselme iki kez bildirilmez; seviye düşüşleri bildirilmez.</li>
+      </ul>
+    </section>
+
+    <section id="sinirlar">
+      <h2>Sınırlar</h2>
+      <ul class="plain">
+        <li><b>Görmediğini bilemez.</b> Kanıtı hiçbir kaynakta yayımlanmamış bir sömürü E0 kalır. E0 "güvenli" anlamına gelmez.</li>
+        <li><b>Kaynak gecikmesi.</b> Resmi kataloglar sömürüyü genellikle gerçekleştikten sonra kaydeder; bu yüzden düşük güvenli haber ve gündem sinyalleri de gösterilir.</li>
+        <li><b>Metin sınıflandırma kurallara dayanır.</b> Alışılmadık bir ifade kaçabilir; hatalı eşleşmeler olumsuz cümle süzgecine rağmen nadiren olabilir. Her kanıtın kaynak cümlesi bu yüzden görünürdür.</li>
+        <li><b>Envanter yok.</b> Heimdal sizin sistemlerinizde ne çalıştığını bilmez; "bizi etkiliyor mu" sorusu için vendor filtresini kullanın.</li>
+        <li><b>Bazı kaynaklar anahtar ister.</b> VulnCheck için token, PoC güven analizinin hızlı çalışması için GitHub token gerekir (🔑 API anahtarları).</li>
+      </ul>
+    </section>
+  </article>
+</div>
+
+<script>
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const safeUrl = u => /^https?:\/\//i.test(u || "") ? u : "#";
+const fmt = n => Number(n || 0).toLocaleString("tr-TR");
+const pct = x => x == null ? "–" : (x * 100).toFixed(x < 0.1 ? 2 : 1) + "%";
+const getJSON = async u => { const r = await fetch(u); if (!r.ok) throw new Error(r.status); return r.json(); };
+const KIND_LEVEL = { active: 3, weaponized: 2, poc: 1 };
+const KIND_TXT = { active: "aktif sömürü", weaponized: "silahlanmış exploit", poc: "public PoC" };
+const LEVEL_TXT = { 3: "Aktif sömürü", 2: "Silahlanmış exploit", 1: "Public PoC", 0: "Kanıt yok" };
+const SRC = { cisa_kev: "CISA KEV", cisa_ssvc: "CISA SSVC", metasploit: "Metasploit", nuclei: "Nuclei", exploitdb: "Exploit-DB",
+  poc_github: "GitHub PoC", euvd: "ENISA EUVD", msrc: "Microsoft MSRC", vulncheck_kev: "VulnCheck", fortinet: "Fortinet",
+  cisco: "Cisco", paloalto: "Palo Alto", thehackernews: "The Hacker News", bleepingcomputer: "BleepingComputer",
+  circl: "CIRCL", shadowserver: "Shadowserver" };
+
+// Kaynak -> ürettiği kanıt (koddaki toplayıcılarla aynı)
+const B = (k, t) => `<span class="badge b-${k}">${t}</span>`;
+const ROLE = {
+  cisa_kev: [B("active", "aktif sömürü"), "yüksek", "Resmi katalog; ransomware kullanımı da buradan"],
+  euvd: [B("active", "aktif sömürü"), "yüksek", "ENISA'nın sömürülen zafiyetler listesi"],
+  msrc: [B("active", "aktif sömürü"), "yüksek", "Patch Tuesday CVRF belgelerinde Exploited: Yes"],
+  vulncheck_kev: [B("active", "aktif sömürü") + B("poc", "PoC"), "yüksek", "KEV + XDB exploit depoları (token gerekir)"],
+  fortinet: [B("active", "aktif") + B("poc", "PoC"), "yüksek", "PSIRT bülten metninden sınıflandırma"],
+  cisco: [B("active", "aktif") + B("poc", "PoC"), "yüksek", "CSAF 'Exploitation' notundan"],
+  paloalto: [B("active", "aktif") + B("poc", "PoC"), "yüksek", "Bültenin exploit alanlarından"],
+  metasploit: [B("weaponized", "silahlanmış"), "yüksek", "Modül referanslarındaki CVE'ler"],
+  nuclei: [B("weaponized", "silahlanmış"), "yüksek", "CVE şablonları"],
+  exploitdb: [B("weaponized", "silahlanmış") + B("poc", "PoC"), "yüksek", "Doğrulanmış ve DoS değilse silah, değilse PoC"],
+  poc_github: [B("poc", "PoC"), "yüksek*", "GitHub PoC depoları (*şüpheli depolar düşük)"],
+  thehackernews: [B("active", "aktif") + B("poc", "PoC"), "düşük", "Haber metninden sınıflandırma"],
+  bleepingcomputer: [B("active", "aktif") + B("poc", "PoC"), "düşük", "Haber metninden sınıflandırma"],
+  circl: [B("active", "aktif") + B("poc", "PoC") + B("trend", "gündem"), "karışık", "KEV katalogları yüksek; topluluk bildirimleri düşük; Shadowserver honeypot yüksek"],
+  poc_trust: [B("info", "güven analizi"), "–", "Şüpheli PoC kanıtlarını düşük güvene indirir"],
+  cvelist: [B("info", "metadata") + B("active", "SSVC"), "yüksek", "Başlık, ürün, CVSS + CISA SSVC kararları"],
+  epss: [B("info", "skor"), "–", "Sömürülme olasılığı; seviyeyi etkilemez"],
+};
+
+async function loadSources() {
+  const list = await getJSON("/api/sources");
+  document.getElementById("srcRows").innerHTML = list.map(s => {
+    const [kind, conf, note] = ROLE[s.source] || ["–", "–", ""];
+    return `<tr><td><b>${esc(s.label)}</b><div class="sub">${esc(note)}</div></td><td>${kind}</td><td>${esc(conf)}</td>
+      <td class="sub">${s.interval_minutes} dk</td>
+      <td class="st-${esc(s.status || "")}">${esc({ ok: "çalışıyor", error: "hata", disabled: "kapalı" }[s.status] || "bekliyor")}</td>
+      <td class="num">${s.count != null ? fmt(s.count) : "–"}</td></tr>`;
+  }).join("");
+}
+
+async function loadStats() {
+  const s = await getJSON("/api/stats");
+  document.querySelectorAll("[data-n]").forEach(el => (el.textContent = `şu an ${fmt(s.levels[el.dataset.n])} CVE`));
+  document.getElementById("liveSummary").textContent =
+    `Şu an ${fmt(s.total)} CVE izleniyor: ${fmt(s.levels[3])} aktif sömürü, ${fmt(s.levels[2])} silahlanmış, ${fmt(s.levels[1])} public PoC.`;
+}
+
+// ---- Karar inceleyici ----
+function evRow(e, dim) {
+  return `<div class="${dim ? "dim" : ""}"><span class="badge b-${e.confidence === "high" ? e.kind : "low"}">${esc(SRC[e.source] || e.source)}</span>
+    <a href="${esc(safeUrl(e.url))}" target="_blank" rel="noopener noreferrer">${esc(e.detail || e.url)}</a></div>`;
+}
+function group(list, dim) {
+  return [3, 2, 1].map(l => {
+    const xs = list.filter(e => KIND_LEVEL[e.kind] === l);
+    if (!xs.length) return "";
+    // Aynı kaynak + açıklamaya sahip kanıtlar (ör. aynı kanaldan onlarca bildirim) tek satırda sayılır
+    const groups = new Map();
+    for (const e of xs) {
+      const k = e.source + "|" + (e.detail || e.url);
+      groups.has(k) ? groups.get(k).n++ : groups.set(k, { e, n: 1 });
+    }
+    const rows = [...groups.values()].sort((a, b) => b.n - a.n);
+    const shown = rows.slice(0, 6).map(({ e, n }) => evRow(e, dim).replace(/<\/div>$/, n > 1 ? ` <span class="sub">×${fmt(n)}</span></div>` : "</div>")).join("");
+    return `<div class="k">E${l} · ${xs.length}</div><div>${shown}${rows.length > 6 ? `<div class="sub">… ve ${rows.length - 6} farklı kanıt daha</div>` : ""}</div>`;
+  }).join("");
+}
+
+async function inspect(cve) {
+  const box = document.getElementById("verdict");
+  cve = (cve || "").trim().toUpperCase();
+  if (!/^CVE-\d{4}-\d{4,}$/.test(cve)) { box.innerHTML = '<p class="err">Geçerli bir CVE ID girin (ör. CVE-2021-44228).</p>'; return; }
+  document.getElementById("cveInput").value = cve;
+  history.replaceState(null, "", `?cve=${cve}#inceleyici`);
+  box.innerHTML = '<p class="sub">İnceleniyor…</p>';
+  let v;
+  try { v = await getJSON("/api/vulns/" + encodeURIComponent(cve)); }
+  catch { box.innerHTML = `<p class="err">${esc(cve)} izlenen kayıtlar arasında yok. Heimdal yalnızca bir kaynakta adı geçen CVE'leri izler.</p>`; return; }
+
+  const ev = v.evidence.filter(e => KIND_LEVEL[e.kind]);
+  const high = ev.filter(e => e.confidence === "high"), low = ev.filter(e => e.confidence !== "high");
+  const lvl = Math.max(0, ...high.map(e => KIND_LEVEL[e.kind]));
+  const decisive = high.filter(e => KIND_LEVEL[e.kind] === lvl);
+  const sus = (v.poc_repos || []).filter(r => r.verdict === "supheli" || r.verdict === "kaldirilmis");
+  const lowReasons = [...new Set(low.map(e =>
+    ["thehackernews", "bleepingcomputer"].includes(e.source) ? "haber kaynağı (ikinci el)"
+    : e.source === "circl" ? "topluluk bildirimi veya toplayıcı katalog"
+    : e.source === "poc_github" || e.kind === "poc" ? "şüpheli/kaldırılmış PoC deposu" : "düşük güvenli kaynak"))];
+  const levelEvents = (v.events || []).filter(e => e.kind !== "trend");
+  const stored = v.e_level;
+
+  const steps = [];
+  steps.push(`<li><b class="t">Kanıtlar toplandı</b>
+    ${ev.length ? `${fmt(ev.length)} kanıt bulundu: <b>${fmt(high.length)}</b> yüksek güvenli, <b>${fmt(low.length)}</b> düşük güvenli. Bunlar ${fmt(new Set(ev.map(e => e.source)).size)} farklı kaynaktan geliyor.`
+      : "Hiçbir kaynakta bu CVE için sömürü, exploit veya PoC kanıtı yok."}</li>`);
+  if (low.length) steps.push(`<li><b class="t">Düşük güvenli kanıtlar ayıklandı</b>
+    ${fmt(low.length)} kanıt seviye hesabına katılmadı. Nedeni: ${esc(lowReasons.join(", "))}.
+    <div class="evgrid">${group(low, true)}</div></li>`);
+  if (sus.length) steps.push(`<li><b class="t">PoC güven analizi</b>
+    ${fmt(sus.length)} PoC deposu şüpheli veya kaldırılmış bulundu; bunlara dayanan kanıtlar düşük güvene indirildi.
+    <ul class="muted-list">${sus.slice(0, 4).map(r => `<li>${esc(r.url.replace("https://github.com/", ""))}: ${esc((r.reasons || [])[0] || r.verdict)}</li>`).join("")}</ul></li>`);
+  if (high.length) steps.push(`<li><b class="t">Yüksek güvenli kanıtlar türe göre gruplandı</b>
+    <div class="evgrid">${group(high, false)}</div></li>`);
+  steps.push(`<li><b class="t">En güçlü tür seçildi</b>
+    ${lvl ? `En güçlü yüksek güvenli kanıt türü <span class="badge b-${decisive[0].kind}">${KIND_TXT[decisive[0].kind]}</span>.
+      Bunu belirleyen ${decisive.length > 1 ? `${fmt(decisive.length)} bağımsız kanıt var; tek biri bile yeterdi` : "tek kanıt yeterli"}:
+      ${[...new Set(decisive.map(e => SRC[e.source] || e.source))].map(esc).join(", ")}.`
+      : "Yüksek güvenli kanıt olmadığı için seviye E0."}</li>`);
+  steps.push(`<li><b class="t">Skorlar karara katılmadı</b>
+    CVSS ${v.cvss ?? "–"} · EPSS ${pct(v.epss)} · SSVC Automatable: ${esc(v.ssvc_automatable || "–")}. Bunlar sıralama ve filtre içindir; seviyeyi değiştirmez.</li>`);
+  if (levelEvents.length) steps.push(`<li><b class="t">Seviye geçmişi</b>
+    ${levelEvents.map(e => `E${e.old_level} → E${e.new_level} <span class="sub">(${esc(new Date(e.at).toLocaleString("tr-TR", { dateStyle: "short", timeStyle: "short" }))})</span>`).join(" · ")}</li>`);
+  steps.push(`<li class="final"><b class="t">Sonuç: <span class="lvl l${stored}">E${stored}</span> ${esc(LEVEL_TXT[stored])}</b>
+    ${stored !== lvl ? `<span class="sub">Kayıtlı seviye bu hesaptan farklı; bir sonraki taramada yeniden hesaplanacak.</span>` : ""}
+    ${v.kev_date ? `<div class="sub">CISA KEV'e eklenme: ${esc(v.kev_date)}${v.ransomware ? " · ransomware kampanyalarında kullanılıyor" : ""}</div>` : ""}</li>`);
+
+  box.innerHTML = `<div class="vhead"><span class="lvl l${stored}">E${stored}</span>
+      <div><h3>${esc(v.cve_id)}</h3><div class="sub">${esc(v.title || "")}</div></div>
+      <a href="/?cve=${encodeURIComponent(v.cve_id)}">Radarda aç →</a></div>
+    <ol class="steps">${steps.join("")}</ol>`;
+}
+
+async function loadExamples() {
+  const box = document.getElementById("examples");
+  const picks = [["E3 · KEV'de", "levels=3&kev=yes&sort=epss"], ["E3 · yalnızca vendor/VulnCheck", "levels=3&kev=no&sort=epss"],
+                 ["E2 · erken uyarı", "levels=2&kev=no&days=30&date_field=any&sort=epss"], ["E1 · şüpheli PoC'li", "levels=3,2,1,0&poc=suspicious"],
+                 ["E0 · gündemde", "levels=0&trending=1&sort=trend"]];
+  const res = await Promise.all(picks.map(([, q]) => getJSON(`/api/vulns?${q}&limit=1`).catch(() => null)));
+  box.innerHTML = "Örnekler:" + picks.map(([t], i) => {
+    const it = res[i]?.items?.[0];
+    return it ? ` <button type="button" data-cve="${esc(it.cve_id)}" title="${esc(it.cve_id)}">${esc(t)}</button>` : "";
+  }).join("");
+}
+
+document.getElementById("inspectForm").addEventListener("submit", e => { e.preventDefault(); inspect(document.getElementById("cveInput").value); });
+document.getElementById("examples").addEventListener("click", e => { const b = e.target.closest("[data-cve]"); if (b) inspect(b.dataset.cve); });
+
+// İçindekiler: görünen bölümü vurgula
+const links = [...document.querySelectorAll("#toc a")];
+const obs = new IntersectionObserver(entries => {
+  entries.forEach(en => { if (en.isIntersecting) links.forEach(a => a.classList.toggle("on", a.getAttribute("href") === "#" + en.target.id)); });
+}, { rootMargin: "-80px 0px -70% 0px" });
+document.querySelectorAll("article > section").forEach(s => obs.observe(s));
+
+loadStats().catch(() => {});
+loadSources().catch(() => { document.getElementById("srcRows").innerHTML = '<tr><td colspan="6" class="err">Kaynak durumu alınamadı</td></tr>'; });
+loadExamples().catch(() => {});
+const q = new URLSearchParams(location.search).get("cve");
+if (q) inspect(q).then(() => document.getElementById("inceleyici").scrollIntoView());
+</script>
+</body>
+</html>

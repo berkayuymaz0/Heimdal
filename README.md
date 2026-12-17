@@ -1,0 +1,141 @@
+# Heimdal
+
+Skordan bağımsız, **kanıta dayalı** exploitable zafiyet radarı. Her CVE için CVSS yerine
+bir *kanıt seviyesi* (E-level) ve bu seviyeyi doğuran kanıtlar tutulur.
+
+| Seviye | Anlamı | Kaynaklar |
+|---|---|---|
+| E3 | Aktif sömürü (in-the-wild) | CISA KEV, ENISA EUVD exploited, MSRC `Exploited:Yes`, Fortinet/Cisco/Palo Alto PSIRT resmi ifadeleri, CISA SSVC `active`, Shadowserver honeypot ve CIRCL/CISA/ENISA KEV katalogları (CIRCL Vulnerability-Lookup üzerinden), VulnCheck KEV* |
+| E2 | Silahlanmış exploit | Metasploit (exploit/auxiliary), Nuclei, Exploit-DB doğrulanmış (DoS hariç) |
+| E1 | Public PoC | PoC-in-GitHub, Exploit-DB (doğrulanmamış/DoS), SSVC `poc`, vendor "PoC mevcut" ifadeleri, CIRCL PoC bildirimleri (GitHub depo/advisory, Exploit-DB, Packet Storm), VulnCheck XDB* |
+| E0 | Kanıt yok | — |
+
+\* `VULNCHECK_API_TOKEN` ile açılır (ücretsiz community hesabı).
+
+**Düşük güvenli** kanıtlar detayda gösterilir ama seviyeyi yükseltmez: The Hacker News ve BleepingComputer
+haber çıkarımları, CIRCL'deki ticari/topluluk KEV katalogları (Previdian, SiberKapan), Telegram/blog sömürü
+bildirimleri ve **şüpheli veya kaldırılmış PoC depoları**. EPSS, CVSS, SSVC Automatable ve ransomware bilgisi
+yalnızca sıralama/bağlam içindir.
+
+## Çalıştırma
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+.venv/bin/uvicorn api.app:app --port 8000      # http://localhost:8000
+```
+
+Sunucu açılır açılmaz tarama motoru başlar ve **5 dakikada bir** tarar (`HEIMDAL_SCAN_INTERVAL`, saniye).
+Her kaynak kendi en kısa periyoduna uyar (EUVD/MSRC 30 dk, EPSS ve VulnCheck 60 dk, diğerleri 5 dk).
+Değişmeyen dosyalar ETag ile tekrar indirilmez. Arayüzdeki **⟳ Şimdi tara** tüm kaynakları hemen çalıştırır.
+
+İlk kurulumda geçmiş veriyi tek seferde doldurmak için (~20 dk):
+
+```bash
+HEIMDAL_SCANNER=0 .venv/bin/python scheduler.py --once --enrich-limit 60000
+```
+
+Tek süreç/tek worker çalıştırın: tarama motoru API sürecinin içinde bir iş parçacığıdır.
+
+### API anahtarları
+
+Arayüzde **🔑 API anahtarları** bölümünden girilir: GitHub token, VulnCheck token ve bildirim iletişim adresi.
+Her anahtar **Test et** ile ilgili servise karşı denenebilir (kaydetmeden). Anahtarlar `data/heimdal.db` içinde
+saklanır (dosya izni 600), API'den yalnızca maskeli döner ve uç noktalar yalnızca localhost'tan kabul edilir.
+Arayüzden girilen değer aynı adlı ortam değişkeninin önüne geçer.
+
+### Ortam değişkenleri
+
+| Değişken | Açıklama |
+|---|---|
+| `HEIMDAL_SCAN_INTERVAL` | Tarama döngüsü (sn), varsayılan 300 |
+| `HEIMDAL_SCANNER=0` | API içindeki tarama motorunu kapatır |
+| `GITHUB_TOKEN` | GitHub API limiti (60/saat) yerine 5000/saat (arayüzden de girilebilir) |
+| `VULNCHECK_API_TOKEN` | VulnCheck KEV kaynağını açar (arayüzden de girilebilir) |
+| `HEIMDAL_VAPID_SUB` | Web Push iletişim adresi (`mailto:...`, arayüzden de girilebilir) |
+
+## Nasıl çalışır sayfası
+
+`http://localhost:8000/nasil.html` (üst bardaki "❓ Nasıl çalışır"): karar akışı, seviye ve güven kuralları, kaynak tablosu (canlı),
+tarama döngüsü, gündem ve PoC güven analizi. **Karar inceleyici** bir CVE için seviyenin hangi kanıtlarla, hangi adımlarla
+belirlendiğini gösterir; detay panelindeki "Bu karar nasıl verildi?" bağlantısı da buraya gelir.
+
+## Filtreler ve hazır görünümler
+
+Filtreler VE ile birleşir; çok seçimli filtreler (seviye, kaynak) kendi içinde VEYA'dır. Filtre durumu URL'ye yazılır
+(link paylaşılabilir, sayfa yenilenince korunur).
+
+- **Seviye çipleri** (E3/E2/E1/E0): seçilen seviyeler gösterilir; her çipte diğer filtrelere göre kayıt sayısı. Alt+tık: yalnızca o seviye.
+- **Zaman**: süre + neye uygulandığı: *seviye yükselmesi* (Heimdal'ın gözlemlediği), *CVE yayını*, *KEV'e eklenme* veya *herhangi biri*.
+- **KEV**: hepsi / KEV'de / KEV'de değil. **Kaynak**: seçilen kaynaklardan en az birinde yüksek güvenli kanıt (haber kaynaklarında düşük güven de sayılır).
+- **Diğer**: uzaktan + yetkisiz (CVSS AV:N ve PR:N; CVSS vektörü olmayan kayıtlar dahil edilmez), SSVC otomatize edilebilir, ransomware, gündemde, PoC güveni.
+
+| Hazır görünüm | Soru |
+|---|---|
+| 🚨 Acil | Son 7 günde E3'e geçen veya KEV'e eklenenler |
+| ⚡ Erken uyarı | Son 30 günde silahlanmış (E2) ama sömürü kanıtı ve KEV kaydı olmayanlar, EPSS'e göre |
+| 🆕 Yeni exploitable | Son 7 günde yayınlanmış ve PoC/exploit'i çıkmış (E1+) |
+| 🎯 Uzaktan + yetkisiz | Ağdan, yetkisiz sömürülebilen E2/E3 |
+| 🔥 Gündemde / 💀 Ransomware / ⚠ Şüpheli PoC | Seviyeden bağımsız ilgili kesit |
+
+Sayaç kartlarına tıklamak da ilgili görünümü açar.
+
+## Gündem (sosyal medya sinyali)
+
+CIRCL Vulnerability-Lookup'taki `seen` kayıtları (Bluesky, Mastodon, infosec.exchange…) CVE başına sayılır.
+24 saatte ≥5 bahsetme ve önceki 7 günün günlük ortalamasının ≥3 katı olursa CVE **🔥 Gündemde** işaretlenir
+(aynı CVE için 7 günde bir). Gündem, seviyeden bağımsızdır: henüz kanıtı olmayan (E0) bir CVE de gündeme girebilir.
+
+## PoC güven analizi
+
+GitHub PoC depolarının ~%2'si zararlıdır (El Yadmani ve ark., *Beyond the Surface*; SecurePoC, USENIX WOOT 2025).
+Her PoC deposu statik sinyallerle **Güvenilir / Belirsiz / Şüpheli / Kaldırılmış** olarak etiketlenir:
+
+- Güçlü sinyal (tek başına şüpheli): derlenmiş dosya/arşiv (köklü depolarda yalnızca bilgi), çözülüp
+  çalıştırılan gizlenmiş kod, `powershell -enc`, veri sızdırma uç noktaları (Discord/Telegram webhook, pastebin),
+  README/kurulum betiğinde `curl | sh`.
+- Zayıf sinyal (iki tanesi şüpheli): 30 günden yeni sahip hesabı, 3 günden yeni ve yıldızsız depo, CVE'nin hiç geçmemesi.
+- Güvenilir: ≥20 yıldız, ≥1 yıllık hesap ve hiç sinyal yok.
+
+Yalnızca PoC deposu olan URL'ler analiz edilir (projenin kendi advisory/issue sayfaları değil). Analiz depo başına
+3 GitHub API isteği kullanır: **tokensız saatte ~15 depo**, `GITHUB_TOKEN` ile tur başına 150 depo. 30 günde bir yenilenir.
+
+## Tarayıcı bildirimleri (Web Push)
+
+🔔 **Bildirimler** → eşik seç (E3 / E2+ / E1+) → **Bildirimleri aç**. Bir CVE'nin seviyesi eşiğe
+yükseldiğinde bildirim gelir; sekme kapalıyken de (tarayıcı uygulaması arka planda çalışıyor olmalı).
+"🔥 Gündemdeki zafiyetler için de bildir" seçilirse gündeme giren CVE'ler de bildirilir.
+Bir taramada 3'ten fazla olay varsa tek özet bildirim gönderilir. Bir kaynağın ilk çalıştırması
+(bootstrap) bildirim üretmez.
+
+Web Push yalnızca **HTTPS veya localhost** üzerinde çalışır. Sunucuyu ağda paylaşacaksanız önüne
+TLS sonlandıran bir ters vekil (Caddy, nginx) koyun. VAPID anahtarı `data/vapid_private.pem`
+dosyasındadır; silinirse mevcut abonelikler geçersizleşir.
+
+## Yapı
+
+- `collectors/` kaynak başına modül; `feeds.py` RSS tabanlı vendor PSIRT ve haber kaynakları.
+- `core/exploitability.py` E-level hesabı ve seviye yükselme olayları.
+- `core/textclass.py` vendor/haber metninden exploitation sınıflandırması (olumsuz cümleleri ayıklar).
+- `core/scanner.py` 5 dakikalık tarama motoru, `core/notifier.py` Web Push.
+- `api/app.py` FastAPI: `/api/stats`, `/api/vulns`, `/api/vulns/{cve}`, `/api/events`, `/api/sources`,
+  `GET/POST /api/scan`, `/api/push/{key,subscribe,unsubscribe,test}`.
+- `web/index.html` arayüz, `web/sw.js` push service worker.
+
+## Yol haritası
+
+1. ✅ MVP: KEV, SSVC, Metasploit, Nuclei, Exploit-DB, PoC-in-GitHub, EPSS, cvelistV5
+2. ✅ Web Push, 5 dk otomatik tarama, manuel tarama; EUVD, MSRC, Fortinet, Cisco, Palo Alto, THN, BleepingComputer, VulnCheck KEV
+3. ✅ CIRCL sightings (Shadowserver honeypot, KEV katalogları, gündem), PoC güven analizi
+4. (Ertelendi) Envanter + eşleştirme, SSVC karar ağacı, Nuclei ile aktif doğrulama
+
+## Railway'e kurulum
+
+1. Railway'de **New Project → Deploy from GitHub repo** ile bu depoyu seç. Başlatma komutu `railway.json` içinde tanımlı.
+2. Servise bir **Volume** ekle ve bağlama yolunu `/data` yap. Veritabanı ve VAPID anahtarı burada saklanır; volume olmazsa her deploy'da veriler ve push abonelikleri sıfırlanır.
+3. **Variables** bölümüne ekle:
+   - `HEIMDAL_DATA_DIR=/data`
+   - İsteğe bağlı API anahtarları: `GITHUB_TOKEN`, `VULNCHECK_API_TOKEN` vb. (arayüzdeki anahtar paneli yalnızca localhost'tan çalışır; sunucuda anahtarlar ortam değişkeniyle verilir)
+   - `HEIMDAL_VAPID_SUB=mailto:<adresin>` (push bildirimleri için iletişim adresi)
+4. **Settings → Networking → Generate Domain** ile HTTPS adresi al. Push bildirimleri HTTPS gerektirir.
+
+İlk açılışta veritabanı boştur; ilk tarama tüm kaynakları çekene kadar (birkaç dakika–saat) liste dolmaya devam eder ve bu ilk turda bildirim gönderilmez.

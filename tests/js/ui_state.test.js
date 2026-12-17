@@ -1,0 +1,35 @@
+const fs = require("fs");
+const assert = require("assert");
+const esc = x => x;
+const T = new Function("esc", "structuredClone", (() => { const h = fs.readFileSync(__dirname + "/../../web/index.html", "utf8"); return h.slice(h.indexOf("// ---- Filtre durumu ----"), h.indexOf("function syncControls()")); })()
+  + "; return { DEFAULT_STATE, PRESETS, presetState, stateToParams, paramsToState, norm, sameState };")(esc, structuredClone);
+const { DEFAULT_STATE, PRESETS, presetState, stateToParams, paramsToState, norm, sameState } = T;
+let state;
+const cur = st => PRESETS.find(p => sameState(norm(presetState(p.id)), norm(st)))?.id ?? null;
+
+// 1) Varsayılan durum URL'ye hiçbir şey yazmaz ve "all" preset'i olarak tanınır
+assert.strictEqual(stateToParams(DEFAULT_STATE).toString(), "");
+assert.strictEqual(cur(DEFAULT_STATE), "all");
+// 2) Her preset URL'ye yazılıp geri okunduğunda aynı preset olarak tanınır (gidiş-dönüş)
+for (const p of PRESETS) {
+  const st = presetState(p.id);
+  const back = paramsToState(new URLSearchParams(stateToParams(st).toString()));
+  assert.ok(sameState(norm(back), norm(st)), "gidiş-dönüş: " + p.id);
+  assert.strictEqual(cur(back), p.id, "tanınma: " + p.id);
+}
+// 3) ?preset=urgent (bildirim linki)
+assert.strictEqual(cur(paramsToState(new URLSearchParams("preset=urgent"))), "urgent");
+// 4) Seviye sırası farklı olsa da aynı preset (E2,E3 == E3,E2)
+assert.strictEqual(cur({ ...presetState("remote"), levels: [2, 3] }), "remote");
+// 5) Preset üzerinde değişiklik -> özel görünüm
+assert.strictEqual(cur({ ...presetState("early"), vendor: "Cisco" }), null);
+// 6) Geçersiz seviyeler atılır, boş kalırsa varsayılan
+assert.deepStrictEqual(paramsToState(new URLSearchParams("levels=9,x")).levels, [3, 2, 1]);
+// 7) Boolean ve çoklu kaynak
+const st = paramsToState(new URLSearchParams("sources=nuclei,cisa_kev&trending=1&kev=no"));
+assert.deepStrictEqual(st.sources, ["nuclei", "cisa_kev"]);
+assert.strictEqual(st.trending, true); assert.strictEqual(st.kev, "no");
+// 8) Preset'ler birbirinden farklı (iki preset aynı durumu üretmiyor)
+const keys = PRESETS.map(p => JSON.stringify(norm(presetState(p.id))));
+assert.strictEqual(new Set(keys).size, PRESETS.length);
+console.log("JS durum testleri: 8/8 geçti");

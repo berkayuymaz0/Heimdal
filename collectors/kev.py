@@ -1,0 +1,33 @@
+"""CISA Known Exploited Vulnerabilities -> E3."""
+from core import db
+from .base import Collector, norm_cve
+
+URL = "https://raw.githubusercontent.com/cisagov/kev-data/main/known_exploited_vulnerabilities.json"
+
+
+class KevCollector(Collector):
+    name = "cisa_kev"
+    label = "CISA KEV"
+
+    def collect(self):
+        data = self.fetch(URL).json()
+        for v in data["vulnerabilities"]:
+            cve = norm_cve(v["cveID"])
+            yield {
+                "cve": cve, "kind": "active",
+                "url": f"https://www.cisa.gov/known-exploited-vulnerabilities-catalog?field_cve={cve}",
+                "detail": f"KEV'e eklendi {v.get('dateAdded')}", "raw": v,
+            }
+
+    def after_sync(self, conn, records):
+        for r in records:
+            v = r["raw"]
+            db.update_vuln(conn, r["cve"], {
+                "kev_date": v.get("dateAdded"),
+                "ransomware": 1 if v.get("knownRansomwareCampaignUse") == "Known" else 0,
+            })
+            db.update_vuln(conn, r["cve"], {
+                "title": v.get("vulnerabilityName"), "description": v.get("shortDescription"),
+                "vendor": v.get("vendorProject"), "product": v.get("product"),
+            }, only_if_empty=True)
+        return set()

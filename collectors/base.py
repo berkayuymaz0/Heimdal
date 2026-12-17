@@ -1,0 +1,88 @@
+"""Collector temel sınıfı."""
+import logging
+import re
+
+from core import db, http
+from core.exploitability import recompute
+from core.http import NotModified
+
+log = logging.getLogger("heimdal")
+CVE_RE = re.compile(r"CVE-\d{4}-\d{4,}", re.I)
+
+
+def http_get(url: str, **kw):
+    return http.get(url, **kw)
+
+
+def norm_cve(s: str) -> str:
+    return s.strip().upper()
+
+
+class Collector:
+    """Alt sınıflar `collect()` ile {cve, kind, url, detail} kayıtları üretir.
+
+    snapshot=True: kaynak tam liste verir, listede artık olmayan evidence silinir.
+    interval_minutes: tarama döngüsünde bu kaynağın en sık ne kadar aralıkla çalışacağı.
+    """
+
+    name = "base"
+    label = "base"
+    interval_minutes = 5
+    snapshot = True
+    confidence = "high"
+
+    def disabled_reason(self) -> str | None:
+        """Kaynak yapılandırılmamışsa (ör. token yok) açıklama döner."""
+        return None
+
+    def fetch(self, url: str, **kw):
+        """Koşullu GET: değişmemişse NotModified fırlatır."""
+        return http.get_conditional(self._conn, url, self._pending, **kw)
+
+    def collect(self):  # pragma: no cover - alt sınıfta
+        raise NotImplementedError
+
+    def after_sync(self, conn, records) -> set[str]:
+        """Evidence dışı alanları (başlık, vendor vb.) yazmak için kanca. Değişen CVE'leri döner."""
+        return set()
+
+    def run(self, conn) -> dict:
+        reason = self.disabled_reason()
+        if reason:
+            db.set_source_state(conn, self.name, "disabled", message=reason)
+            conn.commit()
+            return {"source": self.name, "status": "disabled"}
+        first_run = not db.source_has_run(conn, self.name)
+        self._conn, self._pending = conn, {}
+        try:
+            records = list(self.collect())
+        except NotModified:
+            db.set_source_state(conn, self.name, "ok", message="değişiklik yok")
+            conn.commit()
+            return {"source": self.name, "status": "ok", "unchanged": True}
+        except Exception as e:  # ağ/parse hatası: durumu kaydet, diğer kaynaklar devam etsin
+            conn.rollback()
+            log.exception("%s başarısız", self.name)
+            db.set_source_state(conn, self.name, "error", message=str(e)[:500])
+            conn.commit()
+            return {"source": self.name, "status": "error", "error": str(e)}
+
+        touched: set[str] = set()
+        keep: set[tuple[str, str]] = set()
+        new = 0
+        for r in records:
+            cve, kind, url, detail = r["cve"], r["kind"], r.get("url", ""), r.get("detail")
+            keep.add((cve, url or ""))
+            if db.add_evidence(conn, cve, self.name, kind, url, detail, r.get("confidence", self.confidence)):
+                new += 1
+                touched.add(cve)
+        if self.snapshot and records:
+            touched |= db.remove_evidence_source(conn, self.name, keep)
+        touched |= self.after_sync(conn, records)
+        # İlk çalıştırmada (bootstrap) geçmiş kayıtlar için bildirim olayı üretme
+        events = recompute(conn, touched, emit_events=not first_run)
+        http.save_validators(conn, self._pending)
+        db.set_source_state(conn, self.name, "ok", count=len(records), message=f"+{new} yeni evidence")
+        conn.commit()
+        log.info("%s: %d kayıt, %d yeni evidence, %d olay", self.name, len(records), new, events)
+        return {"source": self.name, "status": "ok", "records": len(records), "new": new, "events": events}

@@ -1,0 +1,1082 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Heimdal · Exploitable zafiyet radarı</title>
+<style>
+  :root {
+    --bg: #0e1116; --panel: #161b22; --line: #2a313c; --text: #e6edf3; --muted: #8b949e;
+    --e3: #f85149; --e2: #f0883e; --e1: #d29922; --e0: #6e7681; --accent: #58a6ff;
+    --ok: #3fb950; --trend: #db61a2; --hover: #1c2230; --sel: #1c2a3f;
+    --r: 10px; --hdr: 58px;
+  }
+  * { box-sizing: border-box; }
+  html { color-scheme: dark; scrollbar-color: var(--line) transparent; }
+  body { margin: 0; font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); -webkit-font-smoothing: antialiased; }
+  a { color: var(--accent); text-decoration: none; } a:hover { text-decoration: underline; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .sub { color: var(--muted); font-size: 12px; }
+  .mono, .cve { font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+
+  /* ---- kontroller ---- */
+  input, select, button { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font: inherit; font-size: 13px; }
+  input::placeholder { color: var(--muted); }
+  input:hover, select:hover { border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); }
+  input:focus, select:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 20%, transparent); }
+  select { appearance: none; padding-right: 28px; cursor: pointer;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%238b949e' stroke-width='1.5'/%3E%3C/svg%3E");
+    background-repeat: no-repeat; background-position: right 10px center; }
+  select:disabled { opacity: .45; cursor: default; }
+  button { cursor: pointer; transition: background .12s, border-color .12s, color .12s; }
+  button:hover { background: var(--hover); border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+  button:disabled { opacity: .5; cursor: default; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--bg); font-weight: 600; }
+  button.primary:hover { background: color-mix(in srgb, var(--accent) 85%, var(--text)); }
+  button.ghost { background: transparent; border-color: transparent; color: var(--muted); }
+  button.ghost:hover, button.ghost.on { background: var(--panel); border-color: var(--line); color: var(--text); }
+  .linkbtn { border: 0; background: none; color: var(--accent); padding: 0; font: inherit; }
+  .linkbtn:hover { background: none; text-decoration: underline; }
+  input[type=checkbox] { accent-color: var(--accent); width: 15px; height: 15px; margin: 0; }
+  label.chk { display: flex; gap: 8px; align-items: center; color: var(--muted); }
+
+  /* ---- üst bar ---- */
+  header { position: sticky; top: 0; z-index: 30; display: flex; align-items: center; gap: 16px; padding: 10px 24px;
+    background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
+  .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .brand svg { width: 30px; height: 30px; flex: none; }
+  .brand h1 { margin: 0; font-size: 17px; line-height: 1.2; letter-spacing: .01em; }
+  .brand p { margin: 0; color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .toolbar { margin-left: auto; display: flex; gap: 6px; align-items: center; }
+  .toolbar button { height: 32px; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .navlink { display: inline-flex; align-items: center; height: 32px; padding: 0 10px; border: 1px solid transparent; border-radius: 8px; color: var(--muted); font-size: 13px; white-space: nowrap; }
+  .navlink:hover { text-decoration: none; color: var(--text); background: var(--panel); border-color: var(--line); }
+  .toolbar .sep { width: 1px; height: 20px; background: var(--line); margin: 0 4px; }
+  .cnt { font-size: 11px; color: var(--muted); background: var(--bg); border: 1px solid var(--line); border-radius: 999px; padding: 0 6px; line-height: 16px; }
+  .cnt.bad { color: var(--e3); border-color: color-mix(in srgb, var(--e3) 50%, var(--line)); }
+  .cnt:empty { display: none; }
+  #scanStatus { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); padding: 0 11px; height: 28px;
+    border: 1px solid var(--line); border-radius: 999px; max-width: 400px; margin-right: 4px; }
+  #scanStatus span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #scanStatus::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); flex: none;
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 20%, transparent); }
+  #scanStatus.busy { color: var(--e1); border-color: color-mix(in srgb, var(--e1) 40%, var(--line)); }
+  #scanStatus.busy::before { background: var(--e1); box-shadow: 0 0 0 3px color-mix(in srgb, var(--e1) 20%, transparent); animation: pulse 1.1s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: .25; } }
+
+  main { padding: 20px 24px 48px; max-width: 1440px; margin: 0 auto; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); }
+
+  /* ---- açılır ayar panelleri (üst bardaki butonlarla) ---- */
+  details.panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 0 18px 16px; margin-bottom: 18px; box-shadow: 0 8px 28px #0006; }
+  details.panel:not([open]) { display: none; }
+  details.panel > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 8px; padding: 14px 0 12px; margin-bottom: 8px; font-weight: 600; border-bottom: 1px solid var(--line); }
+  details.panel > summary::-webkit-details-marker { display: none; }
+  details.panel > summary .st { font-weight: 400; color: var(--muted); }
+  details.panel > summary::after { content: "✕"; margin-left: auto; color: var(--muted); font-weight: 400; }
+  .ptable { width: 100%; border-collapse: collapse; }
+  .ptable th, .ptable td { text-align: left; padding: 7px 8px; font-size: 13px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  .ptable th { color: var(--muted); font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; }
+  .ptable tr:last-child td { border-bottom: 0; }
+  .st-ok { color: var(--ok); } .st-error { color: var(--e3); } .st-disabled { color: var(--muted); }
+  .push-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 8px 0 12px; }
+  .push-row > label:first-child { display: flex; gap: 8px; align-items: center; color: var(--muted); }
+  .keyrow { display: grid; grid-template-columns: 240px 1fr; gap: 6px 16px; padding: 14px 0; border-top: 1px solid var(--line); }
+  .keyrow:first-of-type { border-top: 0; }
+  .keyrow .ctl { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-bottom: 4px; }
+  .keyrow input { flex: 1; min-width: 240px; font-family: ui-monospace, Menlo, monospace; background: var(--bg); }
+  .keymsg { font-size: 12px; } .keymsg.ok { color: var(--ok); } .keymsg.bad { color: var(--e3); }
+
+  /* ---- sayaç kartları ---- */
+  #stats { margin-bottom: 18px; }
+  .stats-main { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+  .stats-sub { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; margin-top: 12px; }
+  .stat { all: unset; box-sizing: border-box; display: block; cursor: pointer; min-width: 0; position: relative; overflow: hidden;
+    background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 14px 16px; transition: border-color .12s, background .12s; }
+  .stat:hover { border-color: color-mix(in srgb, var(--accent) 50%, var(--line)); background: var(--hover); }
+  .stat:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .stat .k { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .stat b { display: block; font-size: 28px; font-weight: 700; line-height: 1.15; margin: 8px 0 6px; font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
+  .stat .d { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lvcard { background: linear-gradient(135deg, color-mix(in srgb, var(--c) 10%, var(--panel)), var(--panel) 60%); }
+  .lvcard::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 3px; background: var(--c); }
+  .lvcard .up { color: var(--c); font-weight: 600; }
+  .v3 { --c: var(--e3); } .v2 { --c: var(--e2); } .v1 { --c: var(--e1); }
+  .dist { display: flex; gap: 2px; height: 6px; border-radius: 999px; overflow: hidden; margin: 12px 0 9px; }
+  .dist i { display: block; height: 100%; min-width: 2px; }
+  .stat.mini { display: flex; gap: 12px; align-items: center; padding: 12px 14px; }
+  .stat.mini > div { min-width: 0; }
+  .stat.mini .ic { flex: none; width: 38px; height: 38px; border-radius: 9px; display: grid; place-items: center; font-size: 17px; background: var(--bg); border: 1px solid var(--line); }
+  .stat.mini b { font-size: 20px; margin: 0 0 1px; }
+  .stat.mini .t { font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .stat.zero b { color: var(--muted); }
+
+  /* ---- seviye rozeti ---- */
+  .lvl { display: inline-flex; align-items: center; justify-content: center; min-width: 30px; height: 20px; padding: 0 6px; border-radius: 5px;
+    font-size: 11.5px; font-weight: 700; letter-spacing: .02em; color: var(--bg); }
+  .l3 { background: var(--e3); } .l2 { background: var(--e2); } .l1 { background: var(--e1); } .l0 { background: var(--e0); }
+
+  /* ---- filtre kartı ---- */
+  .filtercard { padding: 14px 16px 4px; margin-bottom: 14px; position: relative; z-index: 10; scroll-margin-top: calc(var(--hdr) + 12px); }
+  .presets { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding-bottom: 12px; margin-bottom: 12px; border-bottom: 1px solid var(--line); }
+  .presets button { border-radius: 999px; padding: 4px 12px; font-size: 12.5px; background: var(--bg); color: var(--muted); }
+  .presets button:hover { color: var(--text); }
+  .presets button.active { background: var(--sel); border-color: var(--accent); color: var(--text); }
+  .presets .hint { margin-left: auto; font-size: 12px; color: var(--accent); }
+  .filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .filters > input, .filters > select, .fgroup, .chips, details.dd > summary { height: 34px; }
+  .filtercard input, .filtercard select, .chips, .fgroup, details.dd > summary { background-color: var(--bg); }
+  #q { flex: 1 1 200px; min-width: 180px; padding-left: 32px;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' fill='none' stroke='%238b949e' stroke-width='1.6'%3E%3Ccircle cx='6' cy='6' r='4.5'/%3E%3Cpath d='M9.5 9.5L13 13'/%3E%3C/svg%3E");
+    background-repeat: no-repeat; background-position: 11px center; }
+  #vendor { width: 130px; }
+  .resultbar { display: flex; align-items: flex-start; gap: 12px; }
+  .resultbar .activebar { flex: 1; min-width: 0; }
+  #sort { margin-top: 6px; height: 34px; background-color: var(--bg); }
+  .chips { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .chips button { display: inline-flex; align-items: center; gap: 6px; height: 100%; padding: 0 10px; border: 0; border-right: 1px solid var(--line); border-radius: 0;
+    background: transparent; color: var(--muted); font-weight: 600; }
+  .chips button:last-child { border-right: 0; }
+  .chips button .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--c); opacity: .35; }
+  .chips button.on { color: var(--text); background: color-mix(in srgb, var(--c) 16%, transparent); }
+  .chips button.on .dot { opacity: 1; }
+  .chips button small { color: var(--muted); font-weight: 400; font-variant-numeric: tabular-nums; }
+  .chips button[data-level="3"] { --c: var(--e3); } .chips button[data-level="2"] { --c: var(--e2); }
+  .chips button[data-level="1"] { --c: var(--e1); } .chips button[data-level="0"] { --c: var(--e0); }
+  .fgroup { display: inline-flex; align-items: center; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .fgroup > span { padding: 0 2px 0 10px; color: var(--muted); font-size: 12px; }
+  .fgroup select { height: 100%; border: 0; border-radius: 0; box-shadow: none; }
+  .fgroup select + select { border-left: 1px solid var(--line); }
+  details.dd { position: relative; }
+  details.dd > summary { list-style: none; cursor: pointer; user-select: none; display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; font-size: 13px;
+    border: 1px solid var(--line); border-radius: 8px; }
+  details.dd > summary::-webkit-details-marker { display: none; }
+  details.dd > summary .car { color: var(--muted); font-size: 10px; }
+  details.dd > summary:hover { border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); }
+  details.dd[open] > summary, details.dd.has > summary { border-color: var(--accent); }
+  details.dd.has > summary { background-color: var(--sel); }
+  details.dd > div { position: absolute; z-index: 40; top: calc(100% + 6px); left: 0; min-width: 290px; max-height: 400px; overflow-y: auto; padding: 10px;
+    background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); box-shadow: 0 14px 36px #000a; }
+  details.dd label { display: flex; gap: 9px; align-items: center; padding: 5px 6px; border-radius: 6px; white-space: nowrap; cursor: pointer; }
+  details.dd label:hover { background: var(--hover); }
+  details.dd .note { color: var(--muted); font-size: 12px; white-space: normal; padding: 0 6px 8px; margin-bottom: 6px; border-bottom: 1px solid var(--line); }
+  details.dd select { height: 30px; }
+  .activebar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 10px 0; min-height: 46px; }
+  .activebar .summary { color: var(--muted); font-size: 13px; margin-right: 4px; }
+  .activebar .summary b { color: var(--text); font-size: 14px; }
+  .fchip { display: inline-flex; align-items: center; gap: 2px; font-size: 12px; padding: 1px 2px 1px 10px; border-radius: 999px;
+    background: var(--sel); border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line)); }
+  .fchip button { border: 0; background: none; padding: 0 6px; color: var(--muted); font-size: 11px; line-height: 18px; border-radius: 999px; }
+  .fchip button:hover { color: var(--text); background: var(--hover); }
+  .activebar .hint { margin-left: auto; font-size: 12px; color: var(--e1); }
+
+  /* ---- tablo ---- */
+  #vulnTable { width: 100%; border-collapse: separate; border-spacing: 0; }
+  #vulnTable th { position: sticky; top: var(--hdr); z-index: 5; background: var(--panel); text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--line);
+    color: var(--muted); font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; }
+  #vulnTable th:first-child { border-top-left-radius: var(--r); } #vulnTable th:last-child { border-top-right-radius: var(--r); }
+  #vulnTable td { padding: 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  #vulnTable tbody tr { cursor: pointer; transition: background .1s; }
+  #vulnTable tbody tr:hover { background: var(--hover); }
+  #vulnTable tbody tr.sel { background: var(--sel); }
+  #vulnTable tbody tr td:first-child { box-shadow: inset 3px 0 0 var(--c, transparent); }
+  tr.r3 { --c: var(--e3); } tr.r2 { --c: var(--e2); } tr.r1 { --c: var(--e1); } tr.r0 { --c: var(--e0); }
+  .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .cve { white-space: nowrap; font-size: 13px; }
+  .title { max-width: 520px; }
+  .title .t { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .title .sub { margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 480px; }
+  .ev { max-width: 400px; }
+  .ev .sig { margin-top: 3px; }
+  .meter { width: 56px; height: 4px; margin: 7px 0 0 auto; border-radius: 999px; background: var(--line); overflow: hidden; }
+  .meter i { display: block; height: 100%; border-radius: inherit; background: var(--c); }
+  .cvss { display: inline-block; min-width: 36px; text-align: center; padding: 1px 6px; border-radius: 5px; font-weight: 600; font-size: 12.5px;
+    color: var(--c); background: color-mix(in srgb, var(--c) 14%, transparent); }
+  .s3 { --c: var(--e3); } .s2 { --c: var(--e2); } .s1 { --c: var(--e1); } .s0 { --c: var(--muted); }
+  td.empty { text-align: center; padding: 56px 12px !important; color: var(--muted); cursor: default; }
+  .pager { display: flex; justify-content: space-between; align-items: center; padding: 10px 12px; color: var(--muted); font-size: 13px; }
+  .pager .pg { display: flex; gap: 6px; }
+
+  /* ---- rozetler ---- */
+  .badge { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; line-height: 18px; padding: 0 8px; margin: 2px 3px 2px 0;
+    border: 1px solid var(--line); border-radius: 999px; white-space: nowrap; color: var(--muted); }
+  .badge .n { opacity: .7; }
+  .b-active { color: var(--e3); border-color: color-mix(in srgb, var(--e3) 55%, transparent); background: color-mix(in srgb, var(--e3) 10%, transparent); }
+  .b-weaponized { color: var(--e2); border-color: color-mix(in srgb, var(--e2) 55%, transparent); background: color-mix(in srgb, var(--e2) 10%, transparent); }
+  .b-poc { color: var(--e1); border-color: color-mix(in srgb, var(--e1) 55%, transparent); background: color-mix(in srgb, var(--e1) 9%, transparent); }
+  .b-low { border-style: dashed; color: var(--muted); background: none; }
+  .b-ransom { background: var(--e3); color: var(--bg); border-color: var(--e3); font-weight: 600; }
+  .b-warn { background: var(--e2); color: var(--bg); border-color: var(--e2); font-weight: 600; }
+  .b-trend { color: var(--trend); border-color: color-mix(in srgb, var(--trend) 55%, transparent); background: color-mix(in srgb, var(--trend) 10%, transparent); }
+  .b-ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 55%, transparent); background: color-mix(in srgb, var(--ok) 9%, transparent); }
+
+  .legend { display: flex; flex-wrap: wrap; gap: 8px 20px; margin-top: 16px; padding: 0 4px; color: var(--muted); font-size: 12px; }
+  .legend span.item { display: inline-flex; align-items: center; gap: 7px; }
+
+  /* ---- detay çekmecesi ---- */
+  #backdrop { position: fixed; inset: 0; z-index: 40; background: #000a; opacity: 0; pointer-events: none; transition: opacity .18s; }
+  #backdrop.show { opacity: 1; pointer-events: auto; }
+  #drawer { position: fixed; top: 0; right: 0; z-index: 50; width: min(680px, 100%); height: 100%; overflow-y: auto; background: var(--panel);
+    border-left: 1px solid var(--line); box-shadow: -16px 0 40px #0008; transform: translateX(100%); transition: transform .2s ease; }
+  #drawer.open { transform: none; }
+  .dhead { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 12px; padding: 14px 22px;
+    background: color-mix(in srgb, var(--panel) 92%, transparent); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line); }
+  .dhead .lvl { height: 26px; min-width: 38px; font-size: 13px; }
+  .dhead h2 { margin: 0; font-size: 17px; font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+  .dhead .close { margin-left: auto; }
+  .dbody { padding: 18px 22px 36px; }
+  .dtitle { font-size: 15px; font-weight: 600; margin: 0 0 6px; }
+  .desc { margin: 0 0 16px; color: color-mix(in srgb, var(--text) 82%, var(--muted)); }
+  .facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-bottom: 14px; }
+  .fact { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; min-width: 0; }
+  .fact small { display: block; color: var(--muted); font-size: 10.5px; text-transform: uppercase; letter-spacing: .05em; margin-bottom: 2px; }
+  .fact b { font-size: 15px; font-variant-numeric: tabular-nums; }
+  #drawer h3 { margin: 24px 0 8px; font-size: 11.5px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+  #drawer ul { list-style: none; padding: 0; margin: 0; }
+  #drawer ul.lst > li { padding: 8px 0; border-bottom: 1px solid var(--line); }
+  #drawer ul.lst > li:last-child { border-bottom: 0; }
+  #drawer ul.reasons { list-style: disc; margin: 4px 0 0; padding-left: 18px; color: var(--muted); font-size: 12px; }
+  details.more > summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+  details.more > summary:hover { color: var(--text); }
+  details.more[open] > summary { margin-bottom: 4px; }
+  .evl { display: flex; gap: 8px; align-items: baseline; }
+  .evl a { overflow-wrap: anywhere; }
+  .timeline li { position: relative; padding: 0 0 12px 20px; }
+  .timeline li::before { content: ""; position: absolute; left: 3px; top: 7px; width: 8px; height: 8px; border-radius: 50%; background: var(--line); border: 2px solid var(--panel); box-shadow: 0 0 0 1px var(--muted); }
+  .timeline li::after { content: ""; position: absolute; left: 7px; top: 17px; bottom: 0; width: 1px; background: var(--line); }
+  .timeline li:last-child::after { display: none; }
+  .timeline li.up::before { background: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 0; font-size: 13px; }
+  dt { color: var(--muted); } dd { margin: 0; overflow-wrap: anywhere; }
+  .links { display: flex; flex-wrap: wrap; gap: 8px; }
+  .links a { border: 1px solid var(--line); border-radius: 8px; padding: 5px 12px; font-size: 13px; background: var(--bg); }
+  .links a:hover { border-color: var(--accent); text-decoration: none; }
+  .warnbox { border: 1px solid color-mix(in srgb, var(--e2) 55%, var(--line)); background: color-mix(in srgb, var(--e2) 8%, transparent); border-radius: 8px; padding: 10px 12px; margin: 6px 0 10px; font-size: 13px; }
+
+  #toast { position: fixed; right: 20px; bottom: 20px; z-index: 60; display: none; max-width: 420px; padding: 10px 16px; font-size: 13px;
+    background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 8px; box-shadow: 0 10px 30px #0009; }
+
+  @media (max-width: 1180px) {
+    .stats-main { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .stats-sub { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .brand p { display: none; }
+  }
+  @media (max-width: 860px) {
+    header { flex-wrap: wrap; padding: 10px 14px; } #scanStatus { display: none; }
+    main { padding: 14px; }
+    .stats-sub { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .c-cvss, .c-pub, .c-ev { display: none; }
+    .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .keyrow { grid-template-columns: 1fr; }
+    .resultbar { flex-direction: column-reverse; gap: 0; }
+    .tablewrap { overflow-x: auto; }
+    #vulnTable th { position: static; }
+  }
+</style>
+</head>
+<body>
+<header id="top">
+  <div class="brand">
+    <svg viewBox="0 0 32 32" aria-hidden="true">
+      <circle cx="16" cy="16" r="14" fill="none" stroke="#2a313c" stroke-width="2"/>
+      <circle cx="16" cy="16" r="8" fill="none" stroke="#2a313c" stroke-width="2"/>
+      <path d="M16 16 L16 2 A14 14 0 0 1 29.2 11.3 Z" fill="#58a6ff" opacity=".35"/>
+      <circle cx="16" cy="16" r="2.4" fill="#58a6ff"/>
+      <circle cx="23" cy="8.5" r="2.2" fill="#f85149"/>
+    </svg>
+    <div><h1>Heimdal</h1><p>Skordan bağımsız, kanıta dayalı exploitable zafiyet radarı</p></div>
+  </div>
+  <div class="toolbar">
+    <div id="scanStatus"><span>Tarama durumu alınıyor…</span></div>
+    <button id="scanBtn" class="primary" title="Tüm kaynakları şimdi tara">⟳ Şimdi tara</button>
+    <span class="sep"></span>
+    <a class="navlink" href="/nasil.html" title="Karar mekanizması ve kaynaklar">❓ Nasıl çalışır</a>
+    <button id="srcBtn" class="ghost" data-panel="srcPanel" title="Kaynak durumu">📡 Kaynaklar <span class="cnt" id="srcBadge"></span></button>
+    <button id="pushBtn" class="ghost" data-panel="pushPanel" title="Tarayıcı bildirimleri">🔔 Bildirimler</button>
+    <button id="keysBtn" class="ghost" data-panel="keysPanel" title="API anahtarlarını yönet">🔑 API anahtarları <span class="cnt" id="keysBadge"></span></button>
+  </div>
+</header>
+<main>
+  <details class="panel" id="pushPanel">
+    <summary>🔔 Tarayıcı bildirimleri <span class="st">· <span id="pushState">kontrol ediliyor…</span></span></summary>
+    <div class="push-row">
+      <label>Bildirim eşiği
+        <select id="pushLevel">
+          <option value="3">E3: yalnızca aktif sömürü</option>
+          <option value="2">E2 ve üstü</option>
+          <option value="1">E1 ve üstü (tüm exploitable)</option>
+        </select>
+      </label>
+      <label class="chk"><input type="checkbox" id="pushTrend"> 🔥 Gündemdeki zafiyetler için de bildir</label>
+      <span style="flex:1"></span>
+      <button id="pushTest">Test bildirimi</button>
+      <button id="pushDisable">Kapat</button>
+      <button id="pushEnable" class="primary">Bildirimleri aç</button>
+    </div>
+    <div class="sub">Bildirimler Web Push ile gelir; sekme kapalıyken de ulaşır (tarayıcı uygulaması arka planda açık olmalı).
+      Bir CVE'nin seviyesi eşiğe veya üstüne yükseldiğinde bildirim gönderilir. Çok sayıda olay tek özet bildirimde toplanır.
+      Gündem bildirimi: bir CVE'den sosyal medyada 24 saatte ≥5 ve önceki haftanın 3 katı bahsedildiğinde (seviyeden bağımsız).</div>
+  </details>
+  <details class="panel" id="keysPanel">
+    <summary>🔑 API anahtarları <span class="st">· <span id="keysState">yükleniyor…</span></span></summary>
+    <div class="sub" style="margin:4px 0 6px">Anahtarlar sunucudaki veritabanında saklanır (dosya izni 600) ve bir daha tam olarak gösterilmez.
+      Yalnızca bu bilgisayardan (localhost) yönetilebilir. Arayüzden girilen değer, aynı adlı ortam değişkeninin önüne geçer.
+      Kaydedilen anahtar bir sonraki taramada kullanılır.</div>
+    <div id="keyRows"></div>
+  </details>
+  <details class="panel" id="srcPanel">
+    <summary>📡 Kaynak durumu</summary>
+    <table class="ptable"><thead><tr><th>Kaynak</th><th>Durum</th><th>Son çalışma</th><th>Periyot</th><th class="num">Kayıt</th><th>Not</th></tr></thead>
+    <tbody id="srcRows"></tbody></table>
+  </details>
+
+  <section id="stats"></section>
+
+  <section class="card filtercard" id="filtercard">
+    <div class="presets" id="presets"></div>
+    <div class="filters">
+      <input type="search" id="q" placeholder="CVE ID, ürün, başlık ara…" title="Tam CVE ID'si girilirse doğrudan o kayıt">
+      <input type="search" id="vendor" list="vendorList" placeholder="Vendor" autocomplete="off">
+      <datalist id="vendorList"></datalist>
+      <span class="chips" id="levelChips" title="Gösterilecek seviyeler (birden fazla seçilebilir · Alt+tık: yalnızca bu)">
+        <button data-level="3"><i class="dot"></i>E3<small></small></button>
+        <button data-level="2"><i class="dot"></i>E2<small></small></button>
+        <button data-level="1"><i class="dot"></i>E1<small></small></button>
+        <button data-level="0"><i class="dot"></i>E0<small></small></button>
+      </span>
+      <span class="fgroup"><span>Zaman</span>
+        <select id="days">
+          <option value="">tüm zamanlar</option>
+          <option value="1">son 24 saat</option>
+          <option value="3">son 3 gün</option>
+          <option value="7">son 7 gün</option>
+          <option value="30">son 30 gün</option>
+          <option value="90">son 90 gün</option>
+        </select>
+        <select id="date_field" title="Zaman filtresi neye uygulanır?">
+          <option value="change">seviye yükselmesi</option>
+          <option value="published">CVE yayını</option>
+          <option value="kev">KEV'e eklenme</option>
+          <option value="any">herhangi biri</option>
+        </select>
+      </span>
+      <select id="kev" title="CISA KEV durumu">
+        <option value="">KEV: hepsi</option>
+        <option value="yes">KEV'de</option>
+        <option value="no">KEV'de değil</option>
+      </select>
+      <details class="dd" id="srcDD"><summary>Kaynak <span id="srcCount"></span><span class="car">▼</span></summary>
+        <div><div class="note">Seçilen kaynaklardan en az birinde <b>yüksek güvenli</b> kanıtı olanlar.
+          Haber kaynaklarında düşük güvenli kanıt da sayılır.</div><div id="srcBoxes"></div></div></details>
+      <details class="dd" id="moreDD"><summary>Diğer <span id="moreCount"></span><span class="car">▼</span></summary>
+        <div>
+          <label><input type="checkbox" id="remote_noauth"> 🎯 Uzaktan + yetkisiz <span class="sub">(CVSS AV:N ve PR:N)</span></label>
+          <label><input type="checkbox" id="automatable"> 🤖 Otomatize edilebilir <span class="sub">(SSVC)</span></label>
+          <label><input type="checkbox" id="ransomware"> 💀 Ransomware'de kullanılmış</label>
+          <label><input type="checkbox" id="trending"> 🔥 Gündemde <span class="sub">(son 48 saat)</span></label>
+          <label>PoC güveni
+            <select id="poc"><option value="">hepsi</option><option value="trusted">✓ güvenilir PoC var</option>
+              <option value="suspicious">⚠ şüpheli PoC var</option></select></label>
+        </div></details>
+    </div>
+    <div class="resultbar"><div class="activebar" id="activebar"></div>
+      <select id="sort">
+        <option value="level">Sırala: seviye</option>
+        <option value="changed">Sırala: son seviye yükselmesi</option>
+        <option value="published">Sırala: yayın tarihi</option>
+        <option value="kev">Sırala: KEV'e eklenme</option>
+        <option value="epss">Sırala: EPSS</option>
+        <option value="cvss">Sırala: CVSS</option>
+        <option value="trend">Sırala: gündem (24 sa)</option>
+      </select>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="tablewrap">
+    <table id="vulnTable">
+      <thead><tr>
+        <th>Seviye</th><th>CVE</th><th>Başlık / ürün</th><th class="c-ev">Kanıtlar</th>
+        <th class="num">EPSS</th><th class="num c-cvss">CVSS</th><th class="num c-pub">Yayın</th>
+      </tr></thead>
+      <tbody id="rows"><tr><td colspan="7" class="empty">Yükleniyor…</td></tr></tbody>
+    </table>
+    </div>
+    <div class="pager">
+      <span id="count"></span>
+      <span class="pg"><button id="prev">‹ Önceki</button><button id="next">Sonraki ›</button></span>
+    </div>
+  </section>
+
+  <div class="legend">
+    <span class="item"><span class="lvl l3">E3</span> aktif sömürü (KEV, EUVD, MSRC, vendor PSIRT, Shadowserver honeypot, SSVC active)</span>
+    <span class="item"><span class="lvl l2">E2</span> silahlanmış exploit (Metasploit, Nuclei, doğrulanmış EDB)</span>
+    <span class="item"><span class="lvl l1">E1</span> public PoC (GitHub, EDB, SSVC poc)</span>
+    <span class="item"><span class="lvl l0">E0</span> kanıt yok</span>
+    <span class="item"><span class="badge b-low">kesikli</span> haber kaynaklı, düşük güven (seviyeyi yükseltmez)</span>
+  </div>
+</main>
+<div id="backdrop"></div>
+<aside id="drawer" aria-hidden="true"></aside>
+<div id="toast" role="status"></div>
+
+<script>
+const SRC = { cisa_kev: "KEV", cisa_ssvc: "SSVC", metasploit: "MSF", nuclei: "Nuclei", exploitdb: "EDB", poc_github: "PoC-GH",
+  euvd: "EUVD", msrc: "MSRC", vulncheck_kev: "VC-KEV", fortinet: "Fortinet", cisco: "Cisco", paloalto: "PAN",
+  thehackernews: "THN", bleepingcomputer: "Bleeping", circl: "CIRCL", shadowserver: "Shadowserver" };
+const KIND = { cisa_kev: "active", cisa_ssvc: "active", euvd: "active", msrc: "active", vulncheck_kev: "active",
+  fortinet: "active", cisco: "active", paloalto: "active", metasploit: "weaponized", nuclei: "weaponized",
+  exploitdb: "poc", poc_github: "poc", thehackernews: "low", bleepingcomputer: "low", circl: "poc", shadowserver: "active" };
+const VERDICT = {
+  guvenilir: ["✓ Güvenilir", "b-ok"], belirsiz: ["? Belirsiz", ""], supheli: ["⚠ Şüpheli", "b-warn"],
+  kaldirilmis: ["✕ Kaldırılmış", "b-low"],
+};
+const SOURCE_LABEL = {};
+const PAGE = 50;
+let offset = 0;
+
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const safeUrl = u => /^https?:\/\//i.test(u || "") ? u : "#";
+const pct = x => x == null ? "–" : (x * 100).toFixed(x < 0.1 ? 2 : 1) + "%";
+// Saat bilgisi olan değerler yerel saatle "gg.aa.yyyy ss:dd", yalnızca tarih olanlar (ör. KEV) "gg.aa.yyyy"
+const day = s => {
+  if (!s) return "–";
+  if (!/T\d{2}:\d{2}/.test(s)) {
+    const [y, m, d] = s.slice(0, 10).split("-");
+    return d && m && y ? `${d}.${m}.${y}` : s;
+  }
+  const t = new Date(s);
+  if (isNaN(t)) return s;
+  return t.toLocaleString("tr-TR", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
+};
+const fmt = n => Number(n || 0).toLocaleString("tr-TR");
+
+async function getJSON(url) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(r.status + " " + url);
+  return r.json();
+}
+
+const sev = c => c == null ? "s0" : c >= 9 ? "s3" : c >= 7 ? "s2" : c >= 4 ? "s1" : "s0";
+const epc = e => e == null ? "s0" : e >= 0.5 ? "s3" : e >= 0.1 ? "s2" : e >= 0.01 ? "s1" : "s0";
+
+async function loadStats() {
+  const s = await getJSON("/api/stats");
+  const L = s.levels, E = s.events_24h, total = s.total || 1;
+  const LV = [[3, "Aktif sömürü", "KEV, EUVD, MSRC, vendor PSIRT, honeypot"],
+              [2, "Silahlanmış exploit", "Metasploit, Nuclei, doğrulanmış Exploit-DB"],
+              [1, "Public PoC", "GitHub PoC, Exploit-DB, SSVC poc"]];
+  const main = LV.map(([l, t, src]) => `<button class="stat lvcard v${l}" data-act="level${l}" title="${esc(src)} · tıkla: yalnızca E${l}">
+      <div class="k"><span class="lvl l${l}">E${l}</span>${esc(t)}</div>
+      <b>${fmt(L[l])}</b>
+      <div class="d">${E[l] ? `<span class="up">▲ ${fmt(E[l])}</span> son 24 saatte yükseldi` : "son 24 saatte yükselme yok"}</div></button>`).join("")
+    + `<button class="stat" data-act="all_levels" title="Tıkla: E0 dahil tümü">
+      <div class="k">Toplam izlenen</div><b>${fmt(s.total)}</b>
+      <div class="dist">${[3, 2, 1, 0].map(l => `<i class="l${l}" style="flex:${L[l] || 0}" title="E${l}: ${fmt(L[l])} (${((L[l] || 0) / total * 100).toFixed(1)}%)"></i>`).join("")}</div>
+      <div class="d">${fmt(L[0])} kayıtta henüz kanıt yok (E0)</div></button>`;
+  const sus = (s.poc_repos.supheli || 0) + (s.poc_repos.kaldirilmis || 0);
+  const analyzed = Object.values(s.poc_repos).reduce((a, b) => a + b, 0);
+  const mini = [
+    ["⏫", "24 saatte seviyesi yükselen", E["1"] + E["2"] + E["3"], "Heimdal'ın gözlemlediği", "urgent24"],
+    ["🆕", "24 saatte yayınlanan", s.published_exploitable_24h, "E1+ yeni CVE", "new24"],
+    ["💀", "Ransomware ile ilişkili", s.ransomware, "KEV kampanya kullanımı", "ransomware"],
+    ["🔥", "Gündemde", s.trending_48h, "son 48 saatte ani artış", "trending"],
+    ["⚠", "Şüpheli PoC deposu", sus, `${fmt(analyzed)} depo analiz edildi`, "suspicious"],
+  ].map(([ic, t, v, sub, act]) => `<button class="stat mini${v ? "" : " zero"}" data-act="${act}">
+      <span class="ic">${ic}</span><div><b>${fmt(v)}</b><div class="t">${esc(t)}</div><div class="d">${esc(sub)}</div></div></button>`).join("");
+  document.getElementById("stats").innerHTML = `<div class="stats-main">${main}</div><div class="stats-sub">${mini}</div>`;
+}
+
+// ---- Filtre durumu ----
+// Tek doğruluk kaynağı: state. Kontroller, URL, aktif filtre çipleri ve preset vurgusu buradan türetilir.
+const DEFAULT_STATE = { levels: [3, 2, 1], q: "", vendor: "", sources: [], date_field: "change", days: "", kev: "",
+  ransomware: false, trending: false, remote_noauth: false, automatable: false, poc: "", sort: "level" };
+const PRESETS = [
+  { id: "all", label: "↺ Varsayılan", tip: "Tüm exploitable (E1+) zafiyetler, seviyeye göre", set: {} },
+  { id: "urgent", label: "🚨 Acil", tip: "Son 7 günde aktif sömürüye (E3) geçenler veya KEV'e eklenenler",
+    set: { levels: [3], date_field: "any", days: "7", sort: "changed" } },
+  { id: "early", label: "⚡ Erken uyarı", tip: "Son 30 günde: silahlanmış exploit var ama henüz sömürü kanıtı ve KEV kaydı yok (EPSS'e göre)",
+    set: { levels: [2], kev: "no", days: "30", date_field: "any", sort: "epss" } },
+  { id: "new", label: "🆕 Yeni exploitable", tip: "Son 7 günde yayınlanmış ve PoC/exploit'i çıkmış",
+    set: { days: "7", date_field: "published", sort: "published" } },
+  { id: "remote", label: "🎯 Uzaktan + yetkisiz", tip: "Ağ üzerinden, kimlik doğrulaması gerektirmeden sömürülebilen E2/E3",
+    set: { levels: [3, 2], remote_noauth: true } },
+  { id: "trending", label: "🔥 Gündemde", tip: "Sosyal medyada ani artış (seviyeden bağımsız, E0 dahil)",
+    set: { levels: [3, 2, 1, 0], trending: true, sort: "trend" } },
+  { id: "ransomware", label: "💀 Ransomware", tip: "Ransomware kampanyalarında kullanıldığı bilinenler",
+    set: { levels: [3, 2, 1, 0], ransomware: true, sort: "kev" } },
+  { id: "suspicious", label: "⚠ Şüpheli PoC", tip: "Zararlı olabilecek PoC deposu bulunanlar (seviyeden bağımsız)",
+    set: { levels: [3, 2, 1, 0], poc: "suspicious" } },
+];
+const CARD_ACTIONS = {
+  level3: { levels: [3] }, level2: { levels: [2] }, level1: { levels: [1] }, all_levels: { levels: [3, 2, 1, 0] },
+  urgent24: { levels: [3, 2, 1], date_field: "change", days: "1", sort: "changed" },
+  new24: { days: "1", date_field: "published", sort: "published" },
+  ransomware: "ransomware", trending: "trending", suspicious: "suspicious",
+};
+let state = structuredClone(DEFAULT_STATE);
+
+const presetState = id => ({ ...structuredClone(DEFAULT_STATE), ...structuredClone(PRESETS.find(p => p.id === id).set) });
+const sameState = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const norm = st => ({ ...st, levels: [...new Set(st.levels)].sort((x, y) => y - x), sources: [...st.sources].sort() });
+function currentPreset() {
+  const p = PRESETS.find(p => sameState(norm(presetState(p.id)), norm(state)));
+  return p ? p.id : null;
+}
+
+function stateToParams(st) {
+  const p = new URLSearchParams();
+  for (const [k, def] of Object.entries(DEFAULT_STATE)) {
+    const v = st[k];
+    if (Array.isArray(v)) { if (!sameState([...v].sort(), [...def].sort())) p.set(k, v.join(",")); }
+    else if (v !== def && v !== "" && v !== false) p.set(k, v === true ? "1" : v);
+  }
+  if (p.has("levels") && !st.levels.length) p.set("levels", "3,2,1");
+  return p;
+}
+function paramsToState(p) {
+  if (p.get("preset") && PRESETS.some(x => x.id === p.get("preset"))) return presetState(p.get("preset"));
+  const st = structuredClone(DEFAULT_STATE);
+  if (p.get("levels")) st.levels = p.get("levels").split(",").map(Number).filter(x => x >= 0 && x <= 3);
+  if (!st.levels.length) st.levels = [...DEFAULT_STATE.levels];
+  if (p.get("sources")) st.sources = p.get("sources").split(",").filter(Boolean);
+  for (const k of ["q", "vendor", "date_field", "days", "kev", "poc", "sort"]) if (p.get(k)) st[k] = p.get(k);
+  for (const k of ["ransomware", "trending", "remote_noauth", "automatable"]) st[k] = ["1", "true"].includes(p.get(k));
+  return st;
+}
+
+function syncControls() {
+  for (const k of ["q", "vendor", "date_field", "days", "kev", "poc", "sort"]) document.getElementById(k).value = state[k];
+  for (const k of ["ransomware", "trending", "remote_noauth", "automatable"]) document.getElementById(k).checked = state[k];
+  document.querySelectorAll("#levelChips button").forEach(b => b.classList.toggle("on", state.levels.includes(+b.dataset.level)));
+  document.querySelectorAll("#srcBoxes input").forEach(c => (c.checked = state.sources.includes(c.value)));
+  document.getElementById("srcCount").textContent = state.sources.length ? `(${state.sources.length})` : "";
+  document.getElementById("srcDD").classList.toggle("has", state.sources.length > 0);
+  const more = ["ransomware", "trending", "remote_noauth", "automatable"].filter(k => state[k]).length + (state.poc ? 1 : 0);
+  document.getElementById("moreCount").textContent = more ? `(${more})` : "";
+  document.getElementById("moreDD").classList.toggle("has", more > 0);
+  document.getElementById("date_field").disabled = !state.days;
+  const cur = currentPreset();
+  document.querySelectorAll("#presets button[data-preset]").forEach(b => b.classList.toggle("active", b.dataset.preset === cur));
+  document.getElementById("presetHint").textContent = cur ? "" : "Özel görünüm";
+}
+
+function applyState(next, { push = true } = {}) {
+  state = norm({ ...structuredClone(DEFAULT_STATE), ...next });
+  if (!state.levels.length) state.levels = [...DEFAULT_STATE.levels];
+  offset = 0;
+  syncControls();
+  if (push) {
+    const p = stateToParams(state);
+    const cve = new URLSearchParams(location.search).get("cve");
+    if (cve) p.set("cve", cve);
+    history.replaceState(null, "", p.toString() ? "?" + p : location.pathname);
+    localStorage.setItem("heimdalFilters", JSON.stringify(state));
+  }
+  loadList();
+}
+const patch = changes => applyState({ ...state, ...changes });
+
+function renderPresets() {
+  document.getElementById("presets").innerHTML = PRESETS.map(p =>
+    `<button data-preset="${p.id}" title="${esc(p.tip)}">${esc(p.label)}</button>`).join("")
+    + '<span class="hint" id="presetHint"></span>';
+}
+
+function renderActive(d) {
+  const levelTxt = state.levels.map(l => "E" + l).join(", ");
+  const chips = d.applied.map(a => `<span class="fchip">${esc(a.label)}<button data-clear="${esc(a.key)}" title="Kaldır">✕</button></span>`).join("");
+  // Seviye filtresi yüzünden gizlenen kayıtlar (ör. gündemdeki E0'lar) için ipucu
+  const otherFilters = d.applied.some(a => a.key !== "levels");
+  const hidden = otherFilters ? [0, 1, 2, 3].filter(l => !state.levels.includes(l) && d.facets.levels[l] > 0) : [];
+  const hint = hidden.length
+    ? `<span class="hint">${hidden.map(l => `${fmt(d.facets.levels[l])} × E${l}`).join(", ")} seviye filtresi nedeniyle gizli ·
+       <button class="linkbtn" data-showlevels="${hidden.join(",")}">göster</button></span>` : "";
+  const sortTxt = document.getElementById("sort").selectedOptions[0]?.textContent.replace("Sırala: ", "") || "";
+  document.getElementById("activebar").innerHTML =
+    `<span class="summary"><b>${fmt(d.total)}</b> kayıt · ${esc(levelTxt)} · ${esc(sortTxt)}</span>${chips}`
+    + (d.applied.length || !sameState(norm(state), norm(DEFAULT_STATE)) ? '<button class="linkbtn" data-reset="1">Temizle</button>' : "")
+    + hint;
+  document.querySelectorAll("#levelChips button").forEach(b => {
+    b.querySelector("small").textContent = fmt(d.facets.levels[b.dataset.level] || 0);
+  });
+}
+
+const KIND_ORDER = { active: 0, weaponized: 1, poc: 2, low: 3 };
+function rowHtml(v) {
+  const ev = Object.entries(v.evidence)
+    .sort((a, b) => (KIND_ORDER[KIND[a[0]]] ?? 2) - (KIND_ORDER[KIND[b[0]]] ?? 2) || b[1] - a[1])
+    .map(([s, n]) => `<span class="badge b-${KIND[s] || "poc"}">${esc(SRC[s] || s)}${n > 1 ? `<span class="n">×${n}</span>` : ""}</span>`).join("");
+  const bad = (v.poc_trust.supheli || 0) + (v.poc_trust.kaldirilmis || 0);
+  const sig = [
+    v.ransomware && '<span class="badge b-ransom">Ransomware</span>',
+    v.trending ? `<span class="badge b-trend" title="24 saatte ${v.seen_24h} bahsetme">🔥 Gündemde · ${v.seen_24h}</span>`
+      : v.seen_24h ? `<span class="badge" title="24 saatte sosyal medya bahsetmesi">💬 ${v.seen_24h}</span>` : "",
+    bad && `<span class="badge b-warn" title="Şüpheli veya kaldırılmış PoC deposu">⚠ şüpheli PoC ×${bad}</span>`,
+    v.poc_trust.guvenilir && `<span class="badge b-ok">✓ güvenilir PoC ×${v.poc_trust.guvenilir}</span>`,
+    v.ssvc_automatable === "yes" && '<span class="badge" title="SSVC: otomatize edilebilir">🤖 otomatize</span>',
+  ].filter(Boolean).join("");
+  const prod = [v.vendor, v.product].filter(Boolean).join(" · ");
+  const [pd, pt] = day(v.published).split(" ");
+  return `<tr class="r${v.e_level}" data-cve="${esc(v.cve_id)}">
+    <td><span class="lvl l${v.e_level}" title="${esc(v.level_label)}">E${v.e_level}</span></td>
+    <td class="cve">${esc(v.cve_id)}</td>
+    <td class="title"><div class="t" title="${esc(v.title || "")}">${esc(v.title || "(metadata bekleniyor)")}</div>
+      ${prod ? `<div class="sub" title="${esc(prod)}">${esc(prod)}</div>` : ""}</td>
+    <td class="ev c-ev"><div>${ev}</div>${sig ? `<div class="sig">${sig}</div>` : ""}</td>
+    <td class="num">${pct(v.epss)}${v.epss != null ? `<div class="meter"><i class="${epc(v.epss)}" style="width:${Math.max(2, v.epss * 100)}%"></i></div>` : ""}</td>
+    <td class="num c-cvss"><span class="cvss ${sev(v.cvss)}">${v.cvss ?? "–"}</span></td>
+    <td class="num c-pub">${esc(pd)}${pt ? `<div class="sub">${esc(pt)}</div>` : ""}</td>
+  </tr>`;
+}
+
+async function loadList() {
+  const tbody = document.getElementById("rows");
+  try {
+    const p = stateToParams(state);
+    p.set("limit", PAGE);
+    p.set("offset", offset);
+    const d = await getJSON("/api/vulns?" + p);
+    renderActive(d);
+    tbody.innerHTML = d.items.map(rowHtml).join("")
+      || `<tr><td colspan="7" class="empty">Bu filtrelerle eşleşen kayıt yok.<br><button class="linkbtn" data-reset="1">Filtreleri temizle</button></td></tr>`;
+    const end = Math.min(offset + PAGE, d.total);
+    document.getElementById("count").textContent = d.total
+      ? `${fmt(offset + 1)}–${fmt(end)} / ${fmt(d.total)} · sayfa ${fmt(Math.floor(offset / PAGE) + 1)}/${fmt(Math.ceil(d.total / PAGE))}` : "";
+    document.getElementById("prev").disabled = offset === 0;
+    document.getElementById("next").disabled = end >= d.total;
+  } catch (e) {
+    tbody.innerHTML = `<tr><td colspan="7" class="empty">Liste alınamadı: ${esc(e.message)}</td></tr>`;
+  }
+}
+
+async function openDetail(cve) {
+  const dr = document.getElementById("drawer");
+  dr.innerHTML = '<div class="dbody sub">Yükleniyor…</div>';
+  dr.classList.add("open");
+  dr.setAttribute("aria-hidden", "false");
+  document.getElementById("backdrop").classList.add("show");
+  markRow(cve);
+  const v = await getJSON("/api/vulns/" + encodeURIComponent(cve));
+  const evItem = e => `<li><div class="evl"><span class="badge b-${e.confidence === "high" ? esc(e.kind) : "low"}">${esc(SRC[e.source] || e.source)}</span>
+      <a href="${esc(safeUrl(e.url))}" target="_blank" rel="noopener noreferrer">${esc(e.detail || e.url)}</a></div>
+      <div class="sub">ilk görülme: ${esc(day(e.first_seen))}${e.confidence !== "high" ? " · düşük güven" : ""}</div></li>`;
+  const hi = v.evidence.filter(e => e.confidence === "high"), lo = v.evidence.filter(e => e.confidence !== "high");
+  const ev = hi.sort((a, b) => (KIND_ORDER[a.kind] ?? 2) - (KIND_ORDER[b.kind] ?? 2)).map(evItem).join("")
+    + (lo.length ? `<li><details class="more"><summary>${fmt(lo.length)} düşük güvenli kanıt (haber, topluluk bildirimi · seviyeyi yükseltmez)</summary>
+        <ul class="lst">${lo.map(evItem).join("")}</ul></details></li>` : "");
+  const aff = v.affected.map(a => {
+    const vers = JSON.parse(a.versions || "[]").map(x =>
+      [x.version, x.lessThan && "< " + x.lessThan, x.lessThanOrEqual && "≤ " + x.lessThanOrEqual, x.status].filter(Boolean).join(" ")).join("; ");
+    return `<li>${esc(a.vendor)} · ${esc(a.product)}<div class="sub">${esc(vers)}</div></li>`;
+  }).join("");
+  const timeline = [
+    v.published && ["Yayınlandı", v.published, ""],
+    v.kev_date && ["KEV'e eklendi", v.kev_date, "up"],
+    ...v.events.map(e => [e.kind === "trend" ? "🔥 Gündeme girdi" : `Seviye E${e.old_level} → E${e.new_level}`, e.at, "up"]),
+  ].filter(Boolean).sort((a, b) => a[1].localeCompare(b[1]));
+  dr.innerHTML = `<div class="dhead">
+      <span class="lvl l${v.e_level}">E${v.e_level}</span>
+      <div><h2>${esc(v.cve_id)}</h2><div class="sub">${esc(v.level_label)}</div></div>
+      <button class="close" id="close" title="Kapat (Esc)">✕</button>
+    </div>
+    <div class="dbody">
+      ${v.title ? `<p class="dtitle">${esc(v.title)}</p>` : ""}
+      ${v.description ? `<p class="desc">${esc(v.description)}</p>` : ""}
+      <div class="facts">
+        <div class="fact"><small>EPSS</small><b>${pct(v.epss)}</b><div class="sub">${v.epss_pct != null ? "yüzdelik " + pct(v.epss_pct) : "&nbsp;"}</div></div>
+        <div class="fact"><small>CVSS</small><b><span class="cvss ${sev(v.cvss)}">${v.cvss ?? "–"}</span></b></div>
+        <div class="fact"><small>KEV</small><b>${esc(v.kev_date ? day(v.kev_date) : "–")}</b>${v.ransomware ? '<div><span class="badge b-ransom">Ransomware</span></div>' : ""}</div>
+        <div class="fact"><small>Yayın</small><b>${esc(day(v.published).split(" ")[0])}</b></div>
+      </div>
+      <dl>
+        <dt>Ürün</dt><dd>${esc([v.vendor, v.product].filter(Boolean).join(" · ") || "–")}</dd>
+        <dt>CVSS vektörü</dt><dd class="mono sub">${esc(v.cvss_vector || "–")}</dd>
+        <dt>SSVC</dt><dd>Exploitation: ${esc(v.ssvc_exploitation || "–")} · Automatable: ${esc(v.ssvc_automatable || "–")} · Impact: ${esc(v.ssvc_impact || "–")}</dd>
+      </dl>
+      <h3>Neden exploitable? (kanıtlar) · <a href="/nasil.html?cve=${encodeURIComponent(v.cve_id)}#inceleyici" style="text-transform:none;letter-spacing:0">Bu karar nasıl verildi? →</a></h3><ul class="lst">${ev || "<li class='sub'>Kanıt yok</li>"}</ul>
+      ${pocSection(v)}
+      ${signalSection(v)}
+      <h3>Zaman çizelgesi</h3><ul class="timeline">${timeline.map(([t, d, c]) => `<li class="${c}">${esc(t)} <span class="sub">· ${esc(day(d))}</span></li>`).join("")}</ul>
+      <h3>Etkilenen ürünler</h3><ul class="lst">${aff || "<li class='sub'>–</li>"}</ul>
+      <h3>Bağlantılar</h3><div class="links">
+        <a href="https://www.cve.org/CVERecord?id=${esc(v.cve_id)}" target="_blank" rel="noopener">cve.org ↗</a>
+        <a href="https://nvd.nist.gov/vuln/detail/${esc(v.cve_id)}" target="_blank" rel="noopener">NVD ↗</a>
+        <a href="https://euvd.enisa.europa.eu/search?search=${esc(v.cve_id)}" target="_blank" rel="noopener">ENISA EUVD ↗</a>
+      </div>
+    </div>`;
+  document.getElementById("close").onclick = closeDetail;
+}
+function markRow(cve) {
+  document.querySelectorAll("#rows tr.sel").forEach(t => t.classList.remove("sel"));
+  if (cve) document.querySelector(`#rows tr[data-cve="${CSS.escape(cve)}"]`)?.classList.add("sel");
+}
+
+function pocSection(v) {
+  if (!v.poc_repos.length) return "";
+  const bad = v.poc_repos.filter(r => r.verdict === "supheli" || r.verdict === "kaldirilmis").length;
+  const items = v.poc_repos.map(r => {
+    const [label, cls] = VERDICT[r.verdict] || [r.verdict, ""];
+    return `<li><span class="badge ${cls}">${esc(label)}</span>
+      <a href="${esc(safeUrl(r.url))}" target="_blank" rel="noopener noreferrer">${esc(r.url.replace("https://github.com/", ""))}</a>
+      <span class="sub">${r.stars != null ? `★ ${fmt(r.stars)} · ` : ""}analiz: ${esc(day(r.analyzed_at))}</span>
+      ${r.reasons.length ? `<ul class="reasons">${r.reasons.map(x => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}
+      ${r.error ? `<div class="sub">Analiz hatası: ${esc(r.error)}</div>` : ""}</li>`;
+  }).join("");
+  return `<h3>PoC depoları · güven analizi</h3>
+    ${bad ? `<div class="warnbox">⚠ ${bad} depo şüpheli veya kaldırılmış. Bu depolara dayanan kanıtlar seviyeyi yükseltmez.
+      Sahte PoC'ler arka kapı veya bilgi çalan zararlı içerebilir: kodu incelemeden ve izole bir ortam dışında çalıştırmayın.</div>` : ""}
+    <ul class="lst">${items}</ul>
+    <div class="sub">Analiz edilmemiş PoC depoları kuyrukta (GitHub API limitine bağlı).</div>`;
+}
+
+function signalSection(v) {
+  const c = v.sightings.counts;
+  if (!Object.keys(c).length && !v.seen_7d) return "";
+  const recent = v.sightings.recent_seen.map(r =>
+    `<li><a href="${esc(safeUrl(r.source))}" target="_blank" rel="noopener noreferrer">${esc(new URL(r.source).hostname)}</a>
+     <span class="sub">${esc(day(r.ts))}</span></li>`).join("");
+  return `<h3>Topluluk sinyalleri (CIRCL)</h3>
+    <dl>
+      <dt>Sosyal medya</dt><dd>24 saat: ${fmt(v.seen_24h)} · 7 gün: ${fmt(v.seen_7d)} · toplam: ${fmt(c.seen || 0)}
+        ${v.trending_at ? ` · <span class="badge b-trend">🔥 gündeme girdi ${esc(day(v.trending_at))}</span>` : ""}</dd>
+      <dt>Sömürü bildirimi</dt><dd>${fmt(c.exploited || 0)}</dd>
+      <dt>PoC bildirimi</dt><dd>${fmt(c["published-proof-of-concept"] || 0)}</dd>
+    </dl>
+    ${recent ? `<div class="sub" style="margin-top:10px">Son bahsetmeler</div><ul class="lst">${recent}</ul>` : ""}`;
+}
+
+function closeDetail() {
+  const dr = document.getElementById("drawer");
+  dr.classList.remove("open");
+  dr.setAttribute("aria-hidden", "true");
+  document.getElementById("backdrop").classList.remove("show");
+  markRow(null);
+}
+
+let timer;
+document.getElementById("q").addEventListener("input", e => {
+  clearTimeout(timer);
+  timer = setTimeout(() => patch({ q: e.target.value.trim() }), 300);
+});
+let vtimer;
+document.getElementById("vendor").addEventListener("input", e => {
+  clearTimeout(vtimer);
+  const v = e.target.value.trim();
+  vtimer = setTimeout(async () => {
+    const list = await getJSON("/api/facets/vendors?q=" + encodeURIComponent(v)).catch(() => []);
+    document.getElementById("vendorList").innerHTML = list.map(x => `<option value="${esc(x.vendor)}">${fmt(x.count)} kayıt</option>`).join("");
+    // Listeden tam eşleşme seçildiyse veya alan temizlendiyse filtrele
+    if (!v || list.some(x => x.vendor.toLowerCase() === v.toLowerCase())) patch({ vendor: v });
+  }, 250);
+});
+document.getElementById("vendor").addEventListener("change", e => patch({ vendor: e.target.value.trim() }));
+for (const k of ["date_field", "days", "kev", "poc", "sort"]) {
+  document.getElementById(k).addEventListener("change", e => patch({ [k]: e.target.value }));
+}
+for (const k of ["ransomware", "trending", "remote_noauth", "automatable"]) {
+  document.getElementById(k).addEventListener("change", e => patch({ [k]: e.target.checked }));
+}
+document.getElementById("levelChips").addEventListener("click", e => {
+  const b = e.target.closest("button[data-level]");
+  if (!b) return;
+  const l = +b.dataset.level;
+  // Alt+tık: yalnızca bu seviye
+  const levels = e.altKey ? [l] : state.levels.includes(l) ? state.levels.filter(x => x !== l) : [...state.levels, l];
+  if (!levels.length) { toast("En az bir seviye seçili olmalı"); return; }
+  patch({ levels });
+});
+document.getElementById("srcBoxes").addEventListener("change", () => {
+  patch({ sources: [...document.querySelectorAll("#srcBoxes input:checked")].map(c => c.value) });
+});
+document.getElementById("presets").addEventListener("click", e => {
+  const b = e.target.closest("button[data-preset]");
+  if (b) applyState(presetState(b.dataset.preset));
+});
+document.getElementById("activebar").addEventListener("click", e => {
+  const c = e.target.closest("[data-clear]"), r = e.target.closest("[data-reset]"), s = e.target.closest("[data-showlevels]");
+  if (r) return applyState(structuredClone(DEFAULT_STATE));
+  if (s) return patch({ levels: [...state.levels, ...s.dataset.showlevels.split(",").map(Number)] });
+  if (!c) return;
+  const key = c.dataset.clear;
+  patch(key === "days" ? { days: "", date_field: "change" } : { [key]: structuredClone(DEFAULT_STATE[key]) });
+});
+document.getElementById("stats").addEventListener("click", e => {
+  const card = e.target.closest("[data-act]");
+  if (!card) return;
+  const act = CARD_ACTIONS[card.dataset.act];
+  applyState(typeof act === "string" ? presetState(act) : { ...structuredClone(DEFAULT_STATE), ...structuredClone(act) });
+  document.getElementById("filtercard").scrollIntoView({ behavior: "smooth", block: "start" });
+});
+// Açılır panellerin dışına tıklanınca kapat
+document.addEventListener("click", e => {
+  document.querySelectorAll("details.dd[open]").forEach(d => { if (!d.contains(e.target)) d.open = false; });
+});
+document.getElementById("prev").onclick = () => { offset = Math.max(0, offset - PAGE); loadList(); };
+document.getElementById("next").onclick = () => { offset += PAGE; loadList(); };
+document.getElementById("backdrop").onclick = closeDetail;
+document.getElementById("rows").addEventListener("click", e => {
+  if (e.target.closest("[data-reset]")) return applyState(structuredClone(DEFAULT_STATE));
+  const tr = e.target.closest("tr[data-cve]");
+  if (tr) openDetail(tr.dataset.cve);
+});
+document.addEventListener("keydown", e => { if (e.key === "Escape") closeDetail(); });
+
+function toast(msg) {
+  const t = document.getElementById("toast");
+  t.textContent = msg;
+  t.style.display = "block";
+  clearTimeout(t._h);
+  t._h = setTimeout(() => (t.style.display = "none"), 4000);
+}
+const time = s => s ? new Date(s).toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" }) : "–";
+const ago = s => {
+  if (!s) return "hiç";
+  const m = Math.round((Date.now() - new Date(s)) / 60000);
+  return m < 1 ? "az önce" : m < 60 ? `${m} dk önce` : m < 1440 ? `${Math.round(m / 60)} sa önce` : `${Math.round(m / 1440)} gün önce`;
+};
+
+// ---- Kaynaklar ----
+async function loadSources() {
+  const list = await getJSON("/api/sources");
+  const boxes = document.getElementById("srcBoxes");
+  if (!boxes.children.length) {
+    boxes.innerHTML = [...list, { source: "cisa_ssvc", label: "CISA SSVC (Vulnrichment)" },
+                       { source: "shadowserver", label: "Shadowserver honeypot" }]
+      .filter(s => !["epss", "cvelist", "poc_trust"].includes(s.source))
+      .map(s => {
+        SOURCE_LABEL[s.source] = s.label;
+        return `<label><input type="checkbox" value="${esc(s.source)}"> <span>${esc(s.label)}</span>
+          ${s.confidence === "low" ? '<span class="badge b-low">haber</span>' : ""}
+          ${s.status === "disabled" ? '<span class="badge b-low">kapalı</span>' : ""}</label>`;
+      }).join("");
+    syncControls();
+  }
+  const errs = list.filter(s => s.status === "error").length;
+  const badge = document.getElementById("srcBadge");
+  badge.textContent = errs ? `${errs} hata` : `${list.filter(s => s.status === "ok").length}/${list.length}`;
+  badge.classList.toggle("bad", errs > 0);
+  document.getElementById("srcRows").innerHTML = list.map(s => `<tr>
+    <td>${esc(s.label)}${s.confidence === "low" ? ' <span class="badge b-low">düşük güven</span>' : ""}</td>
+    <td class="st-${esc(s.status || "")}">${esc({ ok: "çalışıyor", error: "hata", disabled: "kapalı" }[s.status] || "bekliyor")}</td>
+    <td>${esc(day(s.last_run))} <span class="sub">(${esc(ago(s.last_run))})</span></td>
+    <td>${s.interval_minutes} dk</td>
+    <td class="num">${s.count != null ? fmt(s.count) : "–"}</td>
+    <td class="sub">${esc(s.message || "")}</td></tr>`).join("");
+}
+
+// ---- Tarama ----
+let lastFinished = null;
+async function pollScan() {
+  let s;
+  try { s = await getJSON("/api/scan"); } catch { return; }
+  const el = document.getElementById("scanStatus"), btn = document.getElementById("scanBtn");
+  if (s.running) {
+    el.className = "busy";
+    el.innerHTML = `<span>Taranıyor (${esc(s.trigger)}): ${esc(s.current || "…")}</span>`;
+    btn.disabled = true;
+  } else {
+    el.className = "";
+    el.innerHTML = `<span>Son tarama ${esc(time(s.last_finished))} · sonraki ${esc(time(s.next_at))}</span>`;
+    el.title = `Otomatik tarama her ${Math.round(s.interval_seconds / 60)} dakikada bir`;
+    btn.disabled = false;
+  }
+  if (s.last_finished && s.last_finished !== lastFinished) {
+    const first = lastFinished === null;
+    lastFinished = s.last_finished;
+    if (!first) {
+      loadStats(); loadList(); loadSources();
+      const ev = (s.results || []).reduce((a, r) => a + (r.events || 0), 0);
+      toast(ev ? `Tarama bitti: ${ev} yeni seviye yükselmesi` : "Tarama bitti: yeni seviye yükselmesi yok");
+    }
+  }
+}
+document.getElementById("scanBtn").onclick = async () => {
+  const r = await fetch("/api/scan", { method: "POST" });
+  if (r.status === 409) toast("Tarama zaten sürüyor");
+  else if (!r.ok) toast("Tarama başlatılamadı: " + r.status);
+  else toast("Tarama başlatıldı");
+  setTimeout(pollScan, 500);
+};
+
+// ---- API anahtarları ----
+const SRC_TXT = { ui: "arayüzden girildi", env: "ortam değişkeninden", default: "varsayılan" };
+async function loadKeys() {
+  const box = document.getElementById("keyRows"), st = document.getElementById("keysState");
+  let list;
+  try { list = await getJSON("/api/settings"); }
+  catch (e) {
+    st.textContent = String(e.message).startsWith("403") ? "yalnızca localhost'tan yönetilebilir" : "alınamadı";
+    box.innerHTML = "";
+    return;
+  }
+  const set = list.filter(k => k.is_set).length;
+  st.textContent = `${set}/${list.length} tanımlı`;
+  document.getElementById("keysBadge").textContent = `${set}/${list.length}`;
+  box.innerHTML = list.map(k => `
+    <div class="keyrow" data-key="${esc(k.key)}">
+      <div><b>${esc(k.label)}</b><div class="sub">${esc(k.key)}</div>
+        <div>${k.is_set ? `<span class="badge b-ok">tanımlı · ${esc(SRC_TXT[k.source])}</span>`
+              : k.source === "default" ? `<span class="badge">${esc(SRC_TXT.default)}</span>` : '<span class="badge b-low">tanımlı değil</span>'}</div></div>
+      <div>
+        <div class="ctl">
+          <input type="${k.secret ? "password" : "text"}" autocomplete="off" spellcheck="false"
+            placeholder="${esc(k.masked ? "Mevcut: " + k.masked : "Değer girin")}">
+          ${k.secret ? '<button data-act="show" title="Göster/gizle">👁</button>' : ""}
+          <button data-act="test">Test et</button>
+          <button data-act="save" class="primary">Kaydet</button>
+          ${k.source === "ui" ? '<button data-act="del">Sil</button>' : ""}
+        </div>
+        <div class="sub">${esc(k.help)} ${k.url ? `<a href="${esc(safeUrl(k.url))}" target="_blank" rel="noopener noreferrer">Anahtar al ↗</a>` : ""}
+          ${k.updated_at ? ` · son güncelleme ${esc(day(k.updated_at))}` : ""}</div>
+        <div class="keymsg"></div>
+      </div>
+    </div>`).join("");
+}
+document.getElementById("keyRows").addEventListener("click", async e => {
+  const btn = e.target.closest("button[data-act]");
+  if (!btn) return;
+  const row = btn.closest(".keyrow"), key = row.dataset.key, input = row.querySelector("input");
+  const msg = row.querySelector(".keymsg");
+  const say = (t, ok) => { msg.textContent = t; msg.className = "keymsg " + (ok ? "ok" : "bad"); };
+  const call = async (method, path, body) => {
+    const r = await fetch(path, { method, headers: { "Content-Type": "application/json" },
+      body: body ? JSON.stringify(body) : undefined });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.detail || r.status);
+    return j;
+  };
+  try {
+    if (btn.dataset.act === "show") { input.type = input.type === "password" ? "text" : "password"; return; }
+    btn.disabled = true;
+    if (btn.dataset.act === "test") {
+      say("Deneniyor…", true);
+      const r = await call("POST", `/api/settings/${key}/test`, { value: input.value || null });
+      say(r.message, r.ok);
+    } else if (btn.dataset.act === "save") {
+      if (!input.value.trim()) { say("Önce bir değer girin", false); return; }
+      await call("PUT", `/api/settings/${key}`, { value: input.value });
+      input.value = "";
+      await loadKeys();
+      toast("Kaydedildi. Bir sonraki taramada kullanılacak (⟳ Şimdi tara ile hemen deneyebilirsiniz)");
+      loadSources();
+    } else if (btn.dataset.act === "del") {
+      if (!confirm("Bu anahtar silinsin mi?")) return;
+      await call("DELETE", `/api/settings/${key}`);
+      await loadKeys();
+      toast("Anahtar silindi");
+    }
+  } catch (err) { say("Hata: " + err.message, false); }
+  finally { btn.disabled = false; }
+});
+// Üst bardaki butonlar ayar panellerini açar; aynı anda tek panel açık
+document.querySelectorAll("[data-panel]").forEach(btn => btn.addEventListener("click", () => {
+  const target = document.getElementById(btn.dataset.panel), open = !target.open;
+  document.querySelectorAll("details.panel").forEach(p => (p.open = false));
+  target.open = open;
+  if (open) window.scrollTo({ top: 0, behavior: "smooth" });
+}));
+document.querySelectorAll("details.panel").forEach(p => p.addEventListener("toggle", () => {
+  document.querySelector(`[data-panel="${p.id}"]`)?.classList.toggle("on", p.open);
+}));
+const setHdr = () => document.documentElement.style.setProperty("--hdr", document.getElementById("top").offsetHeight + "px");
+setHdr();
+addEventListener("resize", setHdr);
+
+// ---- Web Push ----
+const pushSupported = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+function b64ToBytes(b64) {
+  const pad = "=".repeat((4 - (b64.length % 4)) % 4);
+  const raw = atob((b64 + pad).replace(/-/g, "+").replace(/_/g, "/"));
+  return Uint8Array.from(raw, c => c.charCodeAt(0));
+}
+async function currentSub() {
+  if (!pushSupported) return null;
+  const reg = await navigator.serviceWorker.ready;
+  return reg.pushManager.getSubscription();
+}
+async function renderPush() {
+  const st = document.getElementById("pushState"), bell = document.getElementById("pushBtn");
+  const en = document.getElementById("pushEnable"), te = document.getElementById("pushTest"), di = document.getElementById("pushDisable");
+  if (!pushSupported) {
+    st.textContent = window.isSecureContext ? "bu tarayıcı desteklemiyor" : "HTTPS veya localhost gerekli";
+    en.disabled = te.disabled = di.disabled = true;
+    return;
+  }
+  const sub = await currentSub();
+  const lvl = localStorage.getItem("pushLevel") || "3";
+  const trendOn = localStorage.getItem("pushTrend") === "1";
+  document.getElementById("pushTrend").checked = trendOn;
+  document.getElementById("pushLevel").value = lvl;
+  if (Notification.permission === "denied") st.textContent = "tarayıcı izni reddedilmiş (site ayarlarından açın)";
+  else st.textContent = sub ? `açık (E${lvl} ve üstü${trendOn ? " + gündem" : ""})` : "kapalı";
+  bell.textContent = sub ? "🔔 Bildirimler açık" : "🔕 Bildirimler kapalı";
+  bell.classList.toggle("on", !!sub || document.getElementById("pushPanel").open);
+  en.textContent = sub ? "Eşiği kaydet" : "Bildirimleri aç";
+  te.disabled = di.disabled = !sub;
+}
+async function enablePush() {
+  try {
+    if (await Notification.requestPermission() !== "granted") { toast("Bildirim izni verilmedi"); return renderPush(); }
+    const reg = await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) {
+      const { publicKey } = await getJSON("/api/push/key");
+      sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(publicKey) });
+    }
+    const min_level = Number(document.getElementById("pushLevel").value);
+    const r = await fetch("/api/push/subscribe", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ subscription: sub.toJSON(), min_level,
+                             notify_trending: document.getElementById("pushTrend").checked }) });
+    if (!r.ok) throw new Error("sunucu " + r.status);
+    localStorage.setItem("pushLevel", String(min_level));
+    localStorage.setItem("pushTrend", document.getElementById("pushTrend").checked ? "1" : "0");
+    toast("Bildirimler açıldı");
+  } catch (e) { toast("Bildirim açılamadı: " + e.message); }
+  renderPush();
+}
+async function testPush() {
+  const sub = await currentSub();
+  if (!sub) return;
+  const r = await fetch("/api/push/test", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ endpoint: sub.endpoint }) });
+  toast(r.ok ? "Test bildirimi gönderildi" : "Test başarısız: " + (await r.text()));
+}
+async function disablePush() {
+  const sub = await currentSub();
+  if (sub) {
+    await fetch("/api/push/unsubscribe", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ endpoint: sub.endpoint }) });
+    await sub.unsubscribe();
+  }
+  toast("Bildirimler kapatıldı");
+  renderPush();
+}
+document.getElementById("pushEnable").onclick = enablePush;
+document.getElementById("pushTest").onclick = testPush;
+document.getElementById("pushDisable").onclick = disablePush;
+if (pushSupported) navigator.serviceWorker.register("/sw.js").then(renderPush, e => toast("Service worker hatası: " + e.message));
+else renderPush();
+
+// ---- URL parametreleri (bildirime tıklayınca) ----
+const qp = new URLSearchParams(location.search);
+renderPresets();
+{
+  // Öncelik: URL (paylaşılan link / bildirim) > son kullanılan görünüm > varsayılan
+  const urlHasFilters = [...qp.keys()].some(k => k !== "cve");
+  let initial = urlHasFilters ? paramsToState(qp) : null;
+  if (!initial) {
+    try { initial = JSON.parse(localStorage.getItem("heimdalFilters") || "null"); } catch { initial = null; }
+  }
+  applyState(initial || DEFAULT_STATE, { push: urlHasFilters || !!initial });
+}
+if (qp.get("cve")) openDetail(qp.get("cve")).catch(() => toast("CVE bulunamadı"));
+
+loadStats();
+loadSources();
+loadKeys();
+pollScan();
+setInterval(pollScan, 10 * 1000);
+</script>
+</body>
+</html>

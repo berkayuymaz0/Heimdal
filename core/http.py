@@ -1,0 +1,63 @@
+"""HTTP yardımcıları: oturum, GitHub token ve koşullu istek (ETag/Last-Modified).
+
+Koşullu istek, 5 dakikalık taramada değişmeyen büyük dosyaların (Metasploit, Exploit-DB,
+Nuclei) tekrar indirilmesini önler. GitHub API'de 304 yanıtları istek limitinden düşmez.
+"""
+import requests
+
+UA = "heimdal-vuln-radar/0.2"
+
+_session = requests.Session()
+_session.headers["User-Agent"] = UA
+_session.mount("https://", requests.adapters.HTTPAdapter(pool_connections=8, pool_maxsize=32))
+
+
+class NotModified(Exception):
+    """Kaynak son başarılı çalıştırmadan beri değişmedi."""
+
+
+def _headers(url: str, extra: dict | None) -> dict:
+    h = dict(extra or {})
+    if url.startswith("https://api.github.com/") and "Authorization" not in h:
+        from core import settings  # döngüsel import olmasın diye burada
+        token = settings.get("GITHUB_TOKEN")
+        if token:
+            h["Authorization"] = f"Bearer {token}"
+    return h
+
+
+def get(url: str, headers: dict | None = None, **kw) -> requests.Response:
+    kw.setdefault("timeout", 60)
+    r = _session.get(url, headers=_headers(url, headers), **kw)
+    r.raise_for_status()
+    return r
+
+
+def get_conditional(conn, url: str, pending: dict, headers: dict | None = None, **kw) -> requests.Response:
+    """Kaydedilmiş ETag ile ister. 304 ise NotModified fırlatır.
+
+    Yeni doğrulayıcılar `pending` sözlüğüne konur; collector başarılı biterse kaydedilir.
+    Böylece işlenirken hata alan bir yanıt, sonraki taramada 304 yüzünden atlanmaz.
+    """
+    h = _headers(url, headers)
+    row = conn.execute("SELECT etag, last_modified FROM http_cache WHERE url = ?", (url,)).fetchone()
+    if row:
+        if row["etag"]:
+            h["If-None-Match"] = row["etag"]
+        if row["last_modified"]:
+            h["If-Modified-Since"] = row["last_modified"]
+    kw.setdefault("timeout", 60)
+    r = _session.get(url, headers=h, **kw)
+    if r.status_code == 304:
+        raise NotModified(url)
+    r.raise_for_status()
+    pending[url] = (r.headers.get("ETag"), r.headers.get("Last-Modified"))
+    return r
+
+
+def save_validators(conn, pending: dict) -> None:
+    conn.executemany(
+        "INSERT INTO http_cache(url, etag, last_modified) VALUES (?,?,?)"
+        " ON CONFLICT(url) DO UPDATE SET etag=excluded.etag, last_modified=excluded.last_modified",
+        [(u, e, lm) for u, (e, lm) in pending.items()],
+    )

@@ -1,0 +1,321 @@
+"""Heimdal API, tarama motoru ve statik arayüz.
+
+  .venv/bin/uvicorn api.app:app --port 8000
+
+Tek süreç (tek worker) olarak çalıştırın: tarama motoru bu süreçte arka plan iş parçacığıdır.
+HEIMDAL_SCANNER=0 ile motor kapatılabilir (ör. ayrı `scheduler.py` çalıştırılıyorsa).
+"""
+import json
+import logging
+import os
+from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import ipaddress
+
+import requests
+from fastapi import Body, FastAPI, HTTPException, Query, Request
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+
+from collectors import ALL
+from core import db, notifier, settings
+from core.exploitability import LEVEL_LABEL
+from core.scanner import Scanner
+
+from . import filters
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+WEB = Path(__file__).resolve().parent.parent / "web"
+scanner = Scanner(ALL)
+
+
+@asynccontextmanager
+async def lifespan(_app):
+    if os.environ.get("HEIMDAL_SCANNER", "1") != "0":
+        scanner.start()
+    yield
+    scanner.stop()
+
+
+app = FastAPI(title="Heimdal", lifespan=lifespan)
+
+
+def _since(hours: float) -> str:
+    return (datetime.now(timezone.utc) - timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+@app.get("/api/stats")
+def stats():
+    conn = db.connect()
+    since = _since(24)
+    levels = {r[0]: r[1] for r in conn.execute("SELECT e_level, COUNT(*) FROM vulns GROUP BY e_level")}
+    ev24 = {r[0]: r[1] for r in conn.execute(
+        "SELECT new_level, COUNT(DISTINCT cve_id) FROM events WHERE at >= ? AND kind = 'level' GROUP BY new_level",
+        (since,))}
+    trending = conn.execute("SELECT COUNT(*) FROM vulns WHERE trending_at >= ?", (_since(48),)).fetchone()[0]
+    poc = {r[0]: r[1] for r in conn.execute("SELECT verdict, COUNT(*) FROM poc_repos GROUP BY verdict")}
+    pub24 = conn.execute(
+        "SELECT COUNT(*) FROM vulns WHERE published >= ? AND e_level >= 1", (since,)).fetchone()[0]
+    ransomware = conn.execute("SELECT COUNT(*) FROM vulns WHERE ransomware = 1").fetchone()[0]
+    conn.close()
+    return {
+        "levels": {str(k): levels.get(k, 0) for k in range(4)},
+        "events_24h": {str(k): ev24.get(k, 0) for k in range(1, 4)},
+        "published_exploitable_24h": pub24,
+        "ransomware": ransomware,
+        "trending_48h": trending,
+        "poc_repos": poc,
+        "total": sum(levels.values()),
+    }
+
+
+def _pairs(s: str | None) -> dict[str, int]:
+    return {k: int(n) for k, n in (p.rsplit(":", 1) for p in (s or "").split(",") if p)}
+
+
+@app.get("/api/vulns")
+def vulns(request: Request, limit: int = Query(50, ge=1, le=500), offset: int = Query(0, ge=0)):
+    """Filtreler için bkz. api/filters.py. Yanıtta seviye facet'leri ve uygulanan filtre özeti de döner."""
+    try:
+        f = filters.parse(dict(request.query_params))
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    where, args, applied = filters.build(f)
+    w = " AND ".join(where)
+    fw, fargs, _ = filters.build(f, include_levels=False)
+    conn = db.connect()
+    total = conn.execute(f"SELECT COUNT(*) FROM vulns v WHERE {w}", args).fetchone()[0]
+    facets = {str(k): 0 for k in range(4)}
+    facets.update({str(r[0]): r[1] for r in conn.execute(
+        f"SELECT v.e_level, COUNT(*) FROM vulns v WHERE {' AND '.join(fw)} GROUP BY v.e_level", fargs)})
+    rows = conn.execute(
+        f"""SELECT v.cve_id, v.title, v.vendor, v.product, v.cvss, v.cvss_vector, v.epss, v.epss_pct, v.published,
+                   v.e_level, v.e_changed_at, v.kev_date, v.ransomware, v.ssvc_exploitation, v.ssvc_automatable,
+                   v.seen_24h, v.seen_7d, v.trending_at,
+                   {filters.LAST_CHANGE} AS last_change,
+                   (SELECT GROUP_CONCAT(source || ':' || n) FROM
+                       (SELECT source, COUNT(*) n FROM evidence e WHERE e.cve_id = v.cve_id GROUP BY source)) AS ev,
+                   (SELECT GROUP_CONCAT(verdict || ':' || n) FROM
+                       (SELECT verdict, COUNT(*) n FROM poc_repos p WHERE p.cve_id = v.cve_id GROUP BY verdict)) AS pt
+            FROM vulns v WHERE {w} ORDER BY {filters.SORTS[f.sort]} LIMIT ? OFFSET ?""",
+        [*args, limit, offset],
+    ).fetchall()
+    conn.close()
+    items = []
+    for r in rows:
+        d = dict(r)
+        d["evidence"] = _pairs(d.pop("ev"))
+        d["poc_trust"] = _pairs(d.pop("pt"))
+        d["trending"] = bool(d["trending_at"] and d["trending_at"] >= _since(filters.TRENDING_HOURS))
+        d["level_label"] = LEVEL_LABEL[d["e_level"]]
+        items.append(d)
+    return {"total": total, "items": items, "facets": {"levels": facets}, "applied": applied,
+            "levels": list(f.levels), "sort": f.sort}
+
+
+@app.get("/api/facets/vendors")
+def vendor_facets(q: str = "", limit: int = Query(20, ge=1, le=100)):
+    """Vendor otomatik tamamlama: en çok exploitable (E1+) kaydı olan vendor'lar."""
+    conn = db.connect()
+    rows = conn.execute(
+        "SELECT vendor, COUNT(*) n FROM vulns WHERE vendor IS NOT NULL AND vendor != '' AND e_level >= 1"
+        " AND vendor LIKE ? GROUP BY lower(vendor) ORDER BY n DESC LIMIT ?", (f"%{q.strip()}%", limit)).fetchall()
+    conn.close()
+    return [{"vendor": r["vendor"], "count": r["n"]} for r in rows]
+
+
+@app.get("/api/vulns/{cve_id}")
+def vuln_detail(cve_id: str):
+    conn = db.connect()
+    cve_id = cve_id.upper()
+    v = conn.execute("SELECT * FROM vulns WHERE cve_id = ?", (cve_id,)).fetchone()
+    if not v:
+        conn.close()
+        raise HTTPException(404, "CVE bulunamadı")
+    ev = conn.execute("SELECT source, kind, url, detail, confidence, first_seen FROM evidence WHERE cve_id = ?"
+                      " ORDER BY CASE kind WHEN 'active' THEN 0 WHEN 'weaponized' THEN 1 ELSE 2 END, source",
+                      (cve_id,)).fetchall()
+    aff = conn.execute("SELECT vendor, product, versions, cpes FROM affected WHERE cve_id = ?", (cve_id,)).fetchall()
+    events = conn.execute("SELECT old_level, new_level, at, kind FROM events WHERE cve_id = ? ORDER BY at",
+                          (cve_id,)).fetchall()
+    repos = conn.execute("SELECT url, stars, forks, repo_created, owner_created, verdict, score, reasons,"
+                         " analyzed_at, error FROM poc_repos WHERE cve_id = ? OR url IN (SELECT url FROM evidence"
+                         " WHERE cve_id = ?) ORDER BY CASE verdict WHEN 'guvenilir' THEN 0 WHEN 'belirsiz' THEN 1"
+                         " WHEN 'supheli' THEN 2 ELSE 3 END, stars DESC", (cve_id, cve_id)).fetchall()
+    sightings = {r[0]: r[1] for r in conn.execute(
+        "SELECT type, COUNT(*) FROM sightings WHERE cve_id = ? GROUP BY type", (cve_id,))}
+    recent_seen = conn.execute(
+        "SELECT source, ts FROM sightings WHERE cve_id = ? AND type = 'seen' AND source LIKE 'http%'"
+        " ORDER BY ts DESC LIMIT 10", (cve_id,)).fetchall()
+    conn.close()
+    d = dict(v)
+    d["level_label"] = LEVEL_LABEL[d["e_level"]]
+    d["evidence"] = [dict(e) for e in ev]
+    d["affected"] = [dict(a) for a in aff]
+    d["events"] = [dict(e) for e in events]
+    d["poc_repos"] = [dict(r) | {"reasons": json.loads(r["reasons"] or "[]")} for r in repos]
+    d["sightings"] = {"counts": sightings, "recent_seen": [dict(r) for r in recent_seen]}
+    return d
+
+
+@app.get("/api/events")
+def events(limit: int = Query(50, ge=1, le=500)):
+    conn = db.connect()
+    rows = conn.execute(
+        "SELECT ev.id, ev.cve_id, ev.old_level, ev.new_level, ev.at, v.title, v.vendor, v.product"
+        " FROM events ev JOIN vulns v USING (cve_id) ORDER BY ev.id DESC LIMIT ?", (limit,)).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+@app.get("/api/sources")
+def sources():
+    conn = db.connect()
+    state = {r["source"]: dict(r) for r in conn.execute("SELECT * FROM source_state")}
+    conn.close()
+    return [{"source": c.name, "label": c.label, "interval_minutes": c.interval_minutes,
+             "confidence": c.confidence, **{k: v for k, v in state.get(c.name, {}).items() if k != "source"}}
+            for c in ALL]
+
+
+# ---------------- Tarama ----------------
+
+@app.get("/api/scan")
+def scan_status():
+    return scanner.status()
+
+
+@app.post("/api/scan")
+def scan_now():
+    if os.environ.get("HEIMDAL_SCANNER", "1") == "0":
+        raise HTTPException(503, "Tarama motoru kapalı (HEIMDAL_SCANNER=0)")
+    if not scanner.trigger():
+        return JSONResponse({"started": False, "message": "Tarama zaten sürüyor", **scanner.status()}, 409)
+    return {"started": True}
+
+
+# ---------------- API anahtarları ----------------
+
+def _require_local(request: Request) -> None:
+    """Anahtar uç noktaları yalnızca bu makineden kullanılabilir (sunucu ağa açılsa bile)."""
+    host = request.client.host if request.client else ""
+    try:
+        if ipaddress.ip_address(host).is_loopback:
+            return
+    except ValueError:
+        pass
+    raise HTTPException(403, "API anahtarları yalnızca sunucunun çalıştığı makineden (localhost) yönetilebilir")
+
+
+def _spec(key: str) -> dict:
+    if key not in settings.SPECS:
+        raise HTTPException(404, "Bilinmeyen ayar")
+    return settings.SPECS[key]
+
+
+@app.get("/api/settings")
+def settings_list(request: Request):
+    _require_local(request)
+    return settings.describe()
+
+
+@app.put("/api/settings/{key}")
+def settings_set(key: str, request: Request, value: str = Body(..., embed=True)):
+    _require_local(request)
+    _spec(key)
+    try:
+        settings.set_value(key, value)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return next(s for s in settings.describe() if s["key"] == key)
+
+
+@app.delete("/api/settings/{key}")
+def settings_delete(key: str, request: Request):
+    _require_local(request)
+    _spec(key)
+    settings.delete(key)
+    return next(s for s in settings.describe() if s["key"] == key)
+
+
+@app.post("/api/settings/{key}/test")
+def settings_test(key: str, request: Request, value: str | None = Body(None, embed=True)):
+    """Girilen (veya kayıtlı) değeri ilgili servise karşı dener; değeri kaydetmez."""
+    _require_local(request)
+    _spec(key)
+    val = (value or "").strip() or settings.get(key)
+    if not val:
+        raise HTTPException(400, "Denenecek değer yok")
+    try:
+        if key == "GITHUB_TOKEN":
+            r = requests.get("https://api.github.com/rate_limit", timeout=15,
+                             headers={"Authorization": f"Bearer {val}", "Accept": "application/vnd.github+json"})
+            if r.status_code == 401:
+                return {"ok": False, "message": "GitHub token'ı reddetti (geçersiz veya süresi dolmuş)"}
+            r.raise_for_status()
+            core = r.json()["resources"]["core"]
+            return {"ok": core["limit"] > 60,
+                    "message": f"Geçerli: saatlik limit {core['limit']}, kalan {core['remaining']}"}
+        if key == "VULNCHECK_API_TOKEN":
+            r = requests.get("https://api.vulncheck.com/v3/index/vulncheck-kev", params={"limit": 1}, timeout=20,
+                             headers={"Authorization": f"Bearer {val}", "Accept": "application/json"})
+            if r.status_code in (401, 403):
+                return {"ok": False, "message": f"VulnCheck token'ı reddetti ({r.status_code})"}
+            r.raise_for_status()
+            return {"ok": True, "message": "Geçerli: VulnCheck KEV erişimi var"}
+        settings.validate(key, val)
+        return {"ok": True, "message": "Biçim geçerli"}
+    except ValueError as e:
+        return {"ok": False, "message": str(e)}
+    except requests.RequestException as e:
+        return {"ok": False, "message": f"Servise ulaşılamadı: {type(e).__name__}"}
+
+
+# ---------------- Web Push ----------------
+
+@app.get("/api/push/key")
+def push_key():
+    return {"publicKey": notifier.public_key()}
+
+
+@app.post("/api/push/subscribe")
+def push_subscribe(subscription: dict = Body(...), min_level: int = Body(3, ge=1, le=3),
+                   notify_trending: bool = Body(False)):
+    conn = db.connect()
+    try:
+        notifier.subscribe(conn, subscription, min_level, notify_trending)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    finally:
+        conn.close()
+    return {"ok": True}
+
+
+@app.post("/api/push/unsubscribe")
+def push_unsubscribe(endpoint: str = Body(..., embed=True)):
+    conn = db.connect()
+    notifier.unsubscribe(conn, endpoint)
+    conn.close()
+    return {"ok": True}
+
+
+@app.post("/api/push/test")
+def push_test(endpoint: str = Body(..., embed=True)):
+    conn = db.connect()
+    row = conn.execute("SELECT * FROM push_subscriptions WHERE endpoint = ?", (endpoint,)).fetchone()
+    if not row:
+        conn.close()
+        raise HTTPException(404, "Abonelik bulunamadı")
+    ok = notifier.send(conn, row, {"title": "Heimdal test bildirimi",
+                                   "body": "Bildirimler çalışıyor. Sekme kapalıyken de gelecek.",
+                                   "tag": "heimdal-test", "url": "/"})
+    conn.commit()
+    conn.close()
+    if not ok:
+        raise HTTPException(502, "Push servisi bildirimi reddetti; sunucu logunu kontrol edin")
+    return {"ok": True}
+
+
+app.mount("/", StaticFiles(directory=WEB, html=True), name="web")

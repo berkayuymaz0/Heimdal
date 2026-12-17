@@ -1,0 +1,141 @@
+"""API anahtarları ve ayarlar: arayüzden girilir, veritabanında saklanır.
+
+Öncelik: arayüzden girilen değer > ortam değişkeni. Gizli değerler API'den hiçbir zaman tam
+olarak döndürülmez, yalnızca maskeli hali gösterilir.
+"""
+import os
+import re
+import threading
+
+from core import db
+
+# anahtar -> tanım
+SPECS = {
+    "GITHUB_TOKEN": {
+        "label": "GitHub token",
+        "secret": True,
+        "help": "PoC güven analizi ve PoC-in-GitHub için. Limit saatte 60'tan 5000 isteğe çıkar. "
+                "github.com → Settings → Developer settings → Fine-grained token (yalnızca 'Public repositories' okuma yeterli).",
+        "pattern": r"^(gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,})$",
+        "url": "https://github.com/settings/personal-access-tokens/new",
+    },
+    "VULNCHECK_API_TOKEN": {
+        "label": "VulnCheck API token",
+        "secret": True,
+        "help": "VulnCheck KEV kaynağını açar (CISA KEV'den geniş in-the-wild listesi + XDB exploit depoları). "
+                "Ücretsiz community hesabı yeterli.",
+        "pattern": r"^[A-Za-z0-9_\-.]{16,}$",
+        "url": "https://vulncheck.com/register",
+    },
+    "HEIMDAL_VAPID_SUB": {
+        "label": "Bildirim iletişim adresi (VAPID)",
+        "secret": False,
+        "help": "Web Push servislerine bildirilen iletişim adresi. Apple bildirimleri için geçerli bir adres gerekir. "
+                "Biçim: mailto:ad@alan.com veya https://…",
+        "pattern": r"^(mailto:[^@\s]+@[^@\s]+\.[^@\s]+|https://\S+)$",
+        "default": "mailto:heimdal@example.com",
+    },
+}
+
+_cache: dict[str, str | None] = {}
+_lock = threading.Lock()
+
+
+def _load() -> dict[str, str]:
+    conn = db.connect()
+    try:
+        return {r["key"]: r["value"] for r in conn.execute("SELECT key, value FROM settings")}
+    finally:
+        conn.close()
+
+
+def _stored(key: str) -> str | None:
+    with _lock:
+        if not _cache:
+            _cache.update({k: None for k in SPECS})
+            _cache.update(_load())
+        return _cache.get(key)
+
+
+def invalidate() -> None:
+    with _lock:
+        _cache.clear()
+
+
+def get(key: str) -> str | None:
+    """Geçerli değer: arayüz > ortam değişkeni > varsayılan."""
+    return _stored(key) or os.environ.get(key) or SPECS.get(key, {}).get("default")
+
+
+def source(key: str) -> str | None:
+    if _stored(key):
+        return "ui"
+    if os.environ.get(key):
+        return "env"
+    return "default" if SPECS.get(key, {}).get("default") else None
+
+
+def mask(value: str | None, secret: bool) -> str | None:
+    if not value:
+        return None
+    if not secret:
+        return value
+    if len(value) <= 10:
+        return "•" * len(value)
+    return f"{value[:4]}…{value[-4:]}"
+
+
+def validate(key: str, value: str) -> str:
+    if key not in SPECS:
+        raise KeyError(key)
+    value = (value or "").strip()
+    if not value:
+        raise ValueError("Değer boş olamaz")
+    if len(value) > 500:
+        raise ValueError("Değer çok uzun")
+    if not re.match(SPECS[key]["pattern"], value):
+        raise ValueError(f"{SPECS[key]['label']} biçimi geçersiz görünüyor")
+    return value
+
+
+def set_value(key: str, value: str) -> None:
+    value = validate(key, value)
+    conn = db.connect()
+    try:
+        conn.execute("INSERT INTO settings(key, value, updated_at) VALUES (?,?,?)"
+                     " ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at",
+                     (key, value, db.now()))
+        conn.commit()
+    finally:
+        conn.close()
+    db.restrict_permissions()
+    invalidate()
+
+
+def delete(key: str) -> None:
+    if key not in SPECS:
+        raise KeyError(key)
+    conn = db.connect()
+    try:
+        conn.execute("DELETE FROM settings WHERE key = ?", (key,))
+        conn.commit()
+    finally:
+        conn.close()
+    invalidate()
+
+
+def describe() -> list[dict]:
+    conn = db.connect()
+    try:
+        updated = {r["key"]: r["updated_at"] for r in conn.execute("SELECT key, updated_at FROM settings")}
+    finally:
+        conn.close()
+    out = []
+    for key, spec in SPECS.items():
+        val = get(key)
+        out.append({
+            "key": key, "label": spec["label"], "help": spec["help"], "secret": spec["secret"],
+            "url": spec.get("url"), "source": source(key), "is_set": source(key) in ("ui", "env"),
+            "masked": mask(val, spec["secret"]), "updated_at": updated.get(key),
+        })
+    return out
