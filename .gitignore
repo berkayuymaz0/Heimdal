@@ -8,5 +8,3 @@ data/
 *.log
 .env
 .DS_Store
-site/
-site.tmp/

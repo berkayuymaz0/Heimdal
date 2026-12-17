@@ -2,7 +2,7 @@
 
 Bir döngüde her kaynak kendi `interval_minutes` süresi dolmuşsa çalışır. Değişmeyen büyük
 dosyalar ETag sayesinde indirilmez. Manuel tarama (`force=True`) tüm kaynakları hemen çalıştırır.
-Yeni seviye yükselmeleri `events` tablosuna yazılır; statik site bunları yayınlar.
+Döngü bitince yeni seviye yükselmeleri için Web Push bildirimleri gönderilir.
 """
 import logging
 import os
@@ -71,6 +71,13 @@ class Scanner:
                     except Exception as e:  # bir kaynak tüm döngüyü durdurmasın
                         log.exception("%s beklenmeyen hata", c.name)
                         results.append({"source": c.name, "status": "error", "error": str(e)})
+                self.current = "bildirimler"
+                try:
+                    from core import notifier
+                    results.append({"source": "push", **notifier.dispatch(conn)})
+                except Exception as e:
+                    log.exception("bildirim gönderimi başarısız")
+                    results.append({"source": "push", "status": "error", "error": str(e)})
             finally:
                 conn.close()
             self.last_results = results
