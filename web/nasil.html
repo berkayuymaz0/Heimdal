@@ -285,7 +285,7 @@
         <li><b>Tam liste kaynakları</b> (KEV, Metasploit, Nuclei…) her seferinde tüm listeyi verir; listeden çıkan kayıtların kanıtı silinir. Liste eksik gelirse (ör. sayfalama yarıda kesilirse) hiçbir şey silinmez.</li>
         <li><b>İlk çalıştırma sessizdir:</b> Bir kaynak ilk kez başarıyla çalıştığında binlerce eski kaydı "yeni yükselme" sayıp bildirim yağdırmaz. Olaylar ancak sonraki çalışmalarda gerçekten yeni olan kanıtlardan doğar.</li>
         <li>Bir kaynak hata verirse yalnızca o kaynağın değişiklikleri geri alınır; diğerleri etkilenmez. Hata, üst bardaki <b>📡 Kaynaklar</b> rozetinde görünür.</li>
-        <li><b>⟳ Şimdi tara</b> tüm kaynakları aralıklarını beklemeden çalıştırır.</li>
+        <li><b>⟳ Şimdi tara</b> tüm kaynakları aralıklarını beklemeden çalıştırır. Yalnızca yerel kurulumda vardır; herkese açık sunucuda tarama sadece otomatik yapılır.</li>
       </ul>
     </section>
 
@@ -359,7 +359,7 @@
         <li><b>Kaynak gecikmesi.</b> Resmi kataloglar sömürüyü genellikle gerçekleştikten sonra kaydeder; bu yüzden düşük güvenli haber ve gündem sinyalleri de gösterilir.</li>
         <li><b>Metin sınıflandırma kurallara dayanır.</b> Alışılmadık bir ifade kaçabilir; hatalı eşleşmeler olumsuz cümle süzgecine rağmen nadiren olabilir. Her kanıtın kaynak cümlesi bu yüzden görünürdür.</li>
         <li><b>Envanter yok.</b> Heimdal sizin sistemlerinizde ne çalıştığını bilmez; "bizi etkiliyor mu" sorusu için vendor filtresini kullanın.</li>
-        <li><b>Bazı kaynaklar anahtar ister.</b> VulnCheck için token, PoC güven analizinin hızlı çalışması için GitHub token gerekir (🔑 API anahtarları).</li>
+        <li><b>Bazı kaynaklar anahtar ister.</b> VulnCheck için token, PoC güven analizinin hızlı çalışması için GitHub token gerekir (yerel kurulumda 🔑 API anahtarları paneli, sunucuda ortam değişkenleri).</li>
       </ul>
     </section>
   </article>

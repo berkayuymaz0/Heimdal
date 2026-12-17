@@ -138,4 +138,15 @@ dosyasındadır; silinirse mevcut abonelikler geçersizleşir.
    - `HEIMDAL_VAPID_SUB=mailto:<adresin>` (push bildirimleri için iletişim adresi)
 4. **Settings → Networking → Generate Domain** ile HTTPS adresi al. Push bildirimleri HTTPS gerektirir.
 
+### Herkese açık mod
+
+Railway'de (`RAILWAY_ENVIRONMENT` tanımlıyken) veya `HEIMDAL_PUBLIC=1` ile çalışınca:
+
+- API anahtarı yönetimi uç noktaları (`/api/settings…`) hiç tanımlanmaz, arayüzde 🔑 butonu görünmez. Anahtarlar ortam değişkeniyle verilir.
+- Elle tarama (`POST /api/scan`) ve "⟳ Şimdi tara" butonu kapalıdır. Otomatik tarama 5 dakikada bir sürer.
+- `/docs`, `/redoc` ve `/openapi.json` kapalıdır.
+- Push aboneliği sayısı sınırlıdır (`HEIMDAL_MAX_SUBSCRIPTIONS`, varsayılan 2000) ve test bildirimi abonelik başına dakikada birle sınırlanır.
+
+Yerelde bu özellikler açık kalır; Railway'de açmak istersen `HEIMDAL_PUBLIC=0` ver (önerilmez).
+
 İlk açılışta veritabanı boştur; ilk tarama tüm kaynakları çekene kadar (birkaç dakika–saat) liste dolmaya devam eder ve bu ilk turda bildirim gönderilmez.

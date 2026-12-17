@@ -4,6 +4,12 @@
 
 Tek süreç (tek worker) olarak çalıştırın: tarama motoru bu süreçte arka plan iş parçacığıdır.
 HEIMDAL_SCANNER=0 ile motor kapatılabilir (ör. ayrı `scheduler.py` çalıştırılıyorsa).
+
+Herkese açık mod (HEIMDAL_PUBLIC=1; Railway'de varsayılan olarak açık):
+  - API anahtarı yönetimi uç noktaları hiç tanımlanmaz (anahtarlar ortam değişkeniyle verilir),
+  - elle tarama başlatma kapalıdır (otomatik tarama sürer),
+  - /docs, /redoc ve /openapi.json kapalıdır,
+  - push aboneliği sayısı sınırlanır, test bildirimi abonelik başına dakikada bire düşürülür.
 """
 import json
 import logging
@@ -39,7 +45,28 @@ async def lifespan(_app):
     scanner.stop()
 
 
-app = FastAPI(title="Heimdal", lifespan=lifespan)
+def _public_mode() -> bool:
+    v = os.environ.get("HEIMDAL_PUBLIC")
+    if v is not None:
+        return v.strip().lower() in ("1", "true", "yes", "on")
+    return bool(os.environ.get("RAILWAY_ENVIRONMENT") or os.environ.get("RAILWAY_ENVIRONMENT_NAME"))
+
+
+PUBLIC = _public_mode()
+MAX_PUBLIC_SUBSCRIPTIONS = int(os.environ.get("HEIMDAL_MAX_SUBSCRIPTIONS", "2000"))
+_last_test: dict[str, float] = {}
+
+if PUBLIC:
+    app = FastAPI(title="Heimdal", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+else:
+    app = FastAPI(title="Heimdal", lifespan=lifespan)
+
+
+@app.get("/api/config")
+def config():
+    """Arayüzün hangi özellikleri göstereceğini belirler."""
+    return {"public": PUBLIC, "manual_scan": not PUBLIC and os.environ.get("HEIMDAL_SCANNER", "1") != "0",
+            "settings": not PUBLIC}
 
 
 def _since(hours: float) -> str:
@@ -187,13 +214,16 @@ def scan_status():
     return scanner.status()
 
 
-@app.post("/api/scan")
 def scan_now():
     if os.environ.get("HEIMDAL_SCANNER", "1") == "0":
         raise HTTPException(503, "Tarama motoru kapalı (HEIMDAL_SCANNER=0)")
     if not scanner.trigger():
         return JSONResponse({"started": False, "message": "Tarama zaten sürüyor", **scanner.status()}, 409)
     return {"started": True}
+
+
+if not PUBLIC:
+    app.post("/api/scan")(scan_now)
 
 
 # ---------------- API anahtarları ----------------
@@ -215,13 +245,11 @@ def _spec(key: str) -> dict:
     return settings.SPECS[key]
 
 
-@app.get("/api/settings")
 def settings_list(request: Request):
     _require_local(request)
     return settings.describe()
 
 
-@app.put("/api/settings/{key}")
 def settings_set(key: str, request: Request, value: str = Body(..., embed=True)):
     _require_local(request)
     _spec(key)
@@ -232,7 +260,6 @@ def settings_set(key: str, request: Request, value: str = Body(..., embed=True))
     return next(s for s in settings.describe() if s["key"] == key)
 
 
-@app.delete("/api/settings/{key}")
 def settings_delete(key: str, request: Request):
     _require_local(request)
     _spec(key)
@@ -240,7 +267,6 @@ def settings_delete(key: str, request: Request):
     return next(s for s in settings.describe() if s["key"] == key)
 
 
-@app.post("/api/settings/{key}/test")
 def settings_test(key: str, request: Request, value: str | None = Body(None, embed=True)):
     """Girilen (veya kayıtlı) değeri ilgili servise karşı dener; değeri kaydetmez."""
     _require_local(request)
@@ -273,6 +299,13 @@ def settings_test(key: str, request: Request, value: str | None = Body(None, emb
         return {"ok": False, "message": f"Servise ulaşılamadı: {type(e).__name__}"}
 
 
+if not PUBLIC:
+    app.get("/api/settings")(settings_list)
+    app.put("/api/settings/{key}")(settings_set)
+    app.delete("/api/settings/{key}")(settings_delete)
+    app.post("/api/settings/{key}/test")(settings_test)
+
+
 # ---------------- Web Push ----------------
 
 @app.get("/api/push/key")
@@ -285,6 +318,12 @@ def push_subscribe(subscription: dict = Body(...), min_level: int = Body(3, ge=1
                    notify_trending: bool = Body(False)):
     conn = db.connect()
     try:
+        if PUBLIC:
+            endpoint = subscription.get("endpoint") if isinstance(subscription, dict) else None
+            known = conn.execute("SELECT 1 FROM push_subscriptions WHERE endpoint = ?", (endpoint,)).fetchone()
+            total = conn.execute("SELECT COUNT(*) FROM push_subscriptions").fetchone()[0]
+            if not known and total >= MAX_PUBLIC_SUBSCRIPTIONS:
+                raise HTTPException(503, "Abonelik kapasitesi dolu")
         notifier.subscribe(conn, subscription, min_level, notify_trending)
     except ValueError as e:
         raise HTTPException(400, str(e))
@@ -303,6 +342,14 @@ def push_unsubscribe(endpoint: str = Body(..., embed=True)):
 
 @app.post("/api/push/test")
 def push_test(endpoint: str = Body(..., embed=True)):
+    if PUBLIC:
+        import time
+        now = time.monotonic()
+        if now - _last_test.get(endpoint, -1e9) < 60:
+            raise HTTPException(429, "Test bildirimi en fazla dakikada bir gönderilebilir")
+        if len(_last_test) > 10000:
+            _last_test.clear()
+        _last_test[endpoint] = now
     conn = db.connect()
     row = conn.execute("SELECT * FROM push_subscriptions WHERE endpoint = ?", (endpoint,)).fetchone()
     if not row:

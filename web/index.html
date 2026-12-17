@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Heimdal · Exploitable zafiyet radarı</title>
 <style>
+[hidden] { display: none !important; }
   :root {
     --bg: #0e1116; --panel: #161b22; --line: #2a313c; --text: #e6edf3; --muted: #8b949e;
     --e3: #f85149; --e2: #f0883e; --e1: #d29922; --e0: #6e7681; --accent: #58a6ff;
@@ -288,12 +289,12 @@
   </div>
   <div class="toolbar">
     <div id="scanStatus"><span>Tarama durumu alınıyor…</span></div>
-    <button id="scanBtn" class="primary" title="Tüm kaynakları şimdi tara">⟳ Şimdi tara</button>
+    <button id="scanBtn" class="primary" hidden title="Tüm kaynakları şimdi tara">⟳ Şimdi tara</button>
     <span class="sep"></span>
     <a class="navlink" href="/nasil.html" title="Karar mekanizması ve kaynaklar">❓ Nasıl çalışır</a>
     <button id="srcBtn" class="ghost" data-panel="srcPanel" title="Kaynak durumu">📡 Kaynaklar <span class="cnt" id="srcBadge"></span></button>
     <button id="pushBtn" class="ghost" data-panel="pushPanel" title="Tarayıcı bildirimleri">🔔 Bildirimler</button>
-    <button id="keysBtn" class="ghost" data-panel="keysPanel" title="API anahtarlarını yönet">🔑 API anahtarları <span class="cnt" id="keysBadge"></span></button>
+    <button id="keysBtn" class="ghost" hidden data-panel="keysPanel" title="API anahtarlarını yönet">🔑 API anahtarları <span class="cnt" id="keysBadge"></span></button>
   </div>
 </header>
 <main>
@@ -1074,7 +1075,12 @@ if (qp.get("cve")) openDetail(qp.get("cve")).catch(() => toast("CVE bulunamadı"
 
 loadStats();
 loadSources();
-loadKeys();
+getJSON("/api/config").then(cfg => {
+  // Herkese açık kurulumda anahtar yönetimi ve elle tarama sunucuda kapalıdır; butonlar gösterilmez.
+  document.getElementById("scanBtn").hidden = !cfg.manual_scan;
+  document.getElementById("keysBtn").hidden = !cfg.settings;
+  if (cfg.settings) loadKeys();
+}).catch(() => {});
 pollScan();
 setInterval(pollScan, 10 * 1000);
 </script>
