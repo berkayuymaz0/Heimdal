@@ -143,7 +143,7 @@ class CirclCollector(Collector):
             # için etkiledikleri CVE'lerin seviyesi şimdi hesaplanmazsa hiç hesaplanmaz.
             try:
                 touched |= self._sync_shadowserver(conn, shadow)
-                recompute(conn, touched, emit_events=not first_run)
+                recompute(conn, touched, emit_events=not first_run, source=self.name)
             except Exception:
                 conn.rollback()
                 log.exception("circl kısmi yeniden hesaplama başarısız")
@@ -152,7 +152,7 @@ class CirclCollector(Collector):
             return {"source": self.name, "status": "error", "error": str(e)}
 
         touched |= self._sync_shadowserver(conn, shadow)
-        events = recompute(conn, touched, emit_events=not first_run)
+        events = recompute(conn, touched, emit_events=not first_run, source=self.name)
         refresh_speed(conn, touched | shadow)
         trend_events = trend.compute(conn, emit_events=not first_run)
         pruned = prune_seen(conn, now)

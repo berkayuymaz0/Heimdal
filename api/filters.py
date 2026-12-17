@@ -22,7 +22,7 @@ LAST_CHANGE = "v.last_change"
 SORTS = {
     "level": f"v.e_level DESC, {LAST_CHANGE} DESC NULLS LAST, COALESCE(v.epss, 0) DESC",
     "changed": f"{LAST_CHANGE} DESC NULLS LAST, v.e_level DESC",
-    "published": "v.published DESC NULLS LAST",
+    "published": "v.published DESC NULLS LAST, v.e_level DESC",
     "kev": "v.kev_date DESC NULLS LAST, v.e_level DESC",
     "epss": "v.epss DESC NULLS LAST",
     "cvss": "v.cvss DESC NULLS LAST",
@@ -64,7 +64,7 @@ class Filters:
     include_missing: bool = False      # CVE Program'da kaydı olmayan (hatalı/yayınlanmamış) ID'ler
     kev_due: str | None = None         # "N" (N gün içinde dolan) | "overdue" | None
     fast: int | None = None            # yayından sonraki N gün içinde sömürü kanıtı
-    sort: str = "level"
+    sort: str = "published"
     applied: list[dict] = field(default_factory=list)
 
 
@@ -121,10 +121,10 @@ def parse(params: dict) -> Filters:
         if not fa.isdigit() or not 0 <= int(fa) <= 365:
             raise ValueError("fast 0-365 arası gün sayısı olmalı")
         f.fast = int(fa)
-    sort = params.get("sort") or "level"
+    sort = params.get("sort") or "published"   # varsayılan: en yeni yayınlanan üstte
     if sort == "newest":                                     # eski ad
         sort = "published"
-    f.sort = sort if sort in SORTS else "level"
+    f.sort = sort if sort in SORTS else "published"
     return f
 
 

@@ -125,7 +125,7 @@ def test_refresh_speed_and_sort(conn):
     v = conn.execute("SELECT first_poc_at, first_weapon_at, first_active_at FROM vulns WHERE cve_id='CVE-2026-0001'").fetchone()
     assert tuple(v) == ("2026-01-02", "2026-01-03", "2026-01-04")
     assert run(conn, sort="speed") == ["CVE-2026-0003", "CVE-2026-0001", "CVE-2026-0002"]
-    assert run(conn, fast=7) == ["CVE-2026-0003", "CVE-2026-0001"]
+    assert run(conn, fast=7, sort="speed") == ["CVE-2026-0003", "CVE-2026-0001"]
 
 
 # ---------------- istatistik ----------------

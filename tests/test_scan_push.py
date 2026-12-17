@@ -34,9 +34,9 @@ def test_scanner_due_and_force(tmp_path, monkeypatch):
 def test_dispatch_marks_events_without_subscribers(tmp_path):
     conn = db.connect(tmp_path / "t.db")
     db.ensure_vuln(conn, "CVE-2024-0001")
-    conn.execute("INSERT INTO events(cve_id, old_level, new_level, at) VALUES ('CVE-2024-0001', 1, 3, 'x')")
+    conn.execute("INSERT INTO events(cve_id, old_level, new_level, at) VALUES ('CVE-2024-0001', 1, 3, ?)", (db.now(),))
     r = notifier.dispatch(conn)
-    assert r == {"status": "ok", "events": 1, "subscribers": 0, "sent": 0}
+    assert r == {"status": "ok", "events": 1, "stale": 0, "subscribers": 0, "sent": 0}
     assert conn.execute("SELECT notified FROM events").fetchone()[0] == 1
 
 
@@ -44,7 +44,7 @@ def test_dispatch_filters_by_threshold(tmp_path, monkeypatch):
     conn = db.connect(tmp_path / "t.db")
     for cve, lvl in [("CVE-2024-0001", 3), ("CVE-2024-0002", 1)]:
         db.ensure_vuln(conn, cve)
-        conn.execute("INSERT INTO events(cve_id, old_level, new_level, at) VALUES (?, 0, ?, 'x')", (cve, lvl))
+        conn.execute("INSERT INTO events(cve_id, old_level, new_level, at) VALUES (?, 0, ?, ?)", (cve, lvl, db.now()))
     conn.execute("INSERT INTO push_subscriptions(endpoint, p256dh, auth, min_level, created)"
                  " VALUES ('https://push.example/1', 'k', 'a', 3, 'x')")
     sent = []
@@ -55,8 +55,8 @@ def test_dispatch_filters_by_threshold(tmp_path, monkeypatch):
 
 
 def test_summary_payload():
-    evs = [{"cve_id": f"CVE-2024-{i:04d}", "new_level": 2, "vendor": None, "product": None, "title": None}
-           for i in range(10)]
+    evs = [{"cve_id": f"CVE-2024-{i:04d}", "new_level": 2, "vendor": None, "product": None, "title": None,
+            "at": "2026-12-17T10:00:00Z"} for i in range(10)]
     p = notifier._payloads(evs)
     assert len(p) == 1 and p[0]["tag"] == "heimdal-summary" and "10 zafiyet" in p[0]["title"]
 

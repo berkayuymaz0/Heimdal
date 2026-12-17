@@ -96,7 +96,7 @@ class Collector:
                 log.warning("%s: %d/%d kayıt kayboldu, snapshot silmesi atlandı", self.name, len(gone), existing)
         touched |= self.after_sync(conn, records)
         # İlk çalıştırmada (bootstrap) geçmiş kayıtlar için bildirim olayı üretme
-        events = recompute(conn, touched, emit_events=not first_run)
+        events = recompute(conn, touched, emit_events=not first_run, source=self.name)
         refresh_speed(conn, touched | {r["cve"] for r in records if r.get("source_date")})
         http.save_validators(conn, self._pending)
         db.set_source_state(conn, self.name, status, count=len(records), message=f"+{new} yeni evidence{note}")

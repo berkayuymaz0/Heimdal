@@ -122,7 +122,7 @@ class PocTrustCollector(Collector):
                 touched |= apply_verdict(conn, root, res["verdict"])
                 counts[res["verdict"]] = counts.get(res["verdict"], 0) + 1
                 analyzed += 1
-            recompute(conn, touched, emit_events=True)
+            recompute(conn, touched, emit_events=True, source=self.name)
         except Exception as e:
             conn.rollback()
             log.exception("poc_trust başarısız")

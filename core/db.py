@@ -1,10 +1,12 @@
 """SQLite şeması ve yardımcılar."""
 import os
+import logging
 import sqlite3
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
+log = logging.getLogger("heimdal")
 DATA_DIR = Path(os.environ.get("HEIMDAL_DATA_DIR") or Path(__file__).resolve().parent.parent / "data")
 DB_PATH = DATA_DIR / "heimdal.db"
 
@@ -129,6 +131,30 @@ CREATE TABLE IF NOT EXISTS source_state (
 """
 
 
+def _drop_backlog_events(conn) -> None:
+    """Tek seferlik temizlik: eski sürümde cvelist, birikmiş listeden ilk kez okuduğu eski kayıtlardaki SSVC
+    değerini yeni yükselme sayıp olay (ve bildirim) üretiyordu. Yükselmeye yol açan tek kanıt o turda eklenen
+    cisa_ssvc ise ve CVE kaydı olaydan 2 günden daha önce güncellenmişse (yani kayıt o gün değişmemişse) olay
+    sahtedir: silinir, last_change kalan olaylardan yeniden hesaplanır."""
+    bad = [r[0] for r in conn.execute("""
+        SELECT ev.id FROM events ev JOIN vulns v ON v.cve_id = ev.cve_id
+        WHERE ev.kind = 'level' AND v.updated IS NOT NULL
+          AND julianday(v.updated) < julianday(ev.at) - 2
+          AND EXISTS (SELECT 1 FROM evidence e WHERE e.cve_id = ev.cve_id AND e.source = 'cisa_ssvc'
+                      AND e.confidence = 'high'
+                      AND julianday(e.first_seen) BETWEEN julianday(ev.at) - 0.25 AND julianday(ev.at))
+          AND NOT EXISTS (SELECT 1 FROM evidence e WHERE e.cve_id = ev.cve_id AND e.source != 'cisa_ssvc'
+                      AND e.confidence = 'high'
+                      AND julianday(e.first_seen) BETWEEN julianday(ev.at) - 0.25 AND julianday(ev.at))""")]
+    for i in range(0, len(bad), 500):
+        part = bad[i:i + 500]
+        conn.execute(f"DELETE FROM events WHERE id IN ({','.join('?' * len(part))})", part)
+    conn.execute("UPDATE vulns SET last_change = (SELECT MAX(at) FROM events e WHERE e.cve_id = vulns.cve_id"
+                 " AND e.kind = 'level') WHERE last_change IS NOT NULL")
+    if bad:
+        log.info("cvelist birikmiş kayıt olayları temizlendi: %d", len(bad))
+
+
 def now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -148,7 +174,8 @@ MIGRATIONS = {
     # Kaynağın verdiği gerçek tarih (KEV dateAdded, Exploit-DB yayın tarihi...). Yoksa ve kanıt ilk
     # çalıştırmadan sonra geldiyse görüldüğü an; ilk çalıştırmada (bootstrap) gelen tarihsiz kanıtta boş kalır.
     "evidence": {"source_date": "TEXT"},
-    "events": {"kind": "TEXT NOT NULL DEFAULT 'level'"},
+    # source: olayı tetikleyen kaynak (iz sürmek için)
+    "events": {"kind": "TEXT NOT NULL DEFAULT 'level'", "source": "TEXT"},
     "push_subscriptions": {"notify_trending": "INTEGER NOT NULL DEFAULT 0"},
 }
 
@@ -181,6 +208,8 @@ def _migrate(conn: sqlite3.Connection) -> None:
         conn.execute("DELETE FROM http_cache")
         from core.exploitability import refresh_speed
         refresh_speed(conn)
+    if "events.source" in added and "updated" in {r[1] for r in conn.execute("PRAGMA table_info(vulns)")}:
+        _drop_backlog_events(conn)
     conn.execute("CREATE INDEX IF NOT EXISTS ix_vulns_last_change ON vulns(e_level, last_change)")
     conn.execute("CREATE INDEX IF NOT EXISTS ix_vulns_last_change2 ON vulns(last_change)")
     conn.execute("CREATE INDEX IF NOT EXISTS ix_vulns_trending ON vulns(trending_at)")

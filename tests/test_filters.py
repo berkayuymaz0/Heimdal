@@ -16,7 +16,7 @@ def P(**kw):
 
 def test_defaults():
     f = P()
-    assert f.levels == (3, 2, 1) and f.sort == "level" and f.date_field == "change" and f.kev is None
+    assert f.levels == (3, 2, 1) and f.sort == "published" and f.date_field == "change" and f.kev is None
 
 
 @pytest.mark.parametrize("params,levels", [
@@ -37,7 +37,7 @@ def test_invalid(params):
 
 def test_legacy_and_unknown_sort():
     assert P(sort="newest").sort == "published"
-    assert P(sort="DROP TABLE").sort == "level"
+    assert P(sort="DROP TABLE").sort == "published"
     assert P(kev="true").kev == "yes"
     assert P(source="cisa_kev").sources == ("cisa_kev",)
 

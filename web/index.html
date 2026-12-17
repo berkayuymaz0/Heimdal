@@ -461,10 +461,12 @@ let offset = 0;
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const safeUrl = u => /^https?:\/\//i.test(u || "") ? u : "#";
 const pct = x => x == null ? "–" : (x * 100).toFixed(x < 0.1 ? 2 : 1) + "%";
-// Saat bilgisi olan değerler yerel saatle "gg.aa.yyyy ss:dd", yalnızca tarih olanlar (ör. KEV) "gg.aa.yyyy"
+// Saat bilgisi olan değerler yerel saatle "gg.aa.yyyy ss:dd", yalnızca tarih olanlar (ör. KEV) "gg.aa.yyyy".
+// Saati tam gece yarısı UTC olanlar (CVE kayıtlarında saatsiz yayın tarihi) da yalnızca tarih: yerel saate
+// çevrilince uydurma bir "03:00" görünmesin.
 const day = s => {
   if (!s) return "–";
-  if (!/T\d{2}:\d{2}/.test(s)) {
+  if (!/T\d{2}:\d{2}/.test(s) || /T00:00(:00(\.0+)?)?Z$/.test(s)) {
     const [y, m, d] = s.slice(0, 10).split("-");
     return d && m && y ? `${d}.${m}.${y}` : s;
   }
@@ -521,7 +523,7 @@ const BOOL_KEYS = ["ransomware", "trending", "remote_noauth", "automatable", "in
 const STR_KEYS = ["q", "vendor", "date_field", "days", "kev", "poc", "kev_due", "fast", "sort"];
 // Tek doğruluk kaynağı: state. Kontroller, URL, aktif filtre çipleri ve preset vurgusu buradan türetilir.
 const DEFAULT_STATE = { levels: [3, 2, 1], q: "", vendor: "", sources: [], date_field: "change", days: "", kev: "",
-  ransomware: false, trending: false, remote_noauth: false, automatable: false, include_missing: false, poc: "", kev_due: "", fast: "", sort: "level" };
+  ransomware: false, trending: false, remote_noauth: false, automatable: false, include_missing: false, poc: "", kev_due: "", fast: "", sort: "published" };
 const PRESETS = [
   { id: "all", label: "↺ Varsayılan", tip: "Tüm exploitable (E1+) zafiyetler, seviyeye göre", set: {} },
   { id: "urgent", label: "🚨 Acil", tip: "Son 7 günde aktif sömürüye (E3) geçenler veya KEV'e eklenenler",

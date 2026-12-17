@@ -11,6 +11,8 @@ self.addEventListener("push", event => {
     tag: d.tag || undefined,
     renotify: Boolean(d.tag),
     requireInteraction: /^E3/.test(title),   // aktif sömürü bildirimleri kendiliğinden kapanmasın
+    // Olayın gerçekleştiği an (gecikmeli teslimde varış anı değil)
+    timestamp: Number.isFinite(d.timestamp) ? d.timestamp : undefined,
     data: { url: d.url || "/" },
   }));
 });

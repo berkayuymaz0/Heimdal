@@ -72,7 +72,8 @@ def parse_record(rec: dict) -> dict | None:
     }
 
 
-def store_parsed(conn, p: dict) -> None:
+def store_parsed(conn, p: dict, fresh: bool = False) -> None:
+    """fresh: kayıt deltaLog'dan geldi (şimdi değişti); yeni SSVC kanıtının tarihi bugün sayılır."""
     cve = p["cve_id"]
     # Başlık/vendor KEV'den gelmiş olabilir; CVE kaydı daha yetkili kaynak, üzerine yaz
     db.update_vuln(conn, cve, {k: v for k, v in p.items() if k != "affected"} | {"enriched_at": db.now()})
@@ -88,7 +89,8 @@ def store_parsed(conn, p: dict) -> None:
     if kind is None:
         conn.execute("DELETE FROM evidence WHERE cve_id=? AND source='cisa_ssvc'", (cve,))
     elif existing is None:
-        db.add_evidence(conn, cve, "cisa_ssvc", kind, url, f"SSVC Exploitation: {p['ssvc_exploitation']}")
+        db.add_evidence(conn, cve, "cisa_ssvc", kind, url, f"SSVC Exploitation: {p['ssvc_exploitation']}",
+                        seen_is_date=fresh)
     elif existing["kind"] != kind:
         conn.execute("UPDATE evidence SET kind=?, detail=? WHERE cve_id=? AND source='cisa_ssvc'",
                      (kind, f"SSVC Exploitation: {p['ssvc_exploitation']}", cve))
@@ -155,10 +157,13 @@ class CveListCollector(Collector):
                     db.update_vuln(conn, cve, {"enriched_at": db.now(), "title": "REJECTED"}, only_if_empty=True)
                     db.update_vuln(conn, cve, {"record_status": "rejected"})
                     continue
-                store_parsed(conn, p)
+                store_parsed(conn, p, fresh=cve in delta and not first_run)
                 db.update_vuln(conn, cve, {"record_status": "ok"})
                 ok += 1
-        events = recompute(conn, todo, emit_events=not first_run)
+        # Olay yalnızca CVE Program'da şimdi değişmiş (deltaLog) kayıtlar için: birikmiş listeden ilk kez okunan
+        # eski bir kayıttaki SSVC "poc" değeri yeni bir gelişme değildir (aylar önce eklenmiş olabilir).
+        events = recompute(conn, delta, emit_events=not first_run, source=self.name)
+        recompute(conn, set(todo) - delta, emit_events=False)
         msg = f"{len(delta)} delta, {ok} zenginleştirildi, {failed} hata"
         db.set_source_state(conn, self.name, "ok", count=ok, message=msg)
         conn.commit()

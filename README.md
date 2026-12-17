@@ -69,6 +69,10 @@ Arayüzden girilen değer aynı adlı ortam değişkeninin önüne geçer.
   sayfalaması eksik kalırsa tur hata sayılır.
 - Push bildirimleri önce "gönderildi" işaretlenir (tekrar gitmez), paralel gönderilir; 5 kez üst üste başarısız
   veya iptal edilmiş abonelikler silinir.
+  Bildirim olayın gerçekleştiği zamanı taşır (gecikmeli teslimde varış anını değil); 24 saatten eski olaylar
+  (ör. uzun kesinti veya yedekten geri yükleme sonrası) bildirilmez.
+- Seviye yükselmesi olayı yalnızca kanıt gerçekten yeni olduğunda üretilir: bir kaynağın ilk taraması ve CVE Program'ın
+  birikmiş kayıtlarının ilk okunuşu seviyeyi sessizce günceller. Her olay onu tetikleyen kaynağı saklar (`/api/events`).
 - CVE Program'da kaydı olmayan ID'ler (👻) varsayılan listede gizlidir ("Diğer → Kaydı olmayan CVE'leri göster"),
   haftada bir yeniden kontrol edilir. 90 günden eski sosyal medya bahsetmeleri silinir.
 - Arayüz sunucuya ulaşamazsa uyarı bandı gösterir ve bağlantı gelince kendiliğinden yenilenir.
@@ -116,7 +120,7 @@ belirlendiğini gösterir; detay panelindeki "Bu karar nasıl verildi?" bağlant
 
 ## Filtreler ve hazır görünümler
 
-Filtreler VE ile birleşir; çok seçimli filtreler (seviye, kaynak) kendi içinde VEYA'dır. Filtre durumu URL'ye yazılır
+Varsayılan sıralama **yayın tarihi** (en yeni CVE üstte). Filtreler VE ile birleşir; çok seçimli filtreler (seviye, kaynak) kendi içinde VEYA'dır. Filtre durumu URL'ye yazılır
 (link paylaşılabilir, sayfa yenilenince korunur).
 
 - **Seviye çipleri** (E3/E2/E1/E0): seçilen seviyeler gösterilir; her çipte diğer filtrelere göre kayıt sayısı. Alt+tık: yalnızca o seviye.

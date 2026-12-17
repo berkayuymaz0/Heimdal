@@ -317,7 +317,8 @@ def vuln_detail(cve_id: str):
 def events(limit: int = Query(50, ge=1, le=500)):
     conn = db.connect()
     rows = conn.execute(
-        "SELECT ev.id, ev.cve_id, ev.old_level, ev.new_level, ev.at, v.title, v.vendor, v.product"
+        "SELECT ev.id, ev.cve_id, ev.kind, ev.source, ev.old_level, ev.new_level, ev.at, ev.notified,"
+        " v.title, v.vendor, v.product"
         " FROM events ev JOIN vulns v USING (cve_id) ORDER BY ev.id DESC LIMIT ?", (limit,)).fetchall()
     conn.close()
     return [dict(r) for r in rows]

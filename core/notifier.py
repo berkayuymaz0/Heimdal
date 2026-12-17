@@ -7,6 +7,7 @@ import json
 import logging
 import os
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from cryptography.hazmat.primitives import serialization
@@ -23,6 +24,15 @@ MAX_SINGLE = 3  # bundan fazla olayda tek özet bildirim
 SEND_WORKERS = 16
 SEND_TIMEOUT = 10
 MAX_FAILS = 5   # art arda bu kadar başarısız gönderimde abonelik silinir
+STALE_HOURS = 24  # bundan eski olaylar bildirilmez (ör. uzun kesinti veya yedekten geri yükleme sonrası)
+
+
+def _epoch_ms(at: str) -> int | None:
+    """'2026-12-17T21:32:07Z' -> Unix ms (bildirimin gösterdiği zaman olayın zamanı olsun, varış zamanı değil)."""
+    try:
+        return int(datetime.strptime(at, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp() * 1000)
+    except (TypeError, ValueError):
+        return None
 
 
 def _vapid() -> Vapid:
@@ -101,7 +111,7 @@ def _payloads(events: list) -> list[dict]:
             out.append({
                 "title": f"E{e['new_level']} {LEVEL_LABEL[e['new_level']]}: {e['cve_id']}",
                 "body": f"{prod}\n{e['title'] or ''}".strip()[:240],
-                "tag": e["cve_id"], "url": f"/?cve={e['cve_id']}",
+                "tag": e["cve_id"], "url": f"/?cve={e['cve_id']}", "timestamp": _epoch_ms(e["at"]),
             })
         return out
     top = max(e["new_level"] for e in events)
@@ -109,7 +119,7 @@ def _payloads(events: list) -> list[dict]:
     return [{
         "title": f"{len(events)} zafiyetin exploitability seviyesi yükseldi (en yüksek E{top})",
         "body": ids + (" …" if len(events) > 5 else ""),
-        "tag": "heimdal-summary", "url": "/?preset=urgent",
+        "tag": "heimdal-summary", "url": "/?preset=urgent", "timestamp": max(_epoch_ms(e["at"]) or 0 for e in events) or None,
     }]
 
 
@@ -119,24 +129,28 @@ def _trend_payloads(events: list) -> list[dict]:
             "title": f"🔥 Gündemde: {e['cve_id']} (24 saatte {e['seen_24h']} bahsetme)",
             "body": (f"E{e['new_level']} {LEVEL_LABEL[e['new_level']]} · "
                      + " · ".join(x for x in (e["vendor"], e["product"]) if x) + f"\n{e['title'] or ''}").strip()[:240],
-            "tag": f"trend-{e['cve_id']}", "url": f"/?cve={e['cve_id']}",
+            "tag": f"trend-{e['cve_id']}", "url": f"/?cve={e['cve_id']}", "timestamp": _epoch_ms(e["at"]),
         } for e in events]
     return [{
         "title": f"🔥 {len(events)} zafiyet gündemde",
         "body": ", ".join(e["cve_id"] for e in events[:5]) + (" …" if len(events) > 5 else ""),
         "tag": "heimdal-trend-summary", "url": "/?preset=trending",
+        "timestamp": max(_epoch_ms(e["at"]) or 0 for e in events) or None,
     }]
 
 
-def dispatch(conn) -> dict:
+def dispatch(conn, now: datetime | None = None) -> dict:
     """Bildirilmemiş olayları abonelere gönderir ve olayları bildirildi olarak işaretler.
 
     kind='level': seviye yükselmesi, abonenin eşiğine göre.
     kind='trend': sosyal medyada ani artış, yalnızca notify_trending=1 abonelere.
     """
     events = conn.execute(
-        "SELECT ev.id, ev.cve_id, ev.new_level, ev.kind, v.title, v.vendor, v.product, v.seen_24h FROM events ev"
+        "SELECT ev.id, ev.cve_id, ev.new_level, ev.kind, ev.at, v.title, v.vendor, v.product, v.seen_24h FROM events ev"
         " JOIN vulns v USING (cve_id) WHERE ev.notified = 0 ORDER BY ev.new_level DESC, ev.id").fetchall()
+    cutoff = ((now or datetime.now(timezone.utc)) - timedelta(hours=STALE_HOURS)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    stale = [e for e in events if e["at"] < cutoff]
+    fresh = [e for e in events if e["at"] >= cutoff]
     subs = conn.execute("SELECT * FROM push_subscriptions").fetchall()
     # Önce "bildirildi" işaretlenir: gönderim yarıda kesilirse aynı bildirim ikinci kez gitmez (en fazla bir kez)
     if events:
@@ -144,12 +158,12 @@ def dispatch(conn) -> dict:
                      [e["id"] for e in events])
     conn.commit()
     jobs = []
-    if events and subs:
+    if fresh and subs:
         _vapid()
         for s in subs:
             # Aynı CVE için yalnızca en yüksek seviye
             mine, trending, seen, seen_t = [], [], set(), set()
-            for e in events:
+            for e in fresh:
                 if e["kind"] == "trend":
                     if s["notify_trending"] and e["cve_id"] not in seen_t:
                         seen_t.add(e["cve_id"])
@@ -167,4 +181,6 @@ def dispatch(conn) -> dict:
             _record(conn, s["endpoint"], ok, status)
             sent += ok
         conn.commit()
-    return {"status": "ok", "events": len(events), "subscribers": len(subs), "sent": sent}
+    if stale:
+        log.info("push: %d eski olay (%d saatten eski) bildirilmedi", len(stale), STALE_HOURS)
+    return {"status": "ok", "events": len(fresh), "stale": len(stale), "subscribers": len(subs), "sent": sent}
