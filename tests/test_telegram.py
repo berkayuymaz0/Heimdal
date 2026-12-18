@@ -105,3 +105,14 @@ def test_heartbeat_loop_sends(tg, monkeypatch, tmp_path):
     monkeypatch.setattr(stop, "wait", lambda s: next(waits) or stop.is_set())
     heartbeat.loop(health, stop, first_wait=0)
     assert sent[0].startswith("🔄") and sent[1].startswith("✅ Heimdal aktif")
+
+
+def test_env_values_trimmed(monkeypatch):
+    monkeypatch.setattr(settings, "_stored", lambda k: None)
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", ' "-1005977353027" \n')
+    assert settings.get("TELEGRAM_CHAT_ID") == "-1005977353027"
+
+
+def test_chat_hint_missing_minus():
+    assert "-1005977353027" in telegram.chat_hint("Bad Request: chat not found", "1005977353027")
+    assert "getUpdates" in telegram.chat_hint("Bad Request: chat not found", "-1001")

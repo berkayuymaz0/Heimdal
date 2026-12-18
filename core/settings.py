@@ -118,7 +118,9 @@ def invalidate() -> None:
 
 def get(key: str) -> str | None:
     """Geçerli değer: arayüz > ortam değişkeni > varsayılan."""
-    return _stored(key) or os.environ.get(key) or SPECS.get(key, {}).get("default")
+    # Railway/.env değerlerinde kalan boşluk veya tırnak (ör. "-100123 ") isteği bozmasın
+    env = (os.environ.get(key) or "").strip().strip('"').strip("'") or None
+    return _stored(key) or env or SPECS.get(key, {}).get("default")
 
 
 def source(key: str) -> str | None:

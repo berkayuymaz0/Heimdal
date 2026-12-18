@@ -408,6 +408,8 @@ def health_state() -> dict:
                 warnings.append(f"{c.label} {int(h)} saattir güncellenemedi")
     except Exception:
         pass
+    if telegram.configured() and telegram.last_error:
+        warnings.append(f"Telegram gönderilemiyor: {telegram.last_error}")
     body = {"ok": not problems, "problems": problems, "warnings": warnings, "scanner": engine, "running": st["running"],
             "running_minutes": round(scanner.running_seconds() / 60, 1), "last_finished": st["last_finished"] or last_ok,
             "consecutive_failures": st["consecutive_failures"], "last_error": st["last_error"],

@@ -25,6 +25,22 @@ SUMMARY_IDS = 20
 TIMEOUT = 15
 
 
+last_error: str | None = None   # son gönderim hatası (Telegram'ın açıklaması); /api/health uyarısında görünür
+
+
+def chat_hint(why: str, chat_id: str | None) -> str:
+    """Telegram hatasını kullanıcıya yol gösteren bir metne çevirir."""
+    if "chat not found" in why.lower():
+        if chat_id and chat_id.lstrip("-").startswith("100") and not chat_id.startswith("-"):
+            return f"{why}: grup kimliği eksi ile başlamalı (-{chat_id})"
+        return f"{why}: grup kimliğini getUpdates çıktısındaki chat.id ile birebir girin ve botun grupta olduğundan emin olun"
+    if "unauthorized" in why.lower():
+        return f"{why}: bot token geçersiz veya iptal edilmiş (@BotFather → /token)"
+    if "not enough rights" in why.lower() or "forbidden" in why.lower():
+        return f"{why}: bot gruptan çıkarılmış veya mesaj yazma izni yok"
+    return why
+
+
 def configured() -> bool:
     return bool(settings.get("TELEGRAM_BOT_TOKEN") and settings.get("TELEGRAM_CHAT_ID"))
 
@@ -105,9 +121,12 @@ def send_text(text: str, token: str | None = None, chat_id: str | None = None,
             "chat_id": chat_id, "text": text, "parse_mode": "HTML", "disable_web_page_preview": True,
             "disable_notification": silent})
         body = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
+        global last_error
         if r.ok and body.get("ok"):
+            last_error = None
             return True, "gönderildi"
-        return False, body.get("description") or f"HTTP {r.status_code}"
+        last_error = chat_hint(body.get("description") or f"HTTP {r.status_code}", chat_id)
+        return False, last_error
     except requests.RequestException as e:
         return False, type(e).__name__
 
