@@ -152,3 +152,41 @@ def test_dispatch_attaches_reason(tg, tmp_path, monkeypatch):
     recompute(conn, {cve}, source="nuclei")
     notifier.dispatch(conn)
     assert "<blockquote><b>Nuclei</b> şablonu: X RCE (critical)</blockquote>" in sent[0]
+
+
+# ---------------- 🌐 İnternetten sömürülebilirlik etiketi ----------------
+
+def test_exposure_tag_in_messages():
+    from core import exposure
+    open_e = {**ev("CVE-2026-0001", 3), "exposure": "open", "exposure_reason": exposure.R_OPEN}
+    acc_e = {**ev("CVE-2026-0002", 2), "exposure": "account", "exposure_reason": exposure.R_ACCOUNT}
+    plain = ev("CVE-2026-0003", 2)
+    m = telegram.messages([open_e])[0]
+    assert "🌐 <b>İNTERNETTEN SÖMÜRÜLEBİLİR</b>" in m and "giriş gerektirmez" in m
+    assert "HESAP GEREKİR" in telegram.messages([acc_e])[0]
+    assert "🌐" not in telegram.messages([plain])[0]
+    summary = telegram.messages([open_e, acc_e] + [ev(f"CVE-2026-01{i:02d}", 2) for i in range(5)])[0]
+    assert "<b>CVE-2026-0001</b> 🌐 —" in summary and "<b>CVE-2026-0002</b> 🌐🔑 —" in summary
+    assert "🌐 internetten, giriş gerektirmeden sömürülebilir · 🌐🔑 internetten, sıradan bir hesapla" in summary
+    trend = telegram.trend_messages([{**open_e, "kind": "trend", "seen_24h": 9}])[0]
+    assert "İNTERNETTEN SÖMÜRÜLEBİLİR" in trend
+
+
+def test_dispatch_adds_exposure_and_push_prefix(tg, tmp_path, monkeypatch):
+    from core.exploitability import recompute
+    _, sent = tg
+    monkeypatch.setattr(db, "DB_PATH", tmp_path / "t.db")
+    conn = db.connect()
+    cve = "CVE-2026-0088"
+    db.ensure_vuln(conn, cve)
+    conn.execute("UPDATE vulns SET cvss_vector='CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H' WHERE cve_id=?", (cve,))
+    db.add_evidence(conn, cve, "cisa_kev", "active", "https://kev/x", "KEV'e eklendi 2026-12-18")
+    recompute(conn, {cve}, source="cisa_kev")
+    conn.execute("INSERT INTO push_subscriptions(endpoint, p256dh, auth, min_level, created)"
+                 " VALUES ('https://push/x', 'k', 'a', 1, '2026-12-18T00:00:00Z')")
+    pushed = []
+    monkeypatch.setattr(notifier, "_vapid", lambda: None)
+    monkeypatch.setattr(notifier, "_push", lambda s, p: (pushed.append(p), (True, None))[1])
+    notifier.dispatch(conn)
+    assert "İNTERNETTEN SÖMÜRÜLEBİLİR" in sent[0]
+    assert pushed[0]["title"].startswith("🌐 E3")

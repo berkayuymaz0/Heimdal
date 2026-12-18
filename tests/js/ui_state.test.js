@@ -37,3 +37,9 @@ const st9 = paramsToState(new URLSearchParams("kev_due=overdue&fast=7&sort=speed
 assert.strictEqual(st9.kev_due, "overdue"); assert.strictEqual(st9.fast, "7"); assert.strictEqual(st9.sort, "speed");
 assert.strictEqual(new URLSearchParams(stateToParams(st9).toString()).get("kev_due"), "overdue");
 console.log("JS durum testleri: 9/9 geçti");
+// 🌐 İnternetten sömürülebilir: yeni parametre gidiş-dönüş ve eski remote_noauth bağlantısı
+const stx = paramsToState(new URLSearchParams("exposure=any"));
+assert.strictEqual(stx.exposure, "any");
+assert.strictEqual(new URLSearchParams(stateToParams(stx).toString()).get("exposure"), "any");
+assert.strictEqual(paramsToState(new URLSearchParams("remote_noauth=1")).exposure, "open");
+assert.strictEqual(cur(paramsToState(new URLSearchParams("levels=3,2&remote_noauth=1"))), "remote");

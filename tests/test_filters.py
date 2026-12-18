@@ -96,8 +96,24 @@ def test_early_warning_excludes_kev(conn):
     assert run(conn, levels="2", kev="no") == ["CVE-2026-0002"]
 
 
-def test_remote_noauth(conn):
+def test_remote_noauth_legacy_maps_to_exposure_open(conn):
+    assert P(remote_noauth="1").exposure == "open"
     assert run(conn, levels="3,2,1,0", remote_noauth=1) == ["CVE-2026-0001", "CVE-2026-0002"]
+
+
+def test_exposure_filter(conn):
+    c = conn
+    db.ensure_vuln(c, "CVE-2026-0006")                      # hesap gerekir
+    c.execute("UPDATE vulns SET e_level=2, cvss_vector='CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H' WHERE cve_id='CVE-2026-0006'")
+    db.ensure_vuln(c, "CVE-2026-0007")                      # vektör yok, honeypot gözlemi
+    c.execute("UPDATE vulns SET e_level=3 WHERE cve_id='CVE-2026-0007'")
+    db.add_evidence(c, "CVE-2026-0007", "shadowserver", "active", "hp")
+    db.ensure_vuln(c, "CVE-2026-0008")                      # phishing: kullanıcı tıklaması gerekir
+    c.execute("UPDATE vulns SET e_level=2, cvss_vector='CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H' WHERE cve_id='CVE-2026-0008'")
+    assert run(c, levels="3,2,1,0", exposure="open") == ["CVE-2026-0001", "CVE-2026-0002", "CVE-2026-0007"]
+    assert run(c, levels="3,2,1,0", exposure="any") == ["CVE-2026-0001", "CVE-2026-0002", "CVE-2026-0006", "CVE-2026-0007"]
+    with pytest.raises(ValueError):
+        filters.parse({"exposure": "bad"})
 
 
 def test_poc_trust_filters(conn):

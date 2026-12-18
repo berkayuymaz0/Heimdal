@@ -9,6 +9,8 @@ import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
+from core.exposure import EXPOSURE_SQL
+
 CVE_EXACT = re.compile(r"^CVE-\d{4}-\d{4,}$", re.I)
 DEFAULT_LEVELS = (3, 2, 1)
 DATE_FIELDS = ("change", "published", "kev", "any")
@@ -58,7 +60,7 @@ class Filters:
     kev: str | None = None             # yes | no | None
     ransomware: bool = False
     trending: bool = False
-    remote_noauth: bool = False
+    exposure: str | None = None        # open (giriş gerektirmeyen) | any (hesap gerekenler dahil) | None
     automatable: bool = False
     poc: str | None = None             # trusted | suspicious | None
     include_missing: bool = False      # CVE Program'da kaydı olmayan (hatalı/yayınlanmamış) ID'ler
@@ -104,7 +106,11 @@ def parse(params: dict) -> Filters:
     f.kev = kev or None
     f.ransomware = _flag(params.get("ransomware"))
     f.trending = _flag(params.get("trending"))
-    f.remote_noauth = _flag(params.get("remote_noauth"))
+    exp = (params.get("exposure") or "").strip() or None
+    if exp not in (None, "open", "any"):
+        raise ValueError("exposure 'open' veya 'any' olmalı")
+    # Eski 'remote_noauth=1' bağlantıları: aynı amacın yeni karşılığı (giriş gerektirmeyen, internetten)
+    f.exposure = exp or ("open" if _flag(params.get("remote_noauth")) else None)
     f.automatable = _flag(params.get("automatable"))
     poc = params.get("poc") or None
     if poc not in (None, "trusted", "suspicious"):
@@ -208,9 +214,12 @@ def build(f: Filters, include_levels: bool = True, now: datetime | None = None) 
         where.append("v.trending_at >= ?")
         args.append(_since(TRENDING_HOURS, now))
         applied.append({"key": "trending", "label": "🔥 Gündemde"})
-    if f.remote_noauth:
-        where.append("v.cvss_vector LIKE '%AV:N%' AND v.cvss_vector LIKE '%PR:N%'")
-        applied.append({"key": "remote_noauth", "label": "Uzaktan + yetkisiz"})
+    if f.exposure == "open":
+        where.append(f"{EXPOSURE_SQL} = 'open'")
+        applied.append({"key": "exposure", "label": "🌐 İnternetten, giriş gerektirmeyen"})
+    elif f.exposure == "any":
+        where.append(f"{EXPOSURE_SQL} IS NOT NULL")
+        applied.append({"key": "exposure", "label": "🌐 İnternetten (hesap gerekenler dahil)"})
     if f.automatable:
         where.append("v.ssvc_automatable = 'yes'")
         applied.append({"key": "automatable", "label": "Otomatize edilebilir"})

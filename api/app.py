@@ -27,7 +27,7 @@ from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from collectors import ALL
-from core import db, heartbeat, notifier, settings, telegram
+from core import db, exposure, heartbeat, notifier, settings, telegram
 from core.exploitability import LEVEL_LABEL
 from core.scanner import Scanner
 
@@ -248,7 +248,7 @@ def vulns(request: Request, limit: int = Query(50, ge=1, le=500), offset: int = 
         f"""SELECT v.cve_id, v.title, v.vendor, v.product, v.cvss, v.cvss_vector, v.epss, v.epss_pct, v.published,
                    v.e_level, v.e_changed_at, v.kev_date, v.ransomware, v.ssvc_exploitation, v.ssvc_automatable,
                    v.seen_24h, v.seen_7d, v.trending_at, v.record_status, v.kev_due, v.first_poc_at, v.first_weapon_at, v.first_active_at,
-                   {filters.LAST_CHANGE} AS last_change,
+                   {filters.LAST_CHANGE} AS last_change, {exposure.EXPOSURE_SQL} AS exposure,
                    (SELECT GROUP_CONCAT(source || ':' || n) FROM
                        (SELECT source, COUNT(*) n FROM evidence e WHERE e.cve_id = v.cve_id GROUP BY source)) AS ev,
                    (SELECT GROUP_CONCAT(verdict || ':' || n) FROM
@@ -311,6 +311,8 @@ def vuln_detail(cve_id: str):
     d["events"] = [dict(e) for e in events]
     d["poc_repos"] = [dict(r) | {"reasons": json.loads(r["reasons"] or "[]")} for r in repos]
     d["sightings"] = {"counts": sightings, "recent_seen": [dict(r) for r in recent_seen]}
+    d["exposure"], d["exposure_reason"] = exposure.classify(
+        d.get("cvss_vector"), d.get("ssvc_automatable"), any(e["source"] == "shadowserver" for e in d["evidence"]))
     return d
 
 

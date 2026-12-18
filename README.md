@@ -130,14 +130,14 @@ Varsayılan sıralama **yayın tarihi** (en yeni CVE üstte). Filtreler VE ile b
 - **Seviye çipleri** (E3/E2/E1/E0): seçilen seviyeler gösterilir; her çipte diğer filtrelere göre kayıt sayısı. Alt+tık: yalnızca o seviye.
 - **Zaman**: süre + neye uygulandığı: *seviye yükselmesi* (Heimdal'ın gözlemlediği), *CVE yayını*, *KEV'e eklenme* veya *herhangi biri*.
 - **KEV**: hepsi / KEV'de / KEV'de değil. **Kaynak**: seçilen kaynaklardan en az birinde yüksek güvenli kanıt (haber kaynaklarında düşük güven de sayılır).
-- **Diğer**: uzaktan + yetkisiz (CVSS AV:N ve PR:N; CVSS vektörü olmayan kayıtlar dahil edilmez), SSVC otomatize edilebilir, ransomware, gündemde, PoC güveni.
+- **Diğer**: 🌐 internetten sömürülebilir (aşağıya bakın), SSVC otomatize edilebilir, ransomware, gündemde, PoC güveni.
 
 | Hazır görünüm | Soru |
 |---|---|
 | 🚨 Acil | Son 7 günde E3'e geçen veya KEV'e eklenenler |
 | ⚡ Erken uyarı | Son 30 günde silahlanmış (E2) ama sömürü kanıtı ve KEV kaydı olmayanlar, EPSS'e göre |
 | 🆕 Yeni exploitable | Son 7 günde yayınlanmış ve PoC/exploit'i çıkmış (E1+) |
-| 🎯 Uzaktan + yetkisiz | Ağdan, yetkisiz sömürülebilen E2/E3 |
+| 🌐 İnternetten sömürülebilir | Dışarıdan, giriş gerektirmeden ve kimse tıklamadan sömürülebilen E2/E3 |
 | ⏰ Yama tarihi yaklaşan | CISA KEV yama son tarihi 14 gün içinde dolan E3'ler |
 | 🔥 Gündemde / 💀 Ransomware / ⚠ Şüpheli PoC | Seviyeden bağımsız ilgili kesit |
 
@@ -204,6 +204,17 @@ dosyasındadır; silinirse mevcut abonelikler geçersizleşir.
    - `HEIMDAL_VAPID_SUB=mailto:<adresin>` (push bildirimleri için iletişim adresi)
    - İsteğe bağlı Telegram grubu: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `TELEGRAM_MIN_LEVEL` (varsayılan 2 = E2 ve üstü), `TELEGRAM_TRENDING` (varsayılan 1), `TELEGRAM_HEARTBEAT_MINUTES` (varsayılan 15). Aşağıya bakın.
 4. **Settings → Networking → Generate Domain** ile HTTPS adresi al. Push bildirimleri HTTPS gerektirir.
+
+### 🌐 İnternetten sömürülebilirlik etiketi
+
+Dışarıdaki bir IP'nin internete açık yüzeylere (web, VPN, mail gateway, API) doğrudan istekle sömürebileceği zafiyetler listede, çekmecede, tarayıcı bildiriminde ve Telegram mesajlarında etiketlenir (`core/exposure.py`):
+
+| Etiket | Anlamı |
+|---|---|
+| 🌐 **İNTERNETTEN SÖMÜRÜLEBİLİR** | CVSS `AV:N`, `UI:N`, `PR:N`: ağ üzerinden, giriş gerektirmez, kimsenin tıklaması gerekmez |
+| 🌐🔑 **İNTERNETTEN · HESAP GEREKİR** | Aynısı ama `PR:L`: sıradan bir kullanıcı hesabı yeterli (ör. müşteri hesabı) |
+
+İç ağ/yerel (`AV:A/L/P`), kullanıcı etkileşimi (`UI:R`, v4'te `UI:P/A`, ör. phishing) ve yüksek yetki (`PR:H`) etiket almaz. CVSS vektörü yoksa: Shadowserver honeypot'larında internetten sömürü girişimi gözlendiyse veya CISA SSVC `Automatable: yes` ise 🌐 verilir; honeypot gözlemi vektörden de üstündür. Vektörü olmayan eski kayıtlar NVD tamamlaması ilerledikçe sınıflanır. Filtre: `exposure=open` (giriş gerektirmeyen) veya `exposure=any` (hesap gerekenler dahil); eski `remote_noauth=1` bağlantıları `exposure=open` sayılır.
 
 ### Telegram grubu
 

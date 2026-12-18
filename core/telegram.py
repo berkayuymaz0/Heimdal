@@ -15,7 +15,7 @@ import os
 
 import requests
 
-from core import settings
+from core import exposure, settings
 from core.exploitability import LEVEL_LABEL
 
 log = logging.getLogger("heimdal")
@@ -114,9 +114,17 @@ def _open_link(cve: str, base: str | None) -> str | None:
     return f'🔗 <a href="{_esc(base)}/?cve={cve}">Heimdal\'da aç</a>' if base else None
 
 
+def _exposure_lines(e) -> list[str]:
+    """🌐 etiketi ve kısa nedeni (internetten sömürülebilirlik); etiket yoksa boş."""
+    t = e.get("exposure")
+    if not t:
+        return []
+    return [f"🌐 <b>{exposure.LABEL[t]}</b>", f"<i>{_esc(e.get('exposure_reason') or '')}</i>"]
+
+
 def _single_level(e, base: str | None) -> str:
     lvl = e["new_level"]
-    out = [f"{LEVEL_ICON[lvl]} <b>{LEVEL_HEAD[lvl]}</b> · E{lvl}",
+    out = [f"{LEVEL_ICON[lvl]} <b>{LEVEL_HEAD[lvl]}</b> · E{lvl}", *_exposure_lines(e),
            _cve_head(e['cve_id'], base)]
     if _product(e):
         out.append(f"🏷 {_esc(_product(e))}")
@@ -144,6 +152,19 @@ def _single_level(e, base: str | None) -> str:
     return "\n".join(out)
 
 
+def _legend(events: list) -> list[str]:
+    """Özet mesajda 🌐 işaretleri kullanıldıysa tek satırlık açıklama."""
+    tags = {e.get("exposure") for e in events} - {None}
+    if not tags:
+        return []
+    parts = []
+    if exposure.OPEN in tags:
+        parts.append("🌐 internetten, giriş gerektirmeden sömürülebilir")
+    if exposure.ACCOUNT in tags:
+        parts.append("🌐🔑 internetten, sıradan bir hesapla")
+    return ["", "<i>" + " · ".join(parts) + "</i>"]
+
+
 def _why_source(e) -> str:
     p = e.get("why_parts")
     if p:
@@ -167,7 +188,7 @@ def messages(events: list, base: str | None = None) -> list[str]:
         out += ["", f"{LEVEL_ICON[lvl]} <b>E{lvl} · {_esc(LEVEL_LABEL[lvl])}</b> ({len(group)})"]
         for e in group[:SUMMARY_IDS - shown]:
             prod, src = _product(e, 45), _why_source(e)
-            line = f"• {_cve_link(e['cve_id'], base)}"
+            line = f"• {_cve_link(e['cve_id'], base)}" + (f" {exposure.SHORT[e['exposure']]}" if e.get("exposure") else "")
             if prod:
                 line += f" — {_esc(prod)}"
             if src:
@@ -176,6 +197,7 @@ def messages(events: list, base: str | None = None) -> list[str]:
             shown += 1
     if len(events) > shown:
         out.append(f"… ve {len(events) - shown} zafiyet daha")
+    out += _legend(events[:shown])
     if base:
         out += ["", f'🔗 <a href="{_esc(base)}/?preset=urgent">Tümünü Heimdal\'da gör</a>']
     return ["\n".join(out)]
@@ -189,7 +211,7 @@ def trend_messages(events: list, base: str | None = None) -> list[str]:
         out = []
         for e in events:
             lines = [f"🔥 <b>GÜNDEMDE</b> · son 24 saatte {_esc(e.get('seen_24h') or '?')} bahsetme",
-                     _cve_head(e['cve_id'], base)]
+                     *_exposure_lines(e), _cve_head(e['cve_id'], base)]
             if _product(e):
                 lines.append(f"🏷 {_esc(_product(e))}")
             if _title(e):
@@ -199,10 +221,13 @@ def trend_messages(events: list, base: str | None = None) -> list[str]:
         return out
     lines = [f"🔥 <b>{len(events)} zafiyet gündemde</b>", ""]
     for e in events[:SUMMARY_IDS]:
-        lines.append(f"• {_cve_link(e['cve_id'], base)} {LEVEL_ICON[e['new_level']]} E{e['new_level']}"
+        lines.append(f"• {_cve_link(e['cve_id'], base)}"
+                     + (f" {exposure.SHORT[e['exposure']]}" if e.get("exposure") else "")
+                     + f" {LEVEL_ICON[e['new_level']]} E{e['new_level']}"
                      f" — {_esc(e.get('seen_24h') or '?')} bahsetme" + (f" · {_esc(_product(e, 45))}" if _product(e) else ""))
     if len(events) > SUMMARY_IDS:
         lines.append(f"… ve {len(events) - SUMMARY_IDS} zafiyet daha")
+    lines += _legend(events[:SUMMARY_IDS])
     if base:
         lines += ["", f'🔗 <a href="{_esc(base)}/?preset=trending">Gündemi Heimdal\'da gör</a>']
     return ["\n".join(lines)]

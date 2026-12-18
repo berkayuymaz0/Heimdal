@@ -14,7 +14,7 @@ from cryptography.hazmat.primitives import serialization
 from py_vapid import Vapid
 from pywebpush import WebPushException, webpush
 
-from core import db, settings, telegram
+from core import db, exposure, settings, telegram
 from core.exploitability import LEVEL_LABEL
 
 log = logging.getLogger("heimdal")
@@ -103,13 +103,19 @@ def send(conn, sub_row, payload: dict) -> bool:
     return ok
 
 
+def _tag(e) -> str:
+    """Push başlığı öneki: internetten giriş gerektirmeden 🌐, hesap gerekirse 🌐🔑."""
+    t = e.get("exposure") if isinstance(e, dict) else None
+    return exposure.SHORT[t] + " " if t else ""
+
+
 def _payloads(events: list) -> list[dict]:
     if len(events) <= MAX_SINGLE:
         out = []
         for e in events:
             prod = " · ".join(x for x in (e["vendor"], e["product"]) if x and x.lower() != "n/a")
             out.append({
-                "title": f"E{e['new_level']} {LEVEL_LABEL[e['new_level']]}: {e['cve_id']}",
+                "title": _tag(e) + f"E{e['new_level']} {LEVEL_LABEL[e['new_level']]}: {e['cve_id']}",
                 "body": "\n".join(x for x in (prod, ("Neden: " + e["why"]) if e.get("why") else "", e["title"] or "")
                                   if x)[:240],
                 "tag": e["cve_id"], "url": f"/?cve={e['cve_id']}", "timestamp": _epoch_ms(e["at"]),
@@ -127,7 +133,7 @@ def _payloads(events: list) -> list[dict]:
 def _trend_payloads(events: list) -> list[dict]:
     if len(events) <= MAX_SINGLE:
         return [{
-            "title": f"🔥 Gündemde: {e['cve_id']} (24 saatte {e['seen_24h']} bahsetme)",
+            "title": _tag(e) + f"🔥 Gündemde: {e['cve_id']} (24 saatte {e['seen_24h']} bahsetme)",
             "body": (f"E{e['new_level']} {LEVEL_LABEL[e['new_level']]} · "
                      + " · ".join(x for x in (e["vendor"], e["product"]) if x and x.lower() != "n/a") + f"\n{e['title'] or ''}").strip()[:240],
             "tag": f"trend-{e['cve_id']}", "url": f"/?cve={e['cve_id']}", "timestamp": _epoch_ms(e["at"]),
@@ -189,12 +195,16 @@ def dispatch(conn, now: datetime | None = None) -> dict:
     """
     events = conn.execute(
         "SELECT ev.id, ev.cve_id, ev.old_level, ev.new_level, ev.kind, ev.at, ev.source, v.title, v.vendor, v.product,"
-        " v.seen_24h, v.cvss, v.epss, v.kev_date FROM events ev"
+        " v.seen_24h, v.cvss, v.epss, v.kev_date, v.cvss_vector, v.ssvc_automatable,"
+        " EXISTS (SELECT 1 FROM evidence hx WHERE hx.cve_id = ev.cve_id AND hx.source = 'shadowserver') AS honeypot"
+        " FROM events ev"
         " JOIN vulns v USING (cve_id) WHERE ev.notified = 0 ORDER BY ev.new_level DESC, ev.id").fetchall()
     cutoff = ((now or datetime.now(timezone.utc)) - timedelta(hours=STALE_HOURS)).strftime("%Y-%m-%dT%H:%M:%SZ")
     stale = [e for e in events if e["at"] < cutoff]
     fresh = [dict(e) for e in events if e["at"] >= cutoff]
     for e in fresh:
+        e["exposure"], e["exposure_reason"] = exposure.classify(e["cvss_vector"], e["ssvc_automatable"],
+                                                                bool(e["honeypot"]))
         if e["kind"] == "level":
             try:
                 e["why"] = reason(conn, e["cve_id"], e["new_level"], e["source"], e["at"])

@@ -337,7 +337,7 @@
       <table>
         <thead><tr><th>Ölçü</th><th>Ne söyler</th><th>Heimdal'da kullanımı</th></tr></thead>
         <tbody>
-          <tr><td><b>CVSS</b></td><td>Sömürülürse etkisi ne kadar ağır olur (teorik)</td><td>Gösterim, sıralama; vektörden "Uzaktan + yetkisiz" filtresi (<code>AV:N</code> ve <code>PR:N</code>)</td></tr>
+          <tr><td><b>CVSS</b></td><td>Sömürülürse etkisi ne kadar ağır olur (teorik)</td><td>Gösterim, sıralama; vektörden 🌐 internetten sömürülebilirlik etiketi (<code>AV:N</code>, <code>UI:N</code>, <code>PR:N</code> veya <code>PR:L</code>)</td></tr>
           <tr><td><b>EPSS</b></td><td>Önümüzdeki 30 günde sömürülme olasılığı (istatistiksel tahmin)</td><td>Gösterim, sıralama; "Erken uyarı" görünümünün sıralaması</td></tr>
           <tr><td><b>SSVC</b></td><td>CISA'nın karar ağacı girdileri: Exploitation, Automatable, Technical Impact</td><td>Exploitation <code>active</code>/<code>poc</code> kanıt olarak sayılır; Automatable filtre olarak kullanılır</td></tr>
         </tbody>
@@ -353,6 +353,7 @@
         <li>Web Push kullanılır: sekme kapalıyken de gelir (tarayıcının arka planda açık olması yeterli).</li>
         <li><b>Bildirim yeni gelişme içindir, CVE'nin yaşına bakılmaz.</b> 2015 tarihli bir açık bugün KEV'e eklenirse bildirilir. Ama yükselmeyi tetikleyen kanıt 30 günden eski tarihliyse (ör. 2024'teki bir sömürü bildiriminin bugün bulunması, geriye dönük tarama veya yeniden sınıflandırma) seviye güncellenir, zaman çizelgesine yazılır, bildirim gitmez.</li>
         <li>Bir CVE için aynı yükselme 14 gün içinde iki kez bildirilmez; seviye düşüşleri bildirilmez.</li>
+        <li><b>🌐 İnternetten sömürülebilir</b> etiketi bildirimde ayrıca belirtilir: dışarıdaki bir IP'nin internete açık yüzeylere (web, VPN, mail gateway, API) doğrudan istekle sömürebileceği zafiyetler. CVSS'e göre ağ üzerinden ve kullanıcı etkileşimi gerektirmeyenler; giriş gerekmiyorsa <b>🌐 İNTERNETTEN SÖMÜRÜLEBİLİR</b>, sıradan bir hesap yetiyorsa <b>🌐🔑 HESAP GEREKİR</b>. Vektör yoksa Shadowserver honeypot gözlemi veya CISA SSVC "Automatable: yes" kullanılır. Etiket bildirim eşiğini değiştirmez, yalnızca önceliği gösterir.</li>
         <li>Telegram grubu ayarlıysa E2 ve üstü yükselmeler ile gündem olayları oraya da gider. Sistem 15 dakikada bir kendini kontrol edip gruba sessiz bir "aktif" mesajı yazar; sorun çıkınca ve düzelince sesli uyarı gelir.</li>
       </ul>
     </section>

@@ -215,6 +215,7 @@
   .b-ransom { background: var(--e3); color: var(--bg); border-color: var(--e3); font-weight: 600; }
   .b-warn { background: var(--e2); color: var(--bg); border-color: var(--e2); font-weight: 600; }
   .b-trend { color: var(--trend); border-color: color-mix(in srgb, var(--trend) 55%, transparent); background: color-mix(in srgb, var(--trend) 10%, transparent); }
+  .b-net { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 55%, transparent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
   .b-ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 55%, transparent); background: color-mix(in srgb, var(--ok) 9%, transparent); }
 
   .legend { display: flex; flex-wrap: wrap; gap: 8px 20px; margin-top: 16px; padding: 0 4px; color: var(--muted); font-size: 12px; }
@@ -436,7 +437,8 @@
           Haber kaynaklarında düşük güvenli kanıt da sayılır.</div><div id="srcBoxes"></div></div></details>
       <details class="dd" id="moreDD"><summary>Diğer <span id="moreCount"></span><span class="car">▼</span></summary>
         <div>
-          <label><input type="checkbox" id="remote_noauth"> 🎯 Uzaktan + yetkisiz <span class="sub">(CVSS AV:N ve PR:N)</span></label>
+          <label title="Dışarıdaki bir IP'nin internete açık yüzeylere (web, VPN, mail gateway, API) doğrudan istekle sömürebileceği zafiyetler. CVSS: ağ üzerinden ve kullanıcı etkileşimi gerektirmeyen; vektör yoksa Shadowserver honeypot gözlemi veya SSVC 'Automatable: yes'.">🌐 İnternetten sömürülebilir
+            <select id="exposure"><option value="">hepsi</option><option value="open">giriş gerektirmeyen</option><option value="any">hesap gerekenler dahil</option></select></label>
           <label><input type="checkbox" id="automatable"> 🤖 Otomatize edilebilir <span class="sub">(SSVC)</span></label>
           <label><input type="checkbox" id="ransomware"> 💀 Ransomware'de kullanılmış</label>
           <label><input type="checkbox" id="trending"> 🔥 Gündemde <span class="sub">(son 48 saat)</span></label>
@@ -582,11 +584,11 @@ async function loadStats() {
 }
 
 // ---- Filtre durumu ----
-const BOOL_KEYS = ["ransomware", "trending", "remote_noauth", "automatable", "include_missing"];
-const STR_KEYS = ["q", "vendor", "date_field", "days", "kev", "poc", "kev_due", "fast", "sort"];
+const BOOL_KEYS = ["ransomware", "trending", "automatable", "include_missing"];
+const STR_KEYS = ["q", "vendor", "date_field", "days", "kev", "poc", "kev_due", "fast", "exposure", "sort"];
 // Tek doğruluk kaynağı: state. Kontroller, URL, aktif filtre çipleri ve preset vurgusu buradan türetilir.
 const DEFAULT_STATE = { levels: [3, 2, 1], q: "", vendor: "", sources: [], date_field: "change", days: "", kev: "",
-  ransomware: false, trending: false, remote_noauth: false, automatable: false, include_missing: false, poc: "", kev_due: "", fast: "", sort: "published" };
+  ransomware: false, trending: false, automatable: false, include_missing: false, poc: "", kev_due: "", fast: "", exposure: "", sort: "published" };
 const PRESETS = [
   { id: "all", label: "↺ Varsayılan", tip: "Tüm exploitable (E1+) zafiyetler, seviyeye göre", set: {} },
   { id: "urgent", label: "🚨 Acil", tip: "Son 7 günde aktif sömürüye (E3) geçenler veya KEV'e eklenenler",
@@ -595,8 +597,8 @@ const PRESETS = [
     set: { levels: [2], kev: "no", days: "30", date_field: "any", sort: "epss" } },
   { id: "new", label: "🆕 Yeni exploitable", tip: "Son 7 günde yayınlanmış ve PoC/exploit'i çıkmış",
     set: { days: "7", date_field: "published", sort: "published" } },
-  { id: "remote", label: "🎯 Uzaktan + yetkisiz", tip: "Ağ üzerinden, kimlik doğrulaması gerektirmeden sömürülebilen E2/E3",
-    set: { levels: [3, 2], remote_noauth: true } },
+  { id: "remote", label: "🌐 İnternetten sömürülebilir", tip: "Dışarıdan, giriş gerektirmeden ve kimsenin tıklaması gerekmeden sömürülebilen E2/E3 (internete açık yüzeyler için en acil grup)",
+    set: { levels: [3, 2], exposure: "open" } },
   { id: "trending", label: "🔥 Gündemde", tip: "Sosyal medyada ani artış (seviyeden bağımsız, E0 dahil)",
     set: { levels: [3, 2, 1, 0], trending: true, sort: "trend" } },
   { id: "ransomware", label: "💀 Ransomware", tip: "Ransomware kampanyalarında kullanıldığı bilinenler",
@@ -640,6 +642,8 @@ function paramsToState(p) {
   if (p.get("sources")) st.sources = p.get("sources").split(",").filter(Boolean);
   for (const k of STR_KEYS) if (p.get(k)) st[k] = p.get(k);
   for (const k of BOOL_KEYS) st[k] = ["1", "true"].includes(p.get(k));
+  // Eski bağlantılar: remote_noauth=1 -> internetten, giriş gerektirmeyen
+  if (!st.exposure && ["1", "true"].includes(p.get("remote_noauth"))) st.exposure = "open";
   return st;
 }
 
@@ -650,7 +654,7 @@ function syncControls() {
   document.querySelectorAll("#srcBoxes input").forEach(c => (c.checked = state.sources.includes(c.value)));
   document.getElementById("srcCount").textContent = state.sources.length ? `(${state.sources.length})` : "";
   document.getElementById("srcDD").classList.toggle("has", state.sources.length > 0);
-  const more = BOOL_KEYS.filter(k => state[k]).length + ["poc", "kev_due", "fast"].filter(k => state[k]).length;
+  const more = BOOL_KEYS.filter(k => state[k]).length + ["poc", "kev_due", "fast", "exposure"].filter(k => state[k]).length;
   document.getElementById("moreCount").textContent = more ? `(${more})` : "";
   document.getElementById("moreDD").classList.toggle("has", more > 0);
   document.getElementById("date_field").disabled = !state.days;
@@ -722,12 +726,21 @@ function speedText(v) {
   return [part("ilk public exploit", v.first_poc_at), part("ilk silah", v.first_weapon_at),
           part("ilk sömürü", v.first_active_at)].filter(Boolean).join(" · ");
 }
+// İnternetten sömürülebilirlik (core/exposure.py ile aynı tanım)
+const EXPO = {
+  open: { badge: "🌐 internet", label: "İNTERNETTEN SÖMÜRÜLEBİLİR",
+          tip: "Dışarıdaki bir IP, internete açık yüzeye doğrudan istekle sömürebilir: giriş gerektirmez, kimsenin tıklaması gerekmez" },
+  account: { badge: "🌐 internet · hesap", label: "İNTERNETTEN · HESAP GEREKİR",
+             tip: "Dışarıdan sömürülebilir ama sıradan bir kullanıcı hesabı gerekir (ör. müşteri hesabı); kullanıcı etkileşimi gerekmez" },
+};
+const expoBadge = t => EXPO[t] ? `<span class="badge b-net" title="${esc(EXPO[t].tip)}">${EXPO[t].badge}</span>` : "";
 function rowHtml(v) {
   const ev = Object.entries(v.evidence)
     .sort((a, b) => (KIND_ORDER[KIND[a[0]]] ?? 2) - (KIND_ORDER[KIND[b[0]]] ?? 2) || b[1] - a[1])
     .map(([s, n]) => `<span class="badge b-${KIND[s] || "poc"}">${esc(SRC[s] || s)}${n > 1 ? `<span class="n">×${n}</span>` : ""}</span>`).join("");
   const bad = (v.poc_trust.supheli || 0) + (v.poc_trust.kaldirilmis || 0);
   const sig = [
+    expoBadge(v.exposure),
     v.ransomware && '<span class="badge b-ransom">Ransomware</span>',
     v.trending ? `<span class="badge b-trend" title="24 saatte ${v.seen_24h} bahsetme">🔥 Gündemde · ${v.seen_24h}</span>`
       : v.seen_24h ? `<span class="badge" title="24 saatte sosyal medya bahsetmesi">💬 ${v.seen_24h}</span>` : "",
@@ -838,6 +851,8 @@ async function openDetail(cve) {
       </div>
       <dl>
         <dt>Ürün</dt><dd>${esc([v.vendor, v.product].filter(Boolean).join(" · ") || "–")}</dd>
+        <dt>Erişim</dt><dd>${v.exposure ? `${expoBadge(v.exposure)} <b>${EXPO[v.exposure].label}</b><div class="sub">${esc(v.exposure_reason || "")}</div>`
+          : '<span class="sub">İnternetten doğrudan sömürülebilir görünmüyor veya bilinmiyor (iç ağ, yerel, kullanıcı etkileşimi ya da yüksek yetki gerekir; CVSS vektörü yoksa bilinmez)</span>'}</dd>
         <dt>CVSS vektörü</dt><dd class="mono sub">${esc(v.cvss_vector || "–")}</dd>
         <dt>Exploit hızı</dt><dd>${speedText(v) || '<span class="sub">tarih bilgisi yok (ilk taramada gelen kanıtların gerçek tarihi bilinmeyebilir)</span>'}</dd>
         <dt>SSVC</dt><dd>Exploitation: ${esc(v.ssvc_exploitation || "–")} · Automatable: ${esc(v.ssvc_automatable || "–")} · Impact: ${esc(v.ssvc_impact || "–")}</dd>
@@ -920,7 +935,7 @@ document.getElementById("vendor").addEventListener("input", e => {
   }, 250);
 });
 document.getElementById("vendor").addEventListener("change", e => patch({ vendor: e.target.value.trim() }));
-for (const k of ["date_field", "days", "kev", "poc", "kev_due", "fast", "sort"]) {
+for (const k of ["date_field", "days", "kev", "poc", "kev_due", "fast", "exposure", "sort"]) {
   document.getElementById(k).addEventListener("change", e => patch({ [k]: e.target.value }));
 }
 for (const k of BOOL_KEYS) {
