@@ -24,6 +24,7 @@ import ipaddress
 import requests
 from fastapi import Body, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from collectors import ALL
@@ -596,6 +597,12 @@ def push_test(endpoint: str = Body(..., embed=True)):
     if not ok:
         raise HTTPException(502, "Push servisi bildirimi reddetti; sunucu logunu kontrol edin")
     return {"ok": True}
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+def favicon():
+    """Sayfadaki <link rel="icon"> etiketine bakmadan /favicon.ico isteyen tarayıcılar için aynı göz ikonu."""
+    return FileResponse(WEB / "favicon.svg", media_type="image/svg+xml")
 
 
 app.mount("/", StaticFiles(directory=WEB, html=True), name="web")
