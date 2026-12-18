@@ -251,3 +251,68 @@ def test_cisa_ics_window_after_first_run(conn, monkeypatch):
     c.max_items = 1000
     c.run(conn)
     assert len(fetched) == c.window
+
+
+# ---------------- NVD vendor/ürün tamamlama ve başlık kısaltma ----------------
+
+def _nvd_cpe(cid, criteria, vulnerable=True):
+    return {"cve": {"id": cid, "metrics": {}, "configurations": [{"nodes": [{"cpeMatch": [
+        {"vulnerable": False, "criteria": "cpe:2.3:o:linux:linux_kernel:-:*:*:*:*:*:*:*"},
+        {"vulnerable": vulnerable, "criteria": criteria}]}]}]}}
+
+
+def test_nvd_pick_vendor():
+    from collectors.nvd import pick_vendor
+    assert pick_vendor(_nvd_cpe("CVE-1", "cpe:2.3:a:apache:http_server:2.4.49:*:*:*:*:*:*:*")["cve"]) == ("apache", "http server")
+    assert pick_vendor(_nvd_cpe("CVE-1", "cpe:2.3:a:apache:http_server:*", vulnerable=False)["cve"]) == (None, None)
+    assert pick_vendor({"configurations": []}) == (None, None)
+
+
+def test_nvd_fill_vendor_only_when_missing(tmp_path):
+    from core import db
+    from collectors.nvd import fill_missing
+    conn = db.connect(tmp_path / "t.db")
+    for cid, vendor in (("CVE-2005-0771", "n/a"), ("CVE-2026-0001", "Cisco"), ("CVE-2026-0002", None)):
+        db.ensure_vuln(conn, cid)
+        conn.execute("UPDATE vulns SET vendor=?, product=?, cvss=5 WHERE cve_id=?", (vendor, vendor, cid))
+    n = fill_missing(conn, [_nvd_cpe("CVE-2005-0771", "cpe:2.3:a:veritas:backup_exec:9.0:*"),
+                            _nvd_cpe("CVE-2026-0001", "cpe:2.3:a:other:thing:1:*"),
+                            _nvd_cpe("CVE-2026-0002", "cpe:2.3:h:acme:router_x:-:*"),
+                            _nvd_cpe("CVE-2099-0001", "cpe:2.3:a:x:y:1:*")])          # izlenmiyor: satır açılmaz
+    got = {r[0]: (r[1], r[2]) for r in conn.execute("SELECT cve_id, vendor, product FROM vulns")}
+    assert n == 2
+    assert got["CVE-2005-0771"] == ("veritas", "backup exec")
+    assert got["CVE-2026-0001"] == ("Cisco", "Cisco")                                 # CNA değeri korunur
+    assert got["CVE-2026-0002"] == ("acme", "router x") and "CVE-2099-0001" not in got
+
+
+def test_nvd_vendor_backfill_marker(tmp_path):
+    from core import db
+    conn = db.connect(tmp_path / "t.db")
+    conn.execute("INSERT INTO feed_items(source, item_key, seen_at) VALUES ('nvd','since:2026-12-01T00:00:00.000Z','x')")
+    conn.execute("DELETE FROM feed_items WHERE item_key='vendor-backfill:1'")
+    db._start_nvd_vendor_backfill(conn)
+    keys = {r[0] for r in conn.execute("SELECT item_key FROM feed_items WHERE source='nvd'")}
+    assert {"cursor:0", "vendor-backfill:1"} <= keys and any(k.startswith("since:") for k in keys)
+    conn.execute("UPDATE feed_items SET item_key='cursor:4000' WHERE item_key='cursor:0'")
+    db._start_nvd_vendor_backfill(conn)                                               # bir kez çalışır
+    assert conn.execute("SELECT item_key FROM feed_items WHERE item_key LIKE 'cursor:%'").fetchone()[0] == "cursor:4000"
+
+
+def test_short_title_and_repair(tmp_path):
+    from core import db
+    from collectors.cvelist import short_title
+    assert short_title("Kısa açıklama.") == "Kısa açıklama."
+    long = "The Jenkins CLI subsystem in Jenkins before 1.638 and LTS before 1.625.2 allows remote attackers to " \
+           "execute arbitrary code via a crafted serialized Java object."
+    t = short_title(long)
+    assert len(t) <= 140 and t.endswith("crafted…") and short_title(None) is None
+    assert short_title("x" * 300).endswith("…") and len(short_title("x" * 300)) == 140   # tek uzun kelime
+    conn = db.connect(tmp_path / "t.db")
+    db.ensure_vuln(conn, "CVE-2015-8103")
+    db.ensure_vuln(conn, "CVE-2026-0001")
+    conn.execute("UPDATE vulns SET description=?, title=? WHERE cve_id='CVE-2015-8103'", (long, long[:140]))
+    conn.execute("UPDATE vulns SET description=?, title='Gerçek başlık' WHERE cve_id='CVE-2026-0001'", (long,))
+    db._fix_cut_titles(conn)
+    assert conn.execute("SELECT title FROM vulns WHERE cve_id='CVE-2015-8103'").fetchone()[0] == t
+    assert conn.execute("SELECT title FROM vulns WHERE cve_id='CVE-2026-0001'").fetchone()[0] == "Gerçek başlık"

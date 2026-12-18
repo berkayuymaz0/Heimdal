@@ -28,7 +28,7 @@ Sunucu açılır açılmaz tarama motoru başlar ve **5 dakikada bir** tarar (`H
 Her kaynak kendi en kısa periyoduna uyar (EUVD/MSRC 30 dk; EPSS, VulnCheck, CERT'ler ve vendor blogları 60 dk;
 NVD 2 sa; Apple 3 sa; Android 6 sa; Trickest 12 sa; diğerleri 5 dk).
 Haber kaynakları (The Hacker News, BleepingComputer, SecurityWeek, The Record, Help Net Security) yalnızca düşük güvenli kanıt üretir.
-NVD kanıt üretmez; CVE kaydında CVSS olmayan zafiyetlerin puanını ve vektörünü tamamlar.
+NVD kanıt üretmez; CVE kaydında eksik olan CVSS puanını/vektörünü ve "n/a" olan vendor/ürün bilgisini (NVD'nin CPE eşleşmesinden) tamamlar. CNA'nın verdiği değerin üzerine yazmaz.
 Değişmeyen dosyalar ETag ile tekrar indirilmez. Arayüzdeki **⟳ Şimdi tara** tüm kaynakları hemen çalıştırır.
 
 İlk kurulumda geçmiş veriyi tek seferde doldurmak için (~20 dk):
@@ -56,7 +56,7 @@ Arayüzden girilen değer aynı adlı ortam değişkeninin önüne geçer.
 | `HEIMDAL_WATCHDOG_MINUTES` | Bu süreyi aşan taramada süreç kapanır ve Railway yeniden başlatır (varsayılan 90) |
 | `GITHUB_TOKEN` | GitHub API limiti (60/saat) yerine 5000/saat (arayüzden de girilebilir) |
 | `VULNCHECK_API_TOKEN` | VulnCheck KEV kaynağını açar (arayüzden de girilebilir) |
-| `NVD_API_KEY` | İsteğe bağlı; NVD CVSS tamamlamasını hızlandırır (arayüzden de girilebilir) |
+| `NVD_API_KEY` | İsteğe bağlı; NVD CVSS ve vendor/ürün tamamlamasını hızlandırır (arayüzden de girilebilir) |
 | `HEIMDAL_VAPID_SUB` | Web Push iletişim adresi (`mailto:...`, arayüzden de girilebilir) |
 | `HEIMDAL_RATE_LIMIT` | IP başına dakikada en fazla `/api` isteği (varsayılan 120, `0` kapalı) |
 | `HEIMDAL_BACKUP_KEEP` | Saklanacak günlük yedek sayısı (varsayılan 7) |
@@ -218,7 +218,7 @@ Dışarıdaki bir IP'nin internete açık yüzeylere (web, VPN, mail gateway, AP
 
 ### Telegram grubu
 
-Seviye yükselmeleri (varsayılan E2 ve üstü) ve gündem olayları bir Telegram grubuna da gönderilebilir. Düşüşler, geri yükselmeler ve eski tarihli kanıtla yükselmeler gönderilmez; 5'ten fazla olay tek özet mesaj olur.
+Seviye yükselmeleri (varsayılan E2 ve üstü) ve gündem olayları bir Telegram grubuna da gönderilebilir. Gündemden yalnızca en az PoC'u olan (E1+) veya 🌐 internetten sömürülebilir zafiyetler gider; aynı turda hem yükselen hem gündeme giren CVE tek mesaj alır (🔥 satırıyla). Düşüşler, geri yükselmeler ve eski tarihli kanıtla yükselmeler gönderilmez; 5'ten fazla olay tek özet mesaj olur. Telegram o anda yanıt vermezse mesajlar kuyrukta bekler ve 6 saate kadar yeniden denenir (429'da Telegram'ın istediği süre beklenir).
 
 **Durum mesajı:** Sistem 15 dakikada bir kendini kontrol eder ve gruba sessiz bir "✅ Heimdal aktif" mesajı yazar (telefon titremez). Tarama motoru arızası veya bayat kaynak gibi bir sorun çıkınca ve düzelince sesli mesaj gelir; her açılışta "🔄 başlatıldı" yazılır. Durum mesajları kesilirse sunucu durmuş demektir. Aralık `TELEGRAM_HEARTBEAT_MINUTES` ile değişir (0 = kapalı).
 

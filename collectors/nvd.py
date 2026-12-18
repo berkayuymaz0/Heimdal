@@ -1,7 +1,8 @@
-"""NVD (NIST): CVE kaydında CVSS olmayan zafiyetlerin CVSS puanını ve vektörünü tamamlar.
+"""NVD (NIST): CVE kaydında eksik olan CVSS puanı/vektörü ile vendor/ürün bilgisini tamamlar.
 
-Kanıt üretmez, seviyeyi etkilemez; yalnızca boş `cvss`/`cvss_vector` alanları doldurulur (CNA'nın verdiği
-değer her zaman önceliklidir). İlk çalıştırmada tüm NVD (~225 sayfa) turlara bölünerek taranır: anahtarsız
+Kanıt üretmez, seviyeyi etkilemez; yalnızca boş `cvss`/`cvss_vector` ve boş/"n/a" `vendor`/`product` alanları
+doldurulur (CNA'nın verdiği değer her zaman önceliklidir). Vendor/ürün NVD'nin CPE eşleşmesinden okunur
+(ör. cpe:2.3:a:apache:http_server -> "apache" · "http server"); eski CVE kayıtlarının çoğunda CNA "n/a" yazar. İlk çalıştırmada tüm NVD (~225 sayfa) turlara bölünerek taranır: anahtarsız
 ~1 gün, anahtarla ~1 saat. Sonra yalnızca son değişen kayıtlar istenir. NVD_API_KEY isteğe bağlıdır.
 """
 import time
@@ -27,17 +28,40 @@ def pick_cvss(metrics: dict) -> tuple[float | None, str | None]:
     return None, None
 
 
+def pick_vendor(cve: dict) -> tuple[str | None, str | None]:
+    """NVD yapılandırmasındaki ilk etkilenen (vulnerable) CPE'den (vendor, ürün)."""
+    for conf in cve.get("configurations") or []:
+        for node in conf.get("nodes") or []:
+            for m in node.get("cpeMatch") or []:
+                parts = (m.get("criteria") or "").split(":")
+                if not m.get("vulnerable") or len(parts) < 5 or parts[3] in ("*", "-", ""):
+                    continue
+                vendor = parts[3].replace("\\", "").replace("_", " ")
+                product = parts[4].replace("\\", "").replace("_", " ") if parts[4] not in ("*", "-") else None
+                return vendor, product
+    return None, None
+
+
 def fill_missing(conn, vulns: list[dict]) -> int:
-    """Yalnızca izlenen ve CVSS'i boş kayıtları günceller (izlenmeyen CVE için satır açmaz)."""
+    """Yalnızca izlenen kayıtların boş alanlarını doldurur (izlenmeyen CVE için satır açmaz). Doldurulan kayıt sayısı."""
     n = 0
     for v in vulns:
         cve = v.get("cve") or {}
-        score, vector = pick_cvss(cve.get("metrics") or {})
-        if score is None or not cve.get("id"):
+        if not cve.get("id"):
             continue
-        cur = conn.execute("UPDATE vulns SET cvss = ?, cvss_vector = COALESCE(cvss_vector, ?)"
-                           " WHERE cve_id = ? AND cvss IS NULL", (score, vector, cve["id"].upper()))
-        n += cur.rowcount
+        cid, changed = cve["id"].upper(), False
+        score, vector = pick_cvss(cve.get("metrics") or {})
+        if score is not None:
+            changed |= conn.execute("UPDATE vulns SET cvss = ?, cvss_vector = COALESCE(cvss_vector, ?)"
+                                    " WHERE cve_id = ? AND cvss IS NULL", (score, vector, cid)).rowcount > 0
+        vendor, product = pick_vendor(cve)
+        if vendor:
+            changed |= conn.execute(
+                "UPDATE vulns SET vendor = ?, product = CASE WHEN product IS NULL OR TRIM(product) = ''"
+                " OR LOWER(product) = 'n/a' THEN ? ELSE product END"
+                " WHERE cve_id = ? AND (vendor IS NULL OR TRIM(vendor) = '' OR LOWER(vendor) = 'n/a')",
+                (vendor, product, cid)).rowcount > 0
+        n += changed
     return n
 
 
@@ -74,7 +98,7 @@ class NvdCollector(Collector):
             db.set_source_state(conn, self.name, "error", message=str(e)[:500])
             conn.commit()
             return {"source": self.name, "status": "error", "error": str(e)}
-        db.set_source_state(conn, self.name, "ok", count=filled, message=f"{filled} CVSS tamamlandı · {note}")
+        db.set_source_state(conn, self.name, "ok", count=filled, message=f"{filled} kayıt tamamlandı (CVSS/vendor) · {note}")
         conn.commit()
         return {"source": self.name, "status": "ok", "records": filled}
 
@@ -83,10 +107,13 @@ class NvdCollector(Collector):
         filled = 0
         now = datetime.now(timezone.utc)
         since = self._state(conn, "since")
-        if since is None:
-            # İlk tarama: tüm NVD, sayfa sayfa; bitince artımlı moda geçilir
-            start = int(self._state(conn, "cursor") or 0)
-            if start == 0:
+        cursor = self._state(conn, "cursor")
+        if since is None or cursor is not None:
+            # Tam tarama: ilk çalıştırma veya tek seferlik geri tarama (ör. vendor tamamlama için yeniden başlatıldı).
+            # Geri taramada artımlı mod ('since') korunur; tarama bitince yalnızca cursor silinir.
+            label = "ilk tarama" if since is None else "geri tarama"
+            start = int(cursor or 0)
+            if start == 0 and since is None:
                 self._set_state(conn, "started", now.strftime(FMT))
             total = None
             for _ in range(budget):
@@ -97,11 +124,12 @@ class NvdCollector(Collector):
                 self._set_state(conn, "cursor", str(start))
                 conn.commit()
                 if start >= total:
-                    self._set_state(conn, "since", self._state(conn, "started"))
+                    if since is None:
+                        self._set_state(conn, "since", self._state(conn, "started"))
+                        self._set_state(conn, "started", None)
                     self._set_state(conn, "cursor", None)
-                    self._set_state(conn, "started", None)
-                    return filled, "ilk tarama tamamlandı"
-            return filled, f"ilk tarama sürüyor: {min(start, total or start):,}/{total:,}".replace(",", ".")
+                    return filled, f"{label} tamamlandı"
+            return filled, f"{label} sürüyor: {min(start, total or start):,}/{total:,}".replace(",", ".")
         # Artımlı: son başarılı turdan bu yana değişenler (en fazla 119 günlük pencereler)
         frm = datetime.strptime(since, FMT).replace(tzinfo=timezone.utc) - timedelta(minutes=10)
         pages = 0

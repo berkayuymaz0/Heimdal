@@ -1,7 +1,16 @@
 """Telegram bildirimleri: eşik, CVE başına tek mesaj, özet, HTML kaçışı ve dispatch entegrasyonu."""
+import sqlite3
+
 import pytest
 
 from core import db, notifier, settings, telegram
+
+
+def mem():
+    """Telegram kuyruk tablosu olan geçici bellek içi veritabanı."""
+    c = sqlite3.connect(":memory:")
+    c.executescript(db.SCHEMA)
+    return c
 
 
 def ev(cve, lvl, kind="level", title="T", vendor="V", product="P"):
@@ -22,14 +31,14 @@ def test_threshold_dedupe_and_kinds(tg):
     vals, sent = tg
     vals.update(TELEGRAM_MIN_LEVEL="3", TELEGRAM_TRENDING="0")
     n = telegram.notify([ev("CVE-2026-0001", 3), ev("CVE-2026-0001", 3), ev("CVE-2026-0002", 2),
-                         ev("CVE-2026-0003", 3, kind="trend"), ev("CVE-2026-0004", 3, kind="drop")])
+                         ev("CVE-2026-0003", 3, kind="trend"), ev("CVE-2026-0004", 3, kind="drop")], mem())
     assert n == 1 and "CVE-2026-0001" in sent[0] and "E3" in sent[0]
 
 
 def test_min_level_setting(tg):
     vals, sent = tg
     vals["TELEGRAM_MIN_LEVEL"] = "2"
-    assert telegram.notify([ev("CVE-2026-0001", 3), ev("CVE-2026-0002", 2), ev("CVE-2026-0003", 1)]) == 2
+    assert telegram.notify([ev("CVE-2026-0001", 3), ev("CVE-2026-0002", 2), ev("CVE-2026-0003", 1)], mem()) == 2
 
 
 def test_summary_and_escaping():
@@ -43,7 +52,7 @@ def test_summary_and_escaping():
 
 def test_not_configured_sends_nothing(monkeypatch):
     monkeypatch.setattr(settings, "get", lambda k: None)
-    assert telegram.notify([ev("CVE-2026-0001", 3)]) == 0
+    assert telegram.notify([ev("CVE-2026-0001", 3)], mem()) == 0
 
 
 def test_dispatch_sends_without_push_subscribers(tg, tmp_path, monkeypatch):
@@ -61,7 +70,7 @@ def test_dispatch_sends_without_push_subscribers(tg, tmp_path, monkeypatch):
 def test_default_level_is_e2_and_trends_sent(tg):
     _, sent = tg
     n = telegram.notify([ev("CVE-2026-0001", 2), ev("CVE-2026-0002", 1),
-                         {**ev("CVE-2026-0003", 1, kind="trend"), "seen_24h": 40}])
+                         {**ev("CVE-2026-0003", 1, kind="trend"), "seen_24h": 40}], mem())
     assert n == 2 and "SİLAHLANMIŞ EXPLOIT</b> · E2" in sent[0] and "GÜNDEMDE" in sent[1] and "40 bahsetme" in sent[1]
     assert "<b><b>" not in sent[0]
 
@@ -69,7 +78,7 @@ def test_default_level_is_e2_and_trends_sent(tg):
 def test_trends_can_be_disabled(tg):
     vals, sent = tg
     vals["TELEGRAM_TRENDING"] = "0"
-    assert telegram.notify([{**ev("CVE-2026-0003", 1, kind="trend"), "seen_24h": 40}]) == 0
+    assert telegram.notify([{**ev("CVE-2026-0003", 1, kind="trend"), "seen_24h": 40}], mem()) == 0
 
 
 # ---------------- Durum mesajı ----------------
@@ -116,7 +125,8 @@ def test_env_values_trimmed(monkeypatch):
 
 
 def test_chat_hint_missing_minus():
-    assert "-1005977353027" in telegram.chat_hint("Bad Request: chat not found", "1005977353027")
+    hint = telegram.chat_hint("Bad Request: chat not found", "1005977353027")
+    assert "eksi ile başlamalı" in hint and "5977353027" not in hint      # kimlik herkese açık sağlık çıktısına yazılmaz
     assert "getUpdates" in telegram.chat_hint("Bad Request: chat not found", "-1001")
 
 
@@ -190,3 +200,71 @@ def test_dispatch_adds_exposure_and_push_prefix(tg, tmp_path, monkeypatch):
     notifier.dispatch(conn)
     assert "İNTERNETTEN SÖMÜRÜLEBİLİR" in sent[0]
     assert pushed[0]["title"].startswith("🌐 E3")
+
+
+# ---------------- Yeniden deneme kuyruğu ----------------
+
+def test_outbox_retries_then_sends(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    monkeypatch.setattr(settings, "get", lambda k: {"TELEGRAM_BOT_TOKEN": "1:" + "A" * 35, "TELEGRAM_CHAT_ID": "-100123"}.get(k))
+    conn, sent, fail = mem(), [], [True]
+
+    def fake_send(text, **kw):
+        if fail[0]:
+            return False, "Bad Gateway"
+        sent.append(text)
+        return True, "ok"
+    monkeypatch.setattr(telegram, "send_text", fake_send)
+    t0 = datetime(2026, 12, 18, 10, tzinfo=timezone.utc)
+    telegram.enqueue(conn, "a")
+    telegram.enqueue(conn, "b")
+    conn.execute("UPDATE telegram_outbox SET created='2026-12-18T10:00:00Z', next_at='2026-12-18T10:00:00Z'")
+    assert telegram.flush(conn, t0) == 0                                  # ilk hata: durur, sıra korunur
+    assert [r[0] for r in conn.execute("SELECT attempts FROM telegram_outbox ORDER BY id")] == [1, 0]
+    assert telegram.flush(conn, t0 + timedelta(seconds=30)) == 0          # bekleme süresi dolmadı
+    fail[0] = False
+    assert telegram.flush(conn, t0 + timedelta(minutes=3)) == 2 and sent == ["a", "b"]
+    assert conn.execute("SELECT COUNT(*) FROM telegram_outbox").fetchone()[0] == 0
+
+
+def test_outbox_respects_429_and_drops_stale(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    monkeypatch.setattr(settings, "get", lambda k: {"TELEGRAM_BOT_TOKEN": "1:" + "A" * 35, "TELEGRAM_CHAT_ID": "-100123"}.get(k))
+    conn = mem()
+
+    def limited(text, **kw):
+        telegram.last_retry_after = 42
+        return False, "Too Many Requests: retry after 42"
+    monkeypatch.setattr(telegram, "send_text", limited)
+    t0 = datetime(2026, 12, 18, 10, tzinfo=timezone.utc)
+    telegram.enqueue(conn, "x")
+    conn.execute("UPDATE telegram_outbox SET created='2026-12-18T10:00:00Z', next_at='2026-12-18T10:00:00Z'")
+    telegram.flush(conn, t0)
+    assert conn.execute("SELECT next_at FROM telegram_outbox").fetchone()[0] == "2026-12-18T10:00:42Z"
+    telegram.last_retry_after = None
+    telegram.flush(conn, t0 + timedelta(hours=7))                          # 6 saatten eski: atılır
+    assert conn.execute("SELECT COUNT(*) FROM telegram_outbox").fetchone()[0] == 0
+
+
+def test_dispatch_flushes_queue_without_new_events(tg, tmp_path, monkeypatch):
+    _, sent = tg
+    monkeypatch.setattr(db, "DB_PATH", tmp_path / "t.db")
+    conn = db.connect()
+    telegram.enqueue(conn, "bekleyen mesaj")
+    assert notifier.dispatch(conn)["telegram"] == 1 and sent == ["bekleyen mesaj"]
+
+
+# ---------------- Gündem gürültüsü ve tek mesaj ----------------
+
+def test_e0_trend_filtered_unless_internet(tg):
+    _, sent = tg
+    trend = lambda cve, lvl, **kw: {**ev(cve, lvl, kind="trend"), "seen_24h": 30, **kw}
+    n = telegram.notify([trend("CVE-2026-0001", 0), trend("CVE-2026-0002", 0, exposure="open",
+                                                          exposure_reason="r"), trend("CVE-2026-0003", 1)], mem())
+    assert n == 2 and "CVE-2026-0001" not in "".join(sent)
+
+
+def test_level_and_trend_same_cve_single_message(tg):
+    _, sent = tg
+    n = telegram.notify([ev("CVE-2026-0005", 3), {**ev("CVE-2026-0005", 3, kind="trend"), "seen_24h": 55}], mem())
+    assert n == 1 and "🔥 <b>Gündemde</b> · son 24 saatte 55 bahsetme" in sent[0] and "AKTİF SÖMÜRÜ" in sent[0]

@@ -355,7 +355,7 @@
         <li><b>Bildirim yeni gelişme içindir, CVE'nin yaşına bakılmaz.</b> 2015 tarihli bir açık bugün KEV'e eklenirse bildirilir. Ama yükselmeyi tetikleyen kanıt 30 günden eski tarihliyse (ör. 2024'teki bir sömürü bildiriminin bugün bulunması, geriye dönük tarama veya yeniden sınıflandırma) seviye güncellenir, zaman çizelgesine yazılır, bildirim gitmez.</li>
         <li>Bir CVE için aynı yükselme 14 gün içinde iki kez bildirilmez; seviye düşüşleri bildirilmez.</li>
         <li><b>🌐 İnternetten sömürülebilir</b> etiketi bildirimde ayrıca belirtilir: dışarıdaki bir IP'nin internete açık yüzeylere (web, VPN, mail gateway, API) doğrudan istekle sömürebileceği zafiyetler. CVSS'e göre ağ üzerinden ve kullanıcı etkileşimi gerektirmeyenler; giriş gerekmiyorsa <b>🌐 İNTERNETTEN SÖMÜRÜLEBİLİR</b>, sıradan bir hesap yetiyorsa <b>🌐🔑 HESAP GEREKİR</b>. Vektör yoksa Shadowserver honeypot gözlemi veya CISA SSVC "Automatable: yes" kullanılır. Etiket bildirim eşiğini değiştirmez, yalnızca önceliği gösterir.</li>
-        <li>Telegram grubu ayarlıysa E2 ve üstü yükselmeler ile gündem olayları oraya da gider. Sistem 15 dakikada bir kendini kontrol edip gruba sessiz bir "aktif" mesajı yazar; sorun çıkınca ve düzelince sesli uyarı gelir.</li>
+        <li>Telegram grubu ayarlıysa E2 ve üstü yükselmeler ile gündem olayları (yalnızca E1+ veya 🌐 olanlar; aynı CVE için tek mesaj) oraya da gider. Telegram'a ulaşılamazsa mesajlar 6 saate kadar yeniden denenir. Sistem 15 dakikada bir kendini kontrol edip gruba sessiz bir "aktif" mesajı yazar; sorun çıkınca ve düzelince sesli uyarı gelir.</li>
       </ul>
     </section>
 

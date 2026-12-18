@@ -12,10 +12,11 @@ yükselme ve eski kanıtla yükselme gitmez. Gönderim hatası taramayı durdurm
 import html
 import logging
 import os
+from datetime import datetime, timedelta, timezone
 
 import requests
 
-from core import exposure, settings
+from core import db, exposure, settings
 from core.exploitability import LEVEL_LABEL
 
 log = logging.getLogger("heimdal")
@@ -26,13 +27,16 @@ TIMEOUT = 15
 
 
 last_error: str | None = None   # son gönderim hatası (Telegram'ın açıklaması); /api/health uyarısında görünür
+last_retry_after: int | None = None   # son 429 cevabında Telegram'ın istediği bekleme (sn)
+OUTBOX_MAX_HOURS = 6             # bundan uzun süre gönderilemeyen mesaj bayattır, atılır
 
 
 def chat_hint(why: str, chat_id: str | None) -> str:
     """Telegram hatasını kullanıcıya yol gösteren bir metne çevirir."""
     if "chat not found" in why.lower():
+        # Kimliğin kendisi yazılmaz: bu metin herkese açık /api/health çıktısında görünür
         if chat_id and chat_id.lstrip("-").startswith("100") and not chat_id.startswith("-"):
-            return f"{why}: grup kimliği eksi ile başlamalı (-{chat_id})"
+            return f"{why}: grup kimliği eksi ile başlamalı (-100… biçiminde)"
         return f"{why}: grup kimliğini getUpdates çıktısındaki chat.id ile birebir girin ve botun grupta olduğundan emin olun"
     if "unauthorized" in why.lower():
         return f"{why}: bot token geçersiz veya iptal edilmiş (@BotFather → /token)"
@@ -130,6 +134,8 @@ def _single_level(e, base: str | None) -> str:
         out.append(f"🏷 {_esc(_product(e))}")
     if _title(e):
         out.append(f"<i>{_esc(_title(e))}</i>")
+    if e.get("trend_merged"):
+        out.append(f"🔥 <b>Gündemde</b> · son 24 saatte {_esc(e.get('seen_24h') or '?')} bahsetme")
     p = e.get("why_parts")
     if p or e.get("why"):
         was = f" · E{e['old_level']} → E{lvl}" if e.get("old_level") is not None else ""
@@ -188,7 +194,8 @@ def messages(events: list, base: str | None = None) -> list[str]:
         out += ["", f"{LEVEL_ICON[lvl]} <b>E{lvl} · {_esc(LEVEL_LABEL[lvl])}</b> ({len(group)})"]
         for e in group[:SUMMARY_IDS - shown]:
             prod, src = _product(e, 45), _why_source(e)
-            line = f"• {_cve_link(e['cve_id'], base)}" + (f" {exposure.SHORT[e['exposure']]}" if e.get("exposure") else "")
+            line = (f"• {_cve_link(e['cve_id'], base)}" + (f" {exposure.SHORT[e['exposure']]}" if e.get("exposure") else "")
+                    + (" 🔥" if e.get("trend_merged") else ""))
             if prod:
                 line += f" — {_esc(prod)}"
             if src:
@@ -243,7 +250,8 @@ def send_text(text: str, token: str | None = None, chat_id: str | None = None,
             "chat_id": chat_id, "text": text, "parse_mode": "HTML", "disable_web_page_preview": True,
             "disable_notification": silent})
         body = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
-        global last_error
+        global last_error, last_retry_after
+        last_retry_after = (body.get("parameters") or {}).get("retry_after") if r.status_code == 429 else None
         if r.ok and body.get("ok"):
             last_error = None
             return True, "gönderildi"
@@ -253,8 +261,12 @@ def send_text(text: str, token: str | None = None, chat_id: str | None = None,
         return False, type(e).__name__
 
 
-def notify(events: list) -> int:
-    """Taze seviye ve gündem olaylarını gruba gönderir; gönderilen mesaj sayısını döner."""
+def notify(events: list, conn) -> int:
+    """Taze seviye ve gündem olaylarından mesajları kuyruğa yazar ve kuyruğu gönderir; gönderilen mesaj sayısı.
+
+    Gündem: yalnızca en az PoC'u olan (E1+) veya internetten sömürülebilir (🌐) zafiyetler (E0 gürültüsü gitmez).
+    Aynı turda hem seviyesi yükselen hem gündeme giren CVE tek mesaj alır (yükselme mesajında 🔥 satırı).
+    """
     if not configured():
         return 0
     lvl, trends = min_level(), trending_enabled()
@@ -263,16 +275,53 @@ def notify(events: list) -> int:
         if e["kind"] == "level" and e["new_level"] >= lvl and e["cve_id"] not in seen:
             seen.add(e["cve_id"])
             mine.append(e)
-        elif e["kind"] == "trend" and trends and e["cve_id"] not in seen_t:
-            seen_t.add(e["cve_id"])
+    by_cve = {e["cve_id"]: e for e in mine}
+    for e in events:
+        if e["kind"] != "trend" or not trends or e["cve_id"] in seen_t:
+            continue
+        seen_t.add(e["cve_id"])
+        if e["cve_id"] in by_cve:
+            by_cve[e["cve_id"]]["trend_merged"] = True       # yükselme mesajına 🔥 satırı
+            by_cve[e["cve_id"]]["seen_24h"] = e.get("seen_24h") or by_cve[e["cve_id"]].get("seen_24h")
+        elif e["new_level"] >= 1 or e.get("exposure"):
             trending.append(e)
     base = site_url()
-    sent = 0
     for text in messages(mine, base) + trend_messages(trending, base):
-        ok, why = send_text(text)
-        if not ok:
-            # Token'ı içeren URL günlüğe yazılmaz; yalnızca Telegram'ın açıklaması
-            log.warning("telegram gönderimi başarısız: %s", why)
-            break
-        sent += 1
+        enqueue(conn, text)
+    return flush(conn)
+
+
+def enqueue(conn, text: str, silent: bool = False) -> None:
+    ts = db.now()
+    conn.execute("INSERT INTO telegram_outbox(text, silent, created, next_at) VALUES (?,?,?,?)",
+                 (text, int(silent), ts, ts))
+    conn.commit()
+
+
+def flush(conn, now: datetime | None = None) -> int:
+    """Kuyruktaki zamanı gelmiş mesajları sırayla gönderir. Hata olursa sıra bozulmasın diye durur ve sonra
+    yeniden dener (429'da Telegram'ın istediği kadar, diğer hatalarda 1, 2, 4… dk); 6 saatten eskisi atılır."""
+    if not configured():
+        return 0
+    now = now or datetime.now(timezone.utc)
+    iso = lambda d: d.strftime("%Y-%m-%dT%H:%M:%SZ")
+    stale = iso(now - timedelta(hours=OUTBOX_MAX_HOURS))
+    dropped = conn.execute("DELETE FROM telegram_outbox WHERE created < ?", (stale,)).rowcount
+    if dropped:
+        log.warning("telegram: %d mesaj %d saattir gönderilemedi, atıldı", dropped, OUTBOX_MAX_HOURS)
+    sent = 0
+    for row in conn.execute("SELECT id, text, silent, attempts FROM telegram_outbox WHERE next_at <= ?"
+                            " ORDER BY id", (iso(now),)).fetchall():
+        ok, why = send_text(row[1], silent=bool(row[2]))
+        if ok:
+            conn.execute("DELETE FROM telegram_outbox WHERE id = ?", (row[0],))
+            sent += 1
+            continue
+        # Token'ı içeren URL günlüğe yazılmaz; yalnızca Telegram'ın açıklaması
+        log.warning("telegram gönderimi başarısız (sonra yeniden denenecek): %s", why)
+        wait = timedelta(seconds=last_retry_after) if last_retry_after else timedelta(minutes=min(2 ** row[3], 60))
+        conn.execute("UPDATE telegram_outbox SET attempts = attempts + 1, next_at = ? WHERE id = ?",
+                     (iso(now + wait), row[0]))
+        break
+    conn.commit()
     return sent

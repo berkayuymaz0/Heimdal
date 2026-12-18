@@ -35,6 +35,23 @@ def _cvss(metrics: list) -> tuple[float | None, str | None]:
     return None, None
 
 
+TITLE_MAX = 140
+
+
+def short_title(desc: str | None, limit: int = TITLE_MAX) -> str | None:
+    """Başlığı olmayan kayıtlar için açıklamadan kısa başlık: kelime sınırında kesilir, kesildiyse '…' eklenir."""
+    desc = " ".join((desc or "").split())
+    if not desc:
+        return None
+    if len(desc) <= limit:
+        return desc
+    cut = desc[:limit - 1]
+    sp = cut.rfind(" ")
+    if sp >= limit // 2:          # çok uzun tek kelimede (URL vb.) kelime sınırı aranmaz
+        cut = cut[:sp]
+    return cut.rstrip(" ,.;:-") + "…"
+
+
 def parse_record(rec: dict) -> dict | None:
     """cvelistV5 JSON kaydını düz bir sözlüğe çevirir. REJECTED kayıtlar için None."""
     meta = rec.get("cveMetadata", {})
@@ -60,7 +77,7 @@ def parse_record(rec: dict) -> dict | None:
         for a in cna.get("affected", []) or []
     ]
     first = affected[0] if affected else {}
-    title = cna.get("title") or (desc[:140] if desc else None)
+    title = cna.get("title") or short_title(desc)
     return {
         "cve_id": norm_cve(meta["cveId"]),
         "title": title, "description": desc,

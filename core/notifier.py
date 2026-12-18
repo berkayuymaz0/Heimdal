@@ -243,7 +243,8 @@ def dispatch(conn, now: datetime | None = None) -> dict:
         conn.commit()
     tg = 0
     try:
-        tg = telegram.notify(fresh)   # aynı taze olaylar; push aboneliği olmasa da gider
+        # Aynı taze olaylar (push aboneliği olmasa da); yeni olay yoksa da kuyrukta bekleyenler yeniden denenir
+        tg = telegram.notify(fresh, conn) if fresh else telegram.flush(conn)
     except Exception as e:
         log.warning("telegram: %s", type(e).__name__)
     if stale:

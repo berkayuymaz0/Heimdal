@@ -72,6 +72,14 @@ CREATE TABLE IF NOT EXISTS http_cache (
     last_modified TEXT
 );
 
+CREATE TABLE IF NOT EXISTS telegram_outbox (   -- gönderilemeyen Telegram mesajları yeniden denenir
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    text TEXT NOT NULL,
+    silent INTEGER NOT NULL DEFAULT 0,
+    created TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    next_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS feed_items (
     source TEXT NOT NULL,
     item_key TEXT NOT NULL,      -- guid + sürüm/tarih: advisory güncellenirse yeniden işlenir
@@ -129,6 +137,37 @@ CREATE TABLE IF NOT EXISTS source_state (
     message TEXT
 );
 """
+
+
+def _fix_cut_titles(conn) -> None:
+    """Onarım: eski sürüm başlığı olmayan kayıtlarda açıklamanın ilk 140 karakterini kelime ortasından keserek
+    başlık yapıyordu ("…crafted ser"). Bu başlıklar kelime sınırında kesilip '…' ile yeniden yazılır.
+    Yalnızca birebir kesik olanlara dokunur; düzeltilmişler tekrar eşleşmez."""
+    from collectors.cvelist import TITLE_MAX, short_title   # geç içe aktarma: collectors core'u kullanır
+    if not {"title", "description"} <= {r[1] for r in conn.execute("PRAGMA table_info(vulns)")}:
+        return
+    rows = conn.execute("SELECT cve_id, description FROM vulns WHERE length(title) = ? AND length(description) > ?"
+                        " AND substr(description, 1, ?) = title", (TITLE_MAX, TITLE_MAX, TITLE_MAX)).fetchall()
+    for cve, desc in rows:
+        conn.execute("UPDATE vulns SET title = ? WHERE cve_id = ?", (short_title(desc), cve))
+    if rows:
+        log.info("kesik başlıklar düzeltildi: %d", len(rows))
+
+
+def _start_nvd_vendor_backfill(conn) -> None:
+    """Tek seferlik: NVD artık vendor/ürün de tamamlıyor. İlk tam tarama daha önce bittiyse eski kayıtlar bir daha
+    okunmaz; bu yüzden tam tarama bir kez baştan başlatılır (artımlı mod korunur). İşaret feed_items'ta tutulur."""
+    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if "feed_items" not in tables:
+        return
+    if conn.execute("SELECT 1 FROM feed_items WHERE source='nvd' AND item_key='vendor-backfill:1'").fetchone():
+        return
+    has_since = conn.execute("SELECT 1 FROM feed_items WHERE source='nvd' AND item_key LIKE 'since:%'").fetchone()
+    has_cursor = conn.execute("SELECT 1 FROM feed_items WHERE source='nvd' AND item_key LIKE 'cursor:%'").fetchone()
+    if has_since and not has_cursor:
+        conn.execute("INSERT INTO feed_items(source, item_key, seen_at) VALUES ('nvd', 'cursor:0', ?)", (now(),))
+        log.info("NVD: vendor/ürün tamamlama için tam geri tarama başlatıldı")
+    conn.execute("INSERT INTO feed_items(source, item_key, seen_at) VALUES ('nvd', 'vendor-backfill:1', ?)", (now(),))
 
 
 def _fix_promoted_circl_reports(conn) -> None:
@@ -229,6 +268,8 @@ def _migrate(conn: sqlite3.Connection) -> None:
     if "events.source" in added and "updated" in {r[1] for r in conn.execute("PRAGMA table_info(vulns)")}:
         _drop_backlog_events(conn)
     _fix_promoted_circl_reports(conn)
+    _fix_cut_titles(conn)
+    _start_nvd_vendor_backfill(conn)
     conn.execute("CREATE INDEX IF NOT EXISTS ix_vulns_last_change ON vulns(e_level, last_change)")
     conn.execute("CREATE INDEX IF NOT EXISTS ix_vulns_last_change2 ON vulns(last_change)")
     conn.execute("CREATE INDEX IF NOT EXISTS ix_vulns_trending ON vulns(trending_at)")
