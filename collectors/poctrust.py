@@ -122,10 +122,19 @@ class PocTrustCollector(Collector):
                 touched |= apply_verdict(conn, root, res["verdict"])
                 counts[res["verdict"]] = counts.get(res["verdict"], 0) + 1
                 analyzed += 1
+                # Her depodan sonra kaydet: sonraki depo için GitHub beklenirken yazma kilidi tutulmasın
+                # (tutulursa tarama dışındaki yazmalar, ör. Telegram botu ve push aboneliği, "database is locked" alır)
+                conn.commit()
             recompute(conn, touched, emit_events=True, source=self.name)
         except Exception as e:
             conn.rollback()
             log.exception("poc_trust başarısız")
+            # Önceki depoların kararları kaydedildi; etkiledikleri CVE'lerin seviyesi şimdi hesaplanmalı
+            try:
+                recompute(conn, touched, emit_events=True, source=self.name)
+            except Exception:
+                conn.rollback()
+                log.exception("poc_trust kısmi yeniden hesaplama başarısız")
             db.set_source_state(conn, self.name, "error", message=str(e)[:500])
             conn.commit()
             return {"source": self.name, "status": "error", "error": str(e)}

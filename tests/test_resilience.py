@@ -148,8 +148,8 @@ def test_circl_partial_failure_still_recomputes(tmpdb, monkeypatch):
 
     def pages(typ, date_from):
         if typ == "exploited":
-            yield {"uuid": "u1", "vulnerability": "CVE-2024-1111", "type": "exploited",
-                   "source": "cisa-kev", "creation_timestamp": "2026-12-01T00:00:00Z"}
+            yield [{"uuid": "u1", "vulnerability": "CVE-2024-1111", "type": "exploited",
+                    "source": "cisa-kev", "creation_timestamp": "2026-12-01T00:00:00Z"}]
             return
         raise RuntimeError("CIRCL 502")
     monkeypatch.setattr(col, "_pages", pages)
@@ -317,3 +317,71 @@ def test_health_endpoint(tmpdb, monkeypatch):
     conn.commit()
     s = c.get("/api/scan").json()
     assert s["from_db"] is True and s["last_finished"]          # yeniden başlatma sonrası boş değil
+
+
+def _other_writer_ok(path) -> bool:
+    """Başka bir bağlantı şu anda yazma kilidi alabiliyor mu (beklemeden)?"""
+    import sqlite3
+    other = sqlite3.connect(path, timeout=0)
+    try:
+        other.execute("BEGIN IMMEDIATE")
+        other.rollback()
+        return True
+    except sqlite3.OperationalError:
+        return False
+    finally:
+        other.close()
+
+
+def test_circl_commits_between_pages(tmpdb, monkeypatch):
+    """Sonraki sayfa ağdan beklenirken yazma kilidi tutulmaz."""
+    conn = db.connect()
+    db.set_source_state(conn, "circl", "ok")
+    conn.commit()
+    col = CirclCollector()
+    seen = []
+
+    def pages(typ, date_from):
+        if typ != "exploited":
+            return
+        yield [{"uuid": "p1", "vulnerability": "CVE-2024-2222", "type": "exploited", "source": "x",
+                "creation_timestamp": "2026-12-01T00:00:00Z"}]
+        seen.append(_other_writer_ok(db.DB_PATH))           # ikinci sayfa "isteniyor"
+        yield []
+    monkeypatch.setattr(col, "_pages", pages)
+    monkeypatch.setattr("collectors.circl.classify_sighting",
+                        lambda s: {"kind": "poc", "url": "https://p", "detail": "p", "confidence": "high"})
+    col.run(conn)
+    assert seen == [True]
+
+
+def test_poctrust_commits_per_repo_and_recomputes_on_error(tmpdb, monkeypatch):
+    from collectors.poctrust import PocTrustCollector
+    from core import poctrust
+    conn = db.connect()
+    for cve, url in (("CVE-2024-3333", "https://github.com/a/one"), ("CVE-2024-4444", "https://github.com/b/two")):
+        db.add_evidence(conn, cve, "poc_github", "poc", url, "PoC", confidence="low")
+    conn.commit()
+    col = PocTrustCollector()
+    monkeypatch.setattr(col, "queue", lambda c, limit: [("https://github.com/a/one", "CVE-2024-3333"),
+                                                        ("https://github.com/b/two", "CVE-2024-4444")])
+    free = []
+
+    def analyze(root, cve):
+        if root.endswith("two"):
+            free.append(_other_writer_ok(db.DB_PATH))       # ikinci depo için GitHub "bekleniyor"
+        return {"verdict": poctrust.GUVENILIR, "score": 9, "reasons": []}
+    monkeypatch.setattr(col, "analyze_repo", analyze)
+    import collectors.poctrust as pt
+    real = pt.apply_verdict
+
+    def apply(c, url, verdict):                             # ikinci depoda tur dışı bir hata
+        if url.endswith("two"):
+            raise RuntimeError("disk dolu")
+        return real(c, url, verdict)
+    monkeypatch.setattr(pt, "apply_verdict", apply)
+    monkeypatch.setattr("collectors.poctrust.http.get", lambda *a, **k: None)
+    r = col.run(conn)
+    assert free == [True] and r["status"] == "error"
+    assert conn.execute("SELECT COUNT(*) FROM poc_repos WHERE url LIKE '%one'").fetchone()[0] == 1
+    assert conn.execute("SELECT e_level FROM vulns WHERE cve_id='CVE-2024-3333'").fetchone()[0] == 1, r

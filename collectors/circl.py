@@ -97,7 +97,7 @@ class CirclCollector(Collector):
                 params["date_from"] = date_from
             d = http.get(API, params=params, timeout=120).json()
             data = d.get("data") or []
-            yield from data
+            yield data          # sayfa sayfa: çağıran her sayfadan sonra kaydeder
             if len(data) < 1000 or page * 1000 >= (d.get("metadata") or {}).get("count", 0):
                 break
             page += 1
@@ -118,24 +118,26 @@ class CirclCollector(Collector):
                 else:
                     date_from = since or ((now - timedelta(days=self.seen_bootstrap_days)).strftime("%Y-%m-%d")
                                           if typ == "seen" else None)
-                for s in self._pages(typ, date_from):
-                    cve = (s.get("vulnerability") or "").strip().upper()
-                    if not CVE_RE.fullmatch(cve) or not s.get("uuid"):
-                        continue
-                    cur = conn.execute(
-                        "INSERT OR IGNORE INTO sightings(uuid, cve_id, type, source, ts) VALUES (?,?,?,?,?)",
-                        (s["uuid"], cve, typ, (s.get("source") or "")[:500], norm_ts(s.get("creation_timestamp"))))
-                    if cur.rowcount == 0:
-                        continue
-                    new_count += 1
-                    if typ == "exploited" and is_shadowserver(s.get("source")):
-                        shadow.add(cve)
-                        continue
-                    ev = classify_sighting({**s, "type": typ})
-                    if ev and db.add_evidence(conn, cve, self.name, ev["kind"], ev["url"], ev["detail"],
-                                              ev["confidence"], source_date=norm_ts(s.get("creation_timestamp"))):
-                        touched.add(cve)
-                conn.commit()
+                for page in self._pages(typ, date_from):
+                    for s in page:
+                        cve = (s.get("vulnerability") or "").strip().upper()
+                        if not CVE_RE.fullmatch(cve) or not s.get("uuid"):
+                            continue
+                        cur = conn.execute(
+                            "INSERT OR IGNORE INTO sightings(uuid, cve_id, type, source, ts) VALUES (?,?,?,?,?)",
+                            (s["uuid"], cve, typ, (s.get("source") or "")[:500], norm_ts(s.get("creation_timestamp"))))
+                        if cur.rowcount == 0:
+                            continue
+                        new_count += 1
+                        if typ == "exploited" and is_shadowserver(s.get("source")):
+                            shadow.add(cve)
+                            continue
+                        ev = classify_sighting({**s, "type": typ})
+                        if ev and db.add_evidence(conn, cve, self.name, ev["kind"], ev["url"], ev["detail"],
+                                                  ev["confidence"], source_date=norm_ts(s.get("creation_timestamp"))):
+                            touched.add(cve)
+                    # Her sayfadan sonra kaydet: sonraki sayfa (120 sn'ye kadar) beklenirken yazma kilidi tutulmaz
+                    conn.commit()
         except Exception as e:
             conn.rollback()
             log.exception("circl başarısız")

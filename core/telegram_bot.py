@@ -16,6 +16,7 @@ import re
 import sqlite3
 import threading
 from datetime import datetime, timedelta, timezone
+from urllib.parse import quote
 
 import requests
 
@@ -26,10 +27,12 @@ TR = heartbeat.TR
 POLL_TIMEOUT = 50          # getUpdates uzun yoklama (sn)
 DIGEST_WINDOW_HOURS = 2    # saatinde açık değilse bu kadar geç gönderilebilir; sonrası o gün atlanır
 CVE_RE = re.compile(r"CVE-\d{4}-\d{4,}", re.I)
-COMMANDS = [("cve", "CVE sorgula: /cve CVE-2024-3400"), ("durum", "Sistem durumu ve son 24 saat"),
+COMMANDS = [("cve", "CVE sorgula: /cve CVE-2024-3400"), ("vendor", "Üretici/ürün: /vendor fortinet"),
+            ("durum", "Sistem durumu ve son 24 saat"),
             ("ozet", "Günlük özetin şu anki hâli"), ("yardim", "Komut listesi")]
 HELP = ("🤖 <b>Heimdal komutları</b>\n"
         "/cve CVE-2024-3400 — seviye, neden ve erişim bilgisi\n"
+        "/vendor fortinet — üretici veya ürünün son 30 gündeki E2+ zafiyetleri\n"
         "/durum — sistem durumu ve son 24 saatteki yükselmeler\n"
         "/ozet — günlük özetin şu anki hâli\n"
         "/yardim — bu liste")
@@ -83,7 +86,8 @@ def cve_reply(conn, arg: str, base: str | None) -> str:
     cve = m.group(0).upper()
     v = conn.execute(
         "SELECT v.*, EXISTS (SELECT 1 FROM evidence hx WHERE hx.cve_id = v.cve_id AND hx.source = 'shadowserver')"
-        " AS honeypot FROM vulns v WHERE cve_id = ?", (cve,)).fetchone()
+        " AS honeypot, (SELECT COUNT(*) FROM affected a WHERE a.cve_id = v.cve_id) AS affected_n"
+        " FROM vulns v WHERE cve_id = ?", (cve,)).fetchone()
     if not v:
         return f"🔎 <b>{cve}</b>\nHeimdal'da kayıt yok (izlenen kaynaklarda henüz hiçbir sinyal görülmedi)."
     e = dict(v)
@@ -103,6 +107,72 @@ def cve_reply(conn, arg: str, base: str | None) -> str:
     elif e.get("record_status") == "missing":
         text = "👻 <b>CVE Program'da kaydı yok</b> (RESERVED veya hatalı ID olabilir)\n" + text
     return text
+
+
+VENDOR_DAYS, VENDOR_MAX = 30, 12
+PLACEHOLDER_VENDORS = {"n/a", "na", "unknown", "-"}
+
+
+def vendor_reply(conn, arg: str, base: str | None, now: datetime | None = None) -> str:
+    """Üretici/ürün adıyla (vendor veya product içinde geçen): son 30 günde E2+'ya yükselenler ve toplamlar."""
+    q = " ".join((arg or "").split())
+    if len(q) < 2 or q.lower() in PLACEHOLDER_VENDORS:
+        return "Kullanım: <code>/vendor fortinet</code> (üretici veya ürün adı, en az 2 harf)"
+    now = now or datetime.now(timezone.utc)
+    since = (now - timedelta(days=VENDOR_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    like = f"%{q}%"
+    match = ("(v.vendor LIKE ? OR v.product LIKE ?) AND lower(COALESCE(v.vendor, '')) NOT IN ('n/a', 'na', 'unknown', '-')"
+             f" AND {db.NOT_REJECTED.replace('record_status', 'v.record_status')}")
+    cols = ("v.cve_id, v.e_level lvl, v.vendor, v.product, v.epss, v.cvss_vector, v.ssvc_automatable,"
+            " EXISTS (SELECT 1 FROM evidence hx WHERE hx.cve_id = v.cve_id AND hx.source = 'shadowserver') honeypot")
+    totals = conn.execute(f"SELECT COUNT(*), SUM(v.e_level = 3), SUM(v.e_level = 2) FROM vulns v WHERE {match}",
+                          (like, like)).fetchone()
+    if not totals[0]:
+        return f"🏢 <b>{_esc(q)}</b>\nBu adla eşleşen üretici veya ürün kaydı yok."
+    names = [r[0] for r in conn.execute(
+        f"SELECT v.vendor FROM vulns v WHERE {match} GROUP BY lower(v.vendor) ORDER BY COUNT(*) DESC LIMIT 3", (like, like))]
+    rows = [dict(r) for r in conn.execute(
+        f"SELECT {cols}, MAX(ev.at) at FROM events ev JOIN vulns v USING (cve_id)"
+        f" WHERE ev.kind = 'level' AND ev.new_level >= 2 AND ev.at >= ? AND {match} GROUP BY v.cve_id",
+        (since, like, like))]
+    expo = 0
+    for r in conn.execute(f"SELECT v.cvss_vector, v.ssvc_automatable, EXISTS (SELECT 1 FROM evidence hx WHERE"
+                          f" hx.cve_id = v.cve_id AND hx.source = 'shadowserver') FROM vulns v WHERE v.e_level >= 2 AND {match}",
+                          (like, like)):
+        expo += exposure.classify(r[0], r[1], bool(r[2]))[0] is not None
+    for r in rows:
+        r["exposure"], _ = exposure.classify(r["cvss_vector"], r["ssvc_automatable"], bool(r["honeypot"]))
+    rows.sort(key=lambda r: (r["exposure"] is None, -r["lvl"], -(r["epss"] or 0)))
+    head = " / ".join(names) if names else q
+    out = [f"🏢 <b>{_esc(head)}</b> — son {VENDOR_DAYS} gün"]
+
+    def line(r, with_date=True):
+        tag = f" {exposure.SHORT[r['exposure']]}" if r["exposure"] else ""
+        prod = r["product"] if r["product"] and r["product"].lower() != "n/a" else None
+        when = f" · {datetime.strptime(r['at'][:10], '%Y-%m-%d').strftime('%d.%m')}" if with_date and r.get("at") else ""
+        return (f"• {('<b>' + _esc(prod[:40]) + '</b> — ') if prod else ''}{telegram._cve_link(r['cve_id'], base)}"
+                f" {telegram.LEVEL_ICON[r['lvl']]}{tag}{when}")
+
+    if rows:
+        c3, c2 = sum(r["lvl"] == 3 for r in rows), sum(r["lvl"] == 2 for r in rows)
+        out.append(" · ".join(x for x in (f"🔴 {c3} aktif sömürü" if c3 else "", f"🟠 {c2} silahlanmış" if c2 else "")
+                              if x) + " seviyesine yükseldi")
+        out += [line(r) for r in rows[:VENDOR_MAX]]
+        if len(rows) > VENDOR_MAX:
+            out.append(f"<i>+{len(rows) - VENDOR_MAX} daha</i>")
+    else:
+        out.append("Son 30 günde E2+ yükselme yok.")
+        recent = [dict(r) for r in conn.execute(
+            f"SELECT {cols} FROM vulns v WHERE v.e_level = 3 AND {match}"
+            " ORDER BY COALESCE(v.first_active_at, v.e_changed_at) DESC LIMIT 5", (like, like))]
+        if recent:
+            for r in recent:
+                r["exposure"], _ = exposure.classify(r["cvss_vector"], r["ssvc_automatable"], bool(r["honeypot"]))
+            out += ["", "<b>En son aktif sömürülenler</b>"] + [line(r, with_date=False) for r in recent]
+    out += ["", f"📊 Toplam: 🔴 E3 {_fmt(totals[1] or 0)} · 🟠 E2 {_fmt(totals[2] or 0)} · 🌐 E2+ {_fmt(expo)}"]
+    if base:
+        out.append(f'🔗 <a href="{html.escape(base)}/?q={quote(q)}">Heimdal\'da aç</a>')
+    return "\n".join(out)
 
 
 def _level_counts_24h(conn, now: datetime) -> dict[int, int]:
@@ -150,10 +220,8 @@ def compose_digest(conn, now: datetime | None = None, base: str | None = None) -
     other = [r for r in top if not r["exposure"]]
 
     def line(r):
-        prod = telegram._product(r, 40)
         tag = f" {exposure.SHORT[r['exposure']]}" if r["exposure"] else ""
-        return f"• {telegram._cve_link(r['cve_id'], base)} {telegram.LEVEL_ICON[r['lvl']]}{tag}" + (
-            f" · {_esc(prod)}" if prod else "")
+        return f"• {telegram._lead(r, 40)}{telegram._cve_link(r['cve_id'], base)} {telegram.LEVEL_ICON[r['lvl']]}{tag}"
 
     out = [f"📋 <b>Günlük özet</b> · {now.astimezone(TR).strftime('%d.%m.%Y')}",
            f"Son 24 saat: {_counts_line(counts)}"]
@@ -171,7 +239,7 @@ def compose_digest(conn, now: datetime | None = None, base: str | None = None) -
     trend = [r for r in trend if r["lvl"] >= 1 or r["exposure"]][:5]
     if trend:
         out += ["", "🔥 <b>Gündem</b>"] + [
-            f"• {telegram._cve_link(r['cve_id'], base)} {telegram.LEVEL_ICON[r['lvl']]}"
+            f"• {telegram._lead(r, 40)}{telegram._cve_link(r['cve_id'], base)} {telegram.LEVEL_ICON[r['lvl']]}"
             + (f" {exposure.SHORT[r['exposure']]}" if r["exposure"] else "") + f" · {r['seen_24h'] or 0} bahsetme"
             for r in trend]
     total = {r[0]: r[1] for r in conn.execute(
@@ -234,6 +302,8 @@ def handle(conn, update: dict, health_fn) -> bool:
     base = telegram.site_url()
     if name == "cve":
         text = cve_reply(conn, arg, base)
+    elif name in ("vendor", "urun"):
+        text = vendor_reply(conn, arg, base)
     elif name == "durum":
         text = status_reply(conn, health_fn)
     elif name == "ozet":

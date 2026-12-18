@@ -149,7 +149,7 @@ def test_reason_in_messages(tmp_path, monkeypatch):
     assert "➕ 1 kaynak daha doğruluyor" in msg
     assert "📊 CVSS <b>9.8</b> (kritik) · EPSS <b>%87</b> · CISA KEV&#x27;de" in msg or "CISA KEV'de" in msg
     many = telegram.messages([{**ev(f"CVE-2026-{i:04d}", 3), "why": "CISA KEV: x (+1 kaynak daha)"} for i in range(1, 8)])[0]
-    assert "— V · P · <i>CISA KEV</i>" in many
+    assert "• <b>V · P</b> — <b>CVE-2026-0006</b> · <i>CISA KEV</i>" in many      # ürün satırın başında
 
 
 def test_dispatch_attaches_reason(tg, tmp_path, monkeypatch):
@@ -176,7 +176,7 @@ def test_exposure_tag_in_messages():
     assert "HESAP GEREKİR" in telegram.messages([acc_e])[0]
     assert "🌐" not in telegram.messages([plain])[0]
     summary = telegram.messages([open_e, acc_e] + [ev(f"CVE-2026-01{i:02d}", 2) for i in range(5)])[0]
-    assert "<b>CVE-2026-0001</b> 🌐 —" in summary and "<b>CVE-2026-0002</b> 🌐🔑 —" in summary
+    assert "<b>CVE-2026-0001</b> 🌐\n" in summary and "<b>CVE-2026-0002</b> 🌐🔑" in summary
     assert "🌐 internetten, giriş gerektirmeden sömürülebilir · 🌐🔑 internetten, sıradan bir hesapla" in summary
     trend = telegram.trend_messages([{**open_e, "kind": "trend", "seen_24h": 9}])[0]
     assert "İNTERNETTEN SÖMÜRÜLEBİLİR" in trend
@@ -419,3 +419,29 @@ def test_rejected_not_dispatched_or_counted(tg, tmp_path, monkeypatch):
     from api.app import app
     levels = TestClient(app).get("/api/stats").json()["levels"]
     assert levels["3"] == 1 and levels["2"] == 1
+
+
+def test_product_line_prominent():
+    e = {"cve_id": "CVE-2026-0009", "new_level": 3, "kind": "level", "vendor": "Palo Alto Networks",
+         "product": "PAN-OS", "affected_n": 3, "title": "T"}
+    lines = telegram._single_level(e, None).split("\n")
+    assert lines[1] == "🏢 <b>Palo Alto Networks · PAN-OS</b> (+2 ürün)"   # seviye başlığının hemen altında
+    assert "🏷" not in "\n".join(lines)
+    na = telegram._single_level({**e, "vendor": "n/a", "product": "n/a"}, None)
+    assert "🏢" not in na
+
+
+def test_vendor_reply(tg, tmp_path, monkeypatch):
+    conn = _seed(tmp_path, monkeypatch)        # Acme · Gate: 0001 E3 🌐, 0002 E2, 0003 REJECTED E3 🌐
+    t = telegram_bot.vendor_reply(conn, "acme", "https://h", NOW)
+    assert "🏢 <b>Acme</b>" in t and "CVE-2026-0003" not in t
+    assert t.index("CVE-2026-0001") < t.index("CVE-2026-0002")                     # 🌐 önde
+    assert "🔴 1 aktif sömürü · 🟠 1 silahlanmış seviyesine yükseldi" in t
+    assert "🔴 E3 1 · 🟠 E2 1 · 🌐 E2+ 1" in t and "/?q=acme" in t
+    assert "Gate" in telegram_bot.vendor_reply(conn, "gate", None, NOW)            # ürün adıyla da bulur
+    assert "eşleşen" in telegram_bot.vendor_reply(conn, "yokboyle", None, NOW)
+    assert "Kullanım" in telegram_bot.vendor_reply(conn, "n/a", None, NOW)
+    assert "Kullanım" in telegram_bot.vendor_reply(conn, "a", None, NOW)
+    later = datetime(2027, 3, 1, tzinfo=timezone.utc)                              # 30 gün geçti
+    old = telegram_bot.vendor_reply(conn, "acme", None, later)
+    assert "yükselme yok" in old and "En son aktif sömürülenler" in old and "CVE-2026-0001" in old

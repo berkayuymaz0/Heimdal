@@ -218,13 +218,13 @@ Dışarıdaki bir IP'nin internete açık yüzeylere (web, VPN, mail gateway, AP
 
 ### Telegram grubu
 
-Seviye yükselmeleri (varsayılan E2 ve üstü) ve gündem olayları bir Telegram grubuna da gönderilebilir. Gündemden yalnızca en az PoC'u olan (E1+) veya 🌐 internetten sömürülebilir zafiyetler gider; aynı turda hem yükselen hem gündeme giren CVE tek mesaj alır (🔥 satırıyla). Düşüşler, geri yükselmeler ve eski tarihli kanıtla yükselmeler gönderilmez; 5'ten fazla olay tek özet mesaj olur. Telegram o anda yanıt vermezse mesajlar kuyrukta bekler ve 6 saate kadar yeniden denenir (429'da Telegram'ın istediği süre beklenir).
+Seviye yükselmeleri (varsayılan E2 ve üstü) ve gündem olayları bir Telegram grubuna da gönderilebilir. Mesajlarda etkilenen üretici/ürün seviye başlığının hemen altında kalın yazılır (🏢, birden fazla ürün etkileniyorsa "+N ürün"); özet satırları ürünle başlar. Gündemden yalnızca en az PoC'u olan (E1+) veya 🌐 internetten sömürülebilir zafiyetler gider; aynı turda hem yükselen hem gündeme giren CVE tek mesaj alır (🔥 satırıyla). Düşüşler, geri yükselmeler ve eski tarihli kanıtla yükselmeler gönderilmez; 5'ten fazla olay tek özet mesaj olur. Telegram o anda yanıt vermezse mesajlar kuyrukta bekler ve 6 saate kadar yeniden denenir (429'da Telegram'ın istediği süre beklenir).
 
 **Durum mesajı:** Sistem 15 dakikada bir kendini kontrol eder ve gruba sessiz bir "✅ Heimdal aktif" mesajı yazar (telefon titremez). Tarama motoru arızası veya bayat kaynak gibi bir sorun çıkınca ve düzelince sesli mesaj gelir; her açılışta "🔄 başlatıldı" yazılır. Durum mesajları kesilirse sunucu durmuş demektir. Aralık `TELEGRAM_HEARTBEAT_MINUTES` ile değişir (0 = kapalı).
 
 **Günlük özet:** Her sabah (Türkiye saati `TELEGRAM_DIGEST_HOUR`, varsayılan 09:00) tek mesaj: son 24 saatteki yükselme sayıları, 🌐 internetten sömürülebilir E2+ zafiyetler önde olmak üzere liste, gündemdeki ilk 5 (E1+ veya 🌐) ve toplamlar. Günde bir kez gider; sunucu o saatte kapalıysa en fazla iki saat gecikmeyle gönderilir, daha geç gönderilmez. `off` kapatır.
 
-**Bot komutları:** Grupta `/cve CVE-2024-3400` (seviye, neden, erişim etiketi, risk), `/durum` (sistem durumu + son 24 saat), `/ozet` (günlük özetin şu anki hâli), `/yardim`. Bot yalnızca `TELEGRAM_CHAT_ID` grubundaki komutlara cevap verir. Komutlar `getUpdates` ile alınır; aynı token'la ikinci bir Heimdal kopyası (ör. yerel geliştirme) çalışırsa ikisi çakışır, komutlar için tek kopya açık olmalı. `TELEGRAM_COMMANDS=0` kapatır.
+**Bot komutları:** Grupta `/cve CVE-2024-3400` (seviye, neden, erişim etiketi, risk), `/vendor fortinet` (üretici veya ürün adıyla son 30 günde E2+'ya yükselenler, 🌐 önde, ve toplamlar), `/durum` (sistem durumu + son 24 saat), `/ozet` (günlük özetin şu anki hâli), `/yardim`. Bot yalnızca `TELEGRAM_CHAT_ID` grubundaki komutlara cevap verir. Komutlar `getUpdates` ile alınır; aynı token'la ikinci bir Heimdal kopyası (ör. yerel geliştirme) çalışırsa ikisi çakışır, komutlar için tek kopya açık olmalı. `TELEGRAM_COMMANDS=0` kapatır.
 
 Geri çekilmiş (REJECTED) CVE'ler listede, sayılarda, istatistiklerde ve bildirimlerde gösterilmez; doğrudan bağlantıyla açılırsa detayda uyarı görünür.
 

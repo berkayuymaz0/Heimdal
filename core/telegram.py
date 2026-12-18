@@ -90,6 +90,21 @@ def _product(e, limit: int | None = None) -> str:
     return s if not limit or len(s) <= limit else s[:limit - 1] + "…"
 
 
+def _product_line(e) -> str | None:
+    """Etkilenen vendor/ürün, mesajın en görünür satırı: "🏢 <b>Palo Alto Networks · PAN-OS</b> (+2 ürün)"."""
+    prod = _product(e, 80)
+    if not prod:
+        return None
+    extra = (e.get("affected_n") or 0) - 1
+    return f"🏢 <b>{_esc(prod)}</b>" + (f" (+{extra} ürün)" if extra > 0 else "")
+
+
+def _lead(e, limit: int = 45) -> str:
+    """Özet satırının başı: ürün (kalın) önde, yoksa boş."""
+    prod = _product(e, limit)
+    return f"<b>{_esc(prod)}</b> — " if prod else ""
+
+
 def _title(e, limit: int = 220) -> str:
     t = " ".join((e.get("title") or "").split())
     return t if len(t) <= limit else t[:limit - 1] + "…"
@@ -128,10 +143,10 @@ def _exposure_lines(e) -> list[str]:
 
 def _single_level(e, base: str | None) -> str:
     lvl = e["new_level"]
-    out = [f"{LEVEL_ICON[lvl]} <b>{LEVEL_HEAD[lvl]}</b> · E{lvl}", *_exposure_lines(e),
-           _cve_head(e['cve_id'], base)]
-    if _product(e):
-        out.append(f"🏷 {_esc(_product(e))}")
+    out = [f"{LEVEL_ICON[lvl]} <b>{LEVEL_HEAD[lvl]}</b> · E{lvl}"]
+    if _product_line(e):
+        out.append(_product_line(e))
+    out += [*_exposure_lines(e), _cve_head(e['cve_id'], base)]
     if _title(e):
         out.append(f"<i>{_esc(_title(e))}</i>")
     if e.get("trend_merged"):
@@ -193,11 +208,10 @@ def messages(events: list, base: str | None = None) -> list[str]:
             continue
         out += ["", f"{LEVEL_ICON[lvl]} <b>E{lvl} · {_esc(LEVEL_LABEL[lvl])}</b> ({len(group)})"]
         for e in group[:SUMMARY_IDS - shown]:
-            prod, src = _product(e, 45), _why_source(e)
-            line = (f"• {_cve_link(e['cve_id'], base)}" + (f" {exposure.SHORT[e['exposure']]}" if e.get("exposure") else "")
+            src = _why_source(e)
+            line = (f"• {_lead(e)}{_cve_link(e['cve_id'], base)}"
+                    + (f" {exposure.SHORT[e['exposure']]}" if e.get("exposure") else "")
                     + (" 🔥" if e.get("trend_merged") else ""))
-            if prod:
-                line += f" — {_esc(prod)}"
             if src:
                 line += f" · <i>{_esc(src)}</i>"
             out.append(line)
@@ -218,9 +232,7 @@ def trend_messages(events: list, base: str | None = None) -> list[str]:
         out = []
         for e in events:
             lines = [f"🔥 <b>GÜNDEMDE</b> · son 24 saatte {_esc(e.get('seen_24h') or '?')} bahsetme",
-                     *_exposure_lines(e), _cve_head(e['cve_id'], base)]
-            if _product(e):
-                lines.append(f"🏷 {_esc(_product(e))}")
+                     *([_product_line(e)] if _product_line(e) else []), *_exposure_lines(e), _cve_head(e['cve_id'], base)]
             if _title(e):
                 lines.append(f"<i>{_esc(_title(e))}</i>")
             tail = [x for x in (_risk_line(e, with_level=True), _open_link(e["cve_id"], base)) if x]
@@ -228,10 +240,10 @@ def trend_messages(events: list, base: str | None = None) -> list[str]:
         return out
     lines = [f"🔥 <b>{len(events)} zafiyet gündemde</b>", ""]
     for e in events[:SUMMARY_IDS]:
-        lines.append(f"• {_cve_link(e['cve_id'], base)}"
+        lines.append(f"• {_lead(e)}{_cve_link(e['cve_id'], base)}"
                      + (f" {exposure.SHORT[e['exposure']]}" if e.get("exposure") else "")
                      + f" {LEVEL_ICON[e['new_level']]} E{e['new_level']}"
-                     f" — {_esc(e.get('seen_24h') or '?')} bahsetme" + (f" · {_esc(_product(e, 45))}" if _product(e) else ""))
+                     f" · {_esc(e.get('seen_24h') or '?')} bahsetme")
     if len(events) > SUMMARY_IDS:
         lines.append(f"… ve {len(events) - SUMMARY_IDS} zafiyet daha")
     lines += _legend(events[:SUMMARY_IDS])
