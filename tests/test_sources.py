@@ -3,7 +3,7 @@ import pytest
 
 from collectors import android, apple, nvd, trickest
 from collectors.cvelist import parse_record, store_parsed
-from collectors.feeds import ChromeCollector, CisaIcsCollector, certfr_table
+from collectors.feeds import ChromeCollector, certfr_table, ics_statement
 from core import db
 from core.textclass import classify, classify_per_cve
 
@@ -86,11 +86,30 @@ def test_chrome_marks_only_itw_cve():
     assert per["CVE-2026-0001"][0] == "active" and per["CVE-2026-0002"][0] is None
 
 
-def test_cisa_ics_negative_statement():
-    neg = {"description": "<p>CVE-2026-0001 and CVE-2026-0002.</p><p>No known public exploitation specifically targeting these "
-                          "vulnerabilities has been reported to CISA at this time.</p>", "link": "https://www.cisa.gov/a"}
-    cves, kind, _, _ = CisaIcsCollector().process(neg)
-    assert cves == {"CVE-2026-0001", "CVE-2026-0002"} and kind is None
+def _ics(statement, vuln_note="Out-of-bounds write."):
+    return {"document": {"notes": [
+                {"category": "summary", "title": "Advisory Summary", "text": "Successful exploitation could allow code execution."},
+                {"category": "legal_disclaimer", "title": "Legal Notice", "text": "Exploited in the wild disclaimer text."},
+                {"category": "general", "title": "Recommended Practices", "text": statement}]},
+            "vulnerabilities": [{"cve": "CVE-2026-0001"}, {"cve": "CVE-2026-0002", "notes": [{"text": vuln_note}]}]}
+
+
+@pytest.mark.parametrize("statement,kind", [
+    ("No known public exploitation specifically targeting these vulnerabilities has been reported to CISA at this time.", None),
+    ("No known public exploits specifically target this vulnerability.", None),
+    ("Known public exploitation specifically targeting this vulnerability has been reported to CISA.", "active"),
+    ("Known public exploits specifically target this vulnerability.", "poc"),
+    ("CISA recommends users take defensive measures to minimize the risk of exploitation of these vulnerabilities.", None),
+])
+def test_cisa_ics_statement(statement, kind):
+    cves, k, _ = ics_statement(_ics(statement))
+    assert cves == {"CVE-2026-0001", "CVE-2026-0002"} and k == kind
+
+
+def test_cisa_ics_ignores_vulnerability_text():
+    """Açık açıklamasındaki "PoC" kod parçası veya "exploited" sözcüğü bildirimi işaretlemez."""
+    note = "A PoC is available: bpf_trampoline_put(); This has been exploited in the wild according to a blog."
+    assert ics_statement(_ics("No known public exploits specifically target these vulnerabilities.", note))[1] is None
 
 
 def test_certfr_table():

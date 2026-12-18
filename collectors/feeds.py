@@ -9,7 +9,7 @@ import xml.etree.ElementTree as ET
 
 from core import db, http
 from core.http import NotModified
-from core.textclass import classify, classify_per_cve, strip_html
+from core.textclass import NEGATION, classify, classify_per_cve, strip_html
 from .base import CVE_RE, Collector, norm_cve
 
 
@@ -276,19 +276,79 @@ class IvantiCollector(FeedCollector):
 
 # ---------------- Ulusal CERT'ler (devam) ----------------
 
-class CisaIcsCollector(FeedCollector):
-    """CISA ICS bildirimleri. Bildirim düzeyindeki "known public exploitation … has been reported" ifadesi
-    bildirimdeki tüm CVE'ler için geçerlidir; "No known public exploitation …" olumsuz cümlesi elenir."""
+ICS_CSAF = "https://raw.githubusercontent.com/cisagov/CSAF/develop/csaf_files/OT/white"
+
+
+ICS_STATEMENT = re.compile(r"public exploit|reported to CISA|exploited in the wild|actively exploited", re.I)
+ICS_POC = re.compile(r"\bknown public exploits? (?:\w+ ){0,2}target", re.I)
+
+
+def ics_statement(doc: dict) -> tuple[set[str], str | None, str | None]:
+    """CSAF bildiriminden (CVE'ler, kind, cümle). Yalnızca CISA'nın bildirim düzeyindeki sömürü cümlesine bakılır
+    ("No known public exploitation … has been reported to CISA"); açık açıklamaları, kod parçaları ve vendor SSS
+    metinleri sınıflanmaz (Siemens bildirimlerindeki çekirdek açığı metinleri yüzlerce CVE'yi yanlışlıkla işaretliyordu)."""
+    cves = {norm_cve(v["cve"]) for v in doc.get("vulnerabilities") or [] if CVE_RE.fullmatch(v.get("cve") or "")}
+    kind, snippet = None, None
+    for n in (doc.get("document") or {}).get("notes") or []:
+        if n.get("category") == "legal_disclaimer":
+            continue
+        for sent in re.split(r"(?<=[.!?])\s+", strip_html(n.get("text") or "")):
+            if not ICS_STATEMENT.search(sent):
+                continue
+            k, snip = classify(sent)
+            if k is None and ICS_POC.search(sent) and not NEGATION.search(sent):
+                k, snip = "poc", sent
+            if k == "active":
+                return cves, k, snip
+            if k and not kind:
+                kind, snippet = k, snip
+    return cves, kind, snippet
+
+
+class CisaIcsCollector(Collector):
+    """CISA ICS bildirimleri, CISA'nın GitHub'daki CSAF deposundan (cisa.gov veri merkezi IP'lerine 403 veriyor).
+
+    changes.csv en son değişen bildirimleri listeler; görülmemiş (dosya + sürüm tarihi) olanlar okunur.
+    Bildirim düzeyindeki "known public exploitation … has been reported" ifadesi tüm CVE'leri için geçerlidir;
+    "No known public exploitation …" olumsuz cümlesi elenir."""
     name = "cisa_ics"
     label = "CISA ICS bildirimleri"
     interval_minutes = 60
-    feed_url = "https://www.cisa.gov/cybersecurity-advisories/ics-advisories.xml"
+    snapshot = False
+    first_run_items = 150     # ilk çalıştırmada en yeni bu kadar bildirim
+    max_items = 200           # bir turda en fazla okunacak bildirim
 
-    def process(self, item):
-        text = strip_html(item.get("description", ""))
-        cves = {norm_cve(c) for c in CVE_RE.findall(text)}
-        kind, snippet = classify(text) if cves else (None, None)
-        return cves, kind, snippet, item.get("link", "")
+    def collect(self):
+        rows = self.fetch(f"{ICS_CSAF}/changes.csv", timeout=60).text.splitlines()
+        first = not db.source_has_run(self._conn, self.name)
+        self._done = []
+        todo = []
+        for row in rows[: self.first_run_items if first else len(rows)]:
+            parts = [x.strip().strip('"') for x in row.split(",")]
+            if len(parts) < 2 or not parts[0].endswith(".json"):
+                continue
+            key = f"{parts[0]}|{parts[1]}"
+            if self._conn.execute("SELECT 1 FROM feed_items WHERE source=? AND item_key=?", (self.name, key)).fetchone():
+                continue
+            todo.append((parts[0], key))
+            if len(todo) >= self.max_items:
+                break
+        for path, key in todo:
+            doc = http.get(f"{ICS_CSAF}/{path}", timeout=60).json()
+            self._done.append(key)
+            cves, kind, snippet = ics_statement(doc)
+            if not kind or not cves:
+                continue
+            adv = path.rsplit("/", 1)[-1].removesuffix(".json")
+            title = (doc.get("document") or {}).get("title") or adv.upper()
+            for cve in cves:
+                yield {"cve": cve, "kind": kind, "url": f"https://www.cisa.gov/news-events/ics-advisories/{adv}",
+                       "detail": f"{adv.upper()} {title[:140]} — “{snippet}”"}
+
+    def after_sync(self, conn, records):
+        conn.executemany("INSERT OR IGNORE INTO feed_items(source, item_key, seen_at) VALUES (?,?,?)",
+                         [(self.name, k, db.now()) for k in self._done])
+        return set()
 
 
 CERTFR_ROW = re.compile(r"^\|\s*([^|]+?)\s*\|(.*)$", re.M)
