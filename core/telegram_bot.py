@@ -13,6 +13,7 @@ gönderilir; gün işareti veritabanında tutulur, yeniden başlatma ikinci öze
 import html
 import logging
 import re
+import sqlite3
 import threading
 from datetime import datetime, timedelta, timezone
 
@@ -194,13 +195,27 @@ def digest_due(conn, now: datetime) -> str | None:
 
 
 def maybe_send_digest(conn, now: datetime | None = None) -> bool:
+    """Gün işareti ve özet mesajı tek işlemde yazılır: tarama uzun bir yazmadayken kilit olursa ikisi de yazılmaz
+    ve bir sonraki turda (pencere içinde) yeniden denenir; ya ikisi birden kalıcıdır ya hiçbiri."""
     now = now or datetime.now(timezone.utc)
     day = digest_due(conn, now)
     if not day:
         return False
-    _set_state(conn, "digest", day)     # önce işaret: hata olsa da aynı gün ikinci özet gitmez
-    telegram.enqueue(conn, compose_digest(conn, now, telegram.site_url()))
-    telegram.flush(conn)
+    text, ts = compose_digest(conn, now, telegram.site_url()), db.now()
+    try:
+        conn.execute("DELETE FROM feed_items WHERE source = 'telegram' AND item_key LIKE 'digest:%'")
+        conn.execute("INSERT INTO feed_items(source, item_key, seen_at) VALUES ('telegram', ?, ?)", (f"digest:{day}", ts))
+        conn.execute("INSERT INTO telegram_outbox(text, silent, created, next_at) VALUES (?, 0, ?, ?)", (text, ts, ts))
+        conn.commit()
+    except sqlite3.OperationalError as e:
+        conn.rollback()
+        log.warning("günlük özet şimdi yazılamadı (%s), sonraki turda yeniden denenecek", e)
+        return False
+    try:
+        telegram.flush(conn)
+    except sqlite3.OperationalError as e:
+        conn.rollback()     # mesaj kuyrukta; bildirim turunda gönderilir
+        log.warning("günlük özet kuyrukta bekliyor (%s)", e)
     return True
 
 
@@ -249,18 +264,27 @@ class TelegramError(Exception):
         self.status = status
 
 
-def poll_once(conn, health_fn, timeout: int = POLL_TIMEOUT) -> int:
-    """Bir getUpdates turu; işlenen güncelleme sayısı. offset veritabanında saklanır."""
-    offset = _state(conn, "offset")
-    if offset is None:
-        # İlk çalışma: bot eklenmeden önceki/bekleyen eski mesajlara cevap verilmez
-        res = _api("getUpdates", 30, offset=-1, timeout=0).get("result") or []
-        _set_state(conn, "offset", str(res[-1]["update_id"] + 1 if res else 0))
-        return 0
-    res = _api("getUpdates", timeout + 10, offset=int(offset), timeout=timeout,
+def poll_once(conn, health_fn, cur: dict, timeout: int = POLL_TIMEOUT) -> int:
+    """Bir getUpdates turu; işlenen güncelleme sayısı.
+
+    offset bellekte (cur["offset"]) tutulur: her mesajda veritabanına yazmak, tarama uzun bir yazma işlemindeyken
+    kilide takılıyordu. Yeniden başlatmada sorun olmaz: Telegram, daha yüksek offset'le onaylanmış güncellemeleri
+    bir daha göndermez. Veritabanında yalnızca "ilk açılış yapıldı" işareti tutulur."""
+    if cur.get("offset") is None:
+        if _state(conn, "init") is None:
+            # Hiç çalışmamış: bot eklenmeden önceki/bekleyen eski mesajlara cevap verilmez
+            res = _api("getUpdates", 30, offset=-1, timeout=0).get("result") or []
+            cur["offset"] = res[-1]["update_id"] + 1 if res else 0
+            try:
+                _set_state(conn, "init", "1")
+            except sqlite3.OperationalError:
+                conn.rollback()     # işaret sonraki açılışta yazılır; şimdilik bellekteki offset yeter
+            return 0
+        cur["offset"] = 0           # yeniden başlatma: Telegram yalnızca onaylanmamışları döndürür
+    res = _api("getUpdates", timeout + 10, offset=cur["offset"], timeout=timeout,
                allowed_updates=["message"]).get("result") or []
     for u in res:
-        _set_state(conn, "offset", str(u["update_id"] + 1))   # önce ilerlet: hatalı mesaj döngüye sokmasın
+        cur["offset"] = u["update_id"] + 1    # önce ilerlet: hatalı mesaj döngüye sokmasın
         try:
             handle(conn, u, health_fn)
         except Exception:
@@ -275,7 +299,7 @@ def start(health_fn, stop: threading.Event) -> threading.Thread:
 
 
 def loop(health_fn, stop: threading.Event) -> None:
-    registered, backoff, warned_conflict = False, 5, False
+    registered, backoff, warned_conflict, cur = False, 5, False, {}
     while not stop.is_set():
         if not telegram.configured():
             stop.wait(60)
@@ -292,7 +316,7 @@ def loop(health_fn, stop: threading.Event) -> None:
             if not registered:
                 _api("setMyCommands", 15, commands=[{"command": c, "description": d} for c, d in COMMANDS])
                 registered = True
-            poll_once(conn, health_fn)
+            poll_once(conn, health_fn, cur)
             backoff, warned_conflict = 5, False
         except TelegramError as e:
             if e.status == 409:

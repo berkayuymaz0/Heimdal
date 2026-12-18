@@ -329,11 +329,47 @@ def test_poll_skips_old_then_advances_offset(tg, tmp_path, monkeypatch):
     batches = [{"result": [{"update_id": 40}]},                                 # ilk açılış: eski mesaj atlanır
                {"result": [{"update_id": 41, "message": {"message_id": 1, "chat": {"id": int(vals["TELEGRAM_CHAT_ID"])},
                                                           "text": "/yardim"}}]}]
-    monkeypatch.setattr(telegram_bot, "_api", lambda method, http_timeout, /, **p: batches.pop(0))
-    telegram_bot.poll_once(conn, dict)
-    assert telegram_bot._state(conn, "offset") == "41" and sent == []
-    telegram_bot.poll_once(conn, dict)
-    assert telegram_bot._state(conn, "offset") == "42" and "Heimdal komutları" in sent[0]
+    asked = []
+    monkeypatch.setattr(telegram_bot, "_api", lambda method, http_timeout, /, **p: (asked.append(p), batches.pop(0))[1])
+    cur = {}
+    telegram_bot.poll_once(conn, dict, cur)
+    assert cur["offset"] == 41 and sent == [] and telegram_bot._state(conn, "init") == "1"
+    telegram_bot.poll_once(conn, dict, cur)
+    assert cur["offset"] == 42 and "Heimdal komutları" in sent[0]
+    # Yeniden başlatma: eski mesajlar atlanmaz, Telegram'ın onaylanmamış listesinden devam edilir
+    batches.append({"result": []})
+    telegram_bot.poll_once(conn, dict, {})
+    assert asked[-1]["offset"] == 0
+
+
+def test_poll_survives_locked_db(tg, tmp_path, monkeypatch):
+    """Tarama yazma kilidini tutarken komut işleme veritabanına yazmaz, kilitte durmaz."""
+    import sqlite3
+    conn = _seed(tmp_path, monkeypatch)
+    telegram_bot._set_state(conn, "init", "1")
+    vals, sent = tg
+    locker = sqlite3.connect(tmp_path / "t.db")
+    locker.execute("BEGIN IMMEDIATE")                       # başka bağlantı yazma kilidini tutuyor
+    conn.execute("PRAGMA busy_timeout = 50")
+    monkeypatch.setattr(telegram_bot, "_api", lambda method, http_timeout, /, **p: {"result": [
+        {"update_id": 7, "message": {"message_id": 1, "chat": {"id": int(vals["TELEGRAM_CHAT_ID"])}, "text": "/cve CVE-2026-0001"}}]})
+    cur = {}
+    assert telegram_bot.poll_once(conn, dict, cur) == 1 and cur["offset"] == 8 and "AKTİF SÖMÜRÜ" in sent[0]
+    locker.rollback()
+
+
+def test_digest_lock_writes_nothing_then_retries(tg, tmp_path, monkeypatch):
+    import sqlite3
+    conn = _seed(tmp_path, monkeypatch)
+    monkeypatch.setattr(telegram, "flush", lambda c, now=None: 0)
+    locker = sqlite3.connect(tmp_path / "t.db")
+    locker.execute("BEGIN IMMEDIATE")
+    conn.execute("PRAGMA busy_timeout = 50")
+    assert not telegram_bot.maybe_send_digest(conn, NOW)    # kilit: ne işaret ne mesaj
+    locker.rollback()
+    assert telegram_bot._state(conn, "digest") is None
+    assert telegram_bot.maybe_send_digest(conn, NOW)        # kilit kalkınca gider
+    assert conn.execute("SELECT COUNT(*) FROM telegram_outbox").fetchone()[0] == 1
 
 
 def test_digest_content_excludes_rejected(tg, tmp_path, monkeypatch):
