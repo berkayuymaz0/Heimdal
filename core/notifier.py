@@ -151,8 +151,19 @@ def source_label(source: str | None) -> str:
 
 
 def reason(conn, cve: str, level: int, trigger: str | None = None, at: str | None = None) -> str | None:
-    """Yükselmenin kısa nedeni: bu seviyeyi sağlayan yüksek güvenli kanıtlardan en yenisi (olayı tetikleyen
-    kaynağınki öncelikli), ör. "CISA KEV: KEV'e eklendi 2026-12-17 (+2 kaynak daha)"."""
+    """Yükselmenin kısa nedeni tek satır: ör. "CISA KEV: KEV'e eklendi 2026-12-17 (+2 kaynak daha)"."""
+    p = reason_parts(conn, cve, level, trigger, at)
+    if not p:
+        return None
+    detail, label = p["detail"], p["label"]
+    # Açıklama zaten kaynak adıyla başlıyorsa tekrar etme ("VulnCheck KEV: VulnCheck KEV (…)")
+    text = detail if detail.lower().startswith(label.lower()) else label + (f": {detail}" if detail else "")
+    return text + (f" (+{p['more']} kaynak daha)" if p["more"] > 0 else "")
+
+
+def reason_parts(conn, cve: str, level: int, trigger: str | None = None, at: str | None = None) -> dict | None:
+    """Bu seviyeyi sağlayan yüksek güvenli kanıtlardan en yenisi (olayı tetikleyen kaynağınki öncelikli):
+    {"label": kaynak adı, "detail": kanıt açıklaması, "more": aynı seviyeyi destekleyen diğer kaynak sayısı}."""
     from core.exploitability import KIND_LEVEL
     kinds = [k for k, lvl in KIND_LEVEL.items() if lvl == level]
     if not kinds:
@@ -167,11 +178,7 @@ def reason(conn, cve: str, level: int, trigger: str | None = None, at: str | Non
     detail = " ".join((top["detail"] or "").split())
     if len(detail) > 160:
         detail = detail[:157] + "…"
-    others = len({r["source"] for r in rows}) - 1
-    label = source_label(top["source"])
-    # Açıklama zaten kaynak adıyla başlıyorsa tekrar etme ("VulnCheck KEV: VulnCheck KEV (…)")
-    text = detail if detail.lower().startswith(label.lower()) else label + (f": {detail}" if detail else "")
-    return text + (f" (+{others} kaynak daha)" if others > 0 else "")
+    return {"label": source_label(top["source"]), "detail": detail, "more": len({r["source"] for r in rows}) - 1}
 
 
 def dispatch(conn, now: datetime | None = None) -> dict:
@@ -182,7 +189,7 @@ def dispatch(conn, now: datetime | None = None) -> dict:
     """
     events = conn.execute(
         "SELECT ev.id, ev.cve_id, ev.old_level, ev.new_level, ev.kind, ev.at, ev.source, v.title, v.vendor, v.product,"
-        " v.seen_24h FROM events ev"
+        " v.seen_24h, v.cvss, v.epss, v.kev_date FROM events ev"
         " JOIN vulns v USING (cve_id) WHERE ev.notified = 0 ORDER BY ev.new_level DESC, ev.id").fetchall()
     cutoff = ((now or datetime.now(timezone.utc)) - timedelta(hours=STALE_HOURS)).strftime("%Y-%m-%dT%H:%M:%SZ")
     stale = [e for e in events if e["at"] < cutoff]
@@ -191,8 +198,9 @@ def dispatch(conn, now: datetime | None = None) -> dict:
         if e["kind"] == "level":
             try:
                 e["why"] = reason(conn, e["cve_id"], e["new_level"], e["source"], e["at"])
+                e["why_parts"] = reason_parts(conn, e["cve_id"], e["new_level"], e["source"], e["at"])
             except Exception:
-                e["why"] = None
+                e["why"] = e["why_parts"] = None
     subs = conn.execute("SELECT * FROM push_subscriptions").fetchall()
     # Önce "bildirildi" işaretlenir: gönderim yarıda kesilirse aynı bildirim ikinci kez gitmez (en fazla bir kez)
     if events:

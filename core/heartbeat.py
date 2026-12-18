@@ -51,15 +51,15 @@ def compose(state: dict, counts: dict[str, int], prev_issues: tuple | None) -> t
     problems, warnings = list(state.get("problems") or []), list(state.get("warnings") or [])
     issues = tuple(problems + warnings)
     srcs = " · ".join(f"{n} {STATUS_TR.get(s, s)}" for s, n in sorted(counts.items(), key=lambda x: -x[1]))
-    tail = f"Son tarama: {_hhmm(state.get('last_finished'))}" + (f"\nKaynaklar: {srcs}" if srcs else "")
+    tail = f"🕒 Son tarama: <b>{_hhmm(state.get('last_finished'))}</b>" + (f"\n📡 Kaynaklar: {srcs}" if srcs else "")
     if issues:
-        lines = [f"• {html.escape(x)}" for x in issues[:10]]
-        head = "⚠️ <b>Heimdal: sorun var</b>" if issues != prev_issues else "⚠️ Heimdal: sorun sürüyor"
+        body = "\n".join(f"• {html.escape(x)}" for x in issues[:10])
         # Sorun listesi değiştiyse sesli, aynı sorun sürüyorsa sessiz hatırlatma
-        return f"{head}\n" + "\n".join(lines) + f"\n{tail}", issues == prev_issues, issues
+        head = "⚠️ <b>Heimdal: sorun var</b>" if issues != prev_issues else "⚠️ <b>Heimdal: sorun sürüyor</b>"
+        return f"{head}\n<blockquote>{body}</blockquote>\n{tail}", issues == prev_issues, issues
     if prev_issues:
-        return f"✅ <b>Heimdal: sorun giderildi</b>, sistem aktif\n{tail}", False, issues
-    return f"✅ Heimdal aktif\n{tail}", True, issues
+        return f"✅ <b>Heimdal: sorun giderildi</b>\nSistem yeniden normal çalışıyor.\n{tail}", False, issues
+    return f"✅ <b>Heimdal aktif</b>\n{tail}", True, issues
 
 
 def start(health_fn, stop: threading.Event) -> threading.Thread:

@@ -35,7 +35,8 @@ def test_min_level_setting(tg):
 def test_summary_and_escaping():
     many = [ev(f"CVE-2026-{i:04d}", 3) for i in range(1, 30)]
     msgs = telegram.messages(many, "https://h.example")
-    assert len(msgs) == 1 and "29 zafiyet" in msgs[0] and "(+9)" in msgs[0] and "preset=urgent" in msgs[0]
+    assert len(msgs) == 1 and "29 zafiyet" in msgs[0] and "… ve 9 zafiyet daha" in msgs[0] and "preset=urgent" in msgs[0]
+    assert "🔴 <b>E3 · Aktif sömürü</b> (29)" in msgs[0]
     one = telegram.messages([ev("CVE-2026-0001", 3, title="<script>&")], None)[0]
     assert "&lt;script&gt;&amp;" in one and "<b>CVE-2026-0001</b>" in one
 
@@ -61,7 +62,8 @@ def test_default_level_is_e2_and_trends_sent(tg):
     _, sent = tg
     n = telegram.notify([ev("CVE-2026-0001", 2), ev("CVE-2026-0002", 1),
                          {**ev("CVE-2026-0003", 1, kind="trend"), "seen_24h": 40}])
-    assert n == 2 and "E2" in sent[0] and "Gündemde" in sent[1] and "40 bahsetme" in sent[1]
+    assert n == 2 and "SİLAHLANMIŞ EXPLOIT</b> · E2" in sent[0] and "GÜNDEMDE" in sent[1] and "40 bahsetme" in sent[1]
+    assert "<b><b>" not in sent[0]
 
 
 def test_trends_can_be_disabled(tg):
@@ -78,7 +80,7 @@ def test_heartbeat_compose_transitions():
     bad = {"ok": False, "problems": ["tarama iş parçacığı durmuş"], "warnings": ["CISA KEV 26 saattir güncellenemedi"]}
     counts = {"ok": 29, "disabled": 2}
     text, silent, prev = heartbeat.compose(ok, counts, None)
-    assert text.startswith("✅ Heimdal aktif") and silent and "29 çalışıyor" in text
+    assert text.startswith("✅ <b>Heimdal aktif</b>") and silent and "29 çalışıyor" in text
     text, silent, prev = heartbeat.compose(bad, counts, prev)
     assert "sorun var" in text and not silent and "26 saattir" in text          # yeni sorun: sesli
     text, silent, prev = heartbeat.compose(bad, counts, prev)
@@ -104,7 +106,7 @@ def test_heartbeat_loop_sends(tg, monkeypatch, tmp_path):
     waits = iter([False, False, True])
     monkeypatch.setattr(stop, "wait", lambda s: next(waits) or stop.is_set())
     heartbeat.loop(health, stop, first_wait=0)
-    assert sent[0].startswith("🔄") and sent[1].startswith("✅ Heimdal aktif")
+    assert sent[0].startswith("🔄") and sent[1].startswith("✅ <b>Heimdal aktif</b>")
 
 
 def test_env_values_trimmed(monkeypatch):
@@ -129,10 +131,15 @@ def test_reason_in_messages(tmp_path, monkeypatch):
     db.add_evidence(conn, cve, "cisa_kev", "active", "https://kev/x", "KEV'e eklendi 2026-12-17")
     why = notifier.reason(conn, cve, 3, trigger="cisa_kev")
     assert why == "CISA KEV: KEV'e eklendi 2026-12-17 (+1 kaynak daha)"
-    msg = telegram.messages([{**ev(cve, 3), "old_level": 2, "why": why}])[0]
-    assert "Neden (E2 → E3):" in msg and "KEV&#x27;e eklendi" in msg
+    parts = notifier.reason_parts(conn, cve, 3, trigger="cisa_kev")
+    msg = telegram.messages([{**ev(cve, 3), "old_level": 2, "why": why, "why_parts": parts, "cvss": 9.8,
+                              "epss": 0.87, "kev_date": "2026-12-17"}])[0]
+    assert "📈 <b>Neden yükseldi?</b> · E2 → E3" in msg
+    assert "<blockquote><b>CISA KEV</b>\nKEV&#x27;e eklendi 2026-12-17</blockquote>" in msg
+    assert "➕ 1 kaynak daha doğruluyor" in msg
+    assert "📊 CVSS <b>9.8</b> (kritik) · EPSS <b>%87</b> · CISA KEV&#x27;de" in msg or "CISA KEV'de" in msg
     many = telegram.messages([{**ev(f"CVE-2026-{i:04d}", 3), "why": "CISA KEV: x (+1 kaynak daha)"} for i in range(1, 8)])[0]
-    assert "E3 (CISA KEV)" in many
+    assert "— V · P · <i>CISA KEV</i>" in many
 
 
 def test_dispatch_attaches_reason(tg, tmp_path, monkeypatch):
@@ -144,4 +151,4 @@ def test_dispatch_attaches_reason(tg, tmp_path, monkeypatch):
     db.add_evidence(conn, cve, "nuclei", "weaponized", "https://n/x", "Nuclei şablonu: X RCE (critical)")
     recompute(conn, {cve}, source="nuclei")
     notifier.dispatch(conn)
-    assert "Neden (E0 → E2):</i> Nuclei şablonu: X RCE (critical)" in sent[0]
+    assert "<blockquote><b>Nuclei</b> şablonu: X RCE (critical)</blockquote>" in sent[0]

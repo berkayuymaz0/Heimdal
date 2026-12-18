@@ -64,38 +64,121 @@ def site_url() -> str | None:
     return url.rstrip("/") if url else None
 
 
+def _cve_head(cve: str, base: str | None) -> str:
+    """Başlıktaki kalın CVE (bağlantılı ya da değil); iç içe <b> üretmez."""
+    return f"<b>{_cve_link(cve, base)}</b>" if base else _cve_link(cve, base)
+
+
 def _cve_link(cve: str, base: str | None) -> str:
     return f'<a href="{html.escape(base)}/?cve={cve}">{cve}</a>' if base else f"<b>{cve}</b>"
 
 
+LEVEL_ICON = {3: "🔴", 2: "🟠", 1: "🟡", 0: "⚪"}
+LEVEL_HEAD = {3: "AKTİF SÖMÜRÜ", 2: "SİLAHLANMIŞ EXPLOIT", 1: "PUBLIC PoC", 0: "KANIT YOK"}
+
+
+def _esc(s) -> str:
+    return html.escape(str(s or ""))
+
+
+def _product(e, limit: int | None = None) -> str:
+    s = " · ".join(x for x in (e.get("vendor"), e.get("product")) if x and x.lower() != "n/a")
+    return s if not limit or len(s) <= limit else s[:limit - 1] + "…"
+
+
+def _title(e, limit: int = 220) -> str:
+    t = " ".join((e.get("title") or "").split())
+    return t if len(t) <= limit else t[:limit - 1] + "…"
+
+
+def _cvss_word(score: float) -> str:
+    return "kritik" if score >= 9 else "yüksek" if score >= 7 else "orta" if score >= 4 else "düşük"
+
+
+def _risk_line(e, with_level: bool = False) -> str | None:
+    """Tek satır risk özeti: [seviye] · CVSS 9.8 (kritik) · EPSS %87 · CISA KEV'de"""
+    parts = []
+    if with_level:
+        parts.append(f"{LEVEL_ICON[e['new_level']]} E{e['new_level']} {_esc(LEVEL_LABEL[e['new_level']])}")
+    if e.get("cvss") is not None:
+        parts.append(f"CVSS <b>{e['cvss']:.1f}</b> ({_cvss_word(e['cvss'])})")
+    if e.get("epss") is not None:
+        pct = e["epss"] * 100
+        parts.append(f"EPSS <b>%{pct:.0f}</b>" if pct >= 1 else f"EPSS %{pct:.1f}")
+    if e.get("kev_date"):
+        parts.append("CISA KEV'de")
+    return "📊 " + " · ".join(parts) if parts else None
+
+
+def _open_link(cve: str, base: str | None) -> str | None:
+    return f'🔗 <a href="{_esc(base)}/?cve={cve}">Heimdal\'da aç</a>' if base else None
+
+
+def _single_level(e, base: str | None) -> str:
+    lvl = e["new_level"]
+    out = [f"{LEVEL_ICON[lvl]} <b>{LEVEL_HEAD[lvl]}</b> · E{lvl}",
+           _cve_head(e['cve_id'], base)]
+    if _product(e):
+        out.append(f"🏷 {_esc(_product(e))}")
+    if _title(e):
+        out.append(f"<i>{_esc(_title(e))}</i>")
+    p = e.get("why_parts")
+    if p or e.get("why"):
+        was = f" · E{e['old_level']} → E{lvl}" if e.get("old_level") is not None else ""
+        out += ["", f"📈 <b>Neden yükseldi?</b>{was}"]
+        if p:
+            detail, label = p["detail"] or "", p["label"]
+            if detail.lower().startswith(label.lower()):
+                # "VulnCheck KEV (2026-12-17)": kaynak adı açıklamanın başında, tek satır yeterli
+                body = f"<b>{_esc(label)}</b>{_esc(detail[len(label):])}"
+            else:
+                body = f"<b>{_esc(label)}</b>" + (f"\n{_esc(detail)}" if detail else "")
+            out.append(f"<blockquote>{body}</blockquote>")
+            if p["more"] > 0:
+                out.append(f"➕ {p['more']} kaynak daha doğruluyor")
+        else:
+            out.append(f"<blockquote>{_esc(e['why'])}</blockquote>")
+    tail = [x for x in (_risk_line(e), _open_link(e["cve_id"], base)) if x]
+    if tail:
+        out += [""] + tail
+    return "\n".join(out)
+
+
+def _why_source(e) -> str:
+    p = e.get("why_parts")
+    if p:
+        return p["label"]
+    return (e.get("why") or "").split(":")[0].split(" (+")[0]
+
+
 def messages(events: list, base: str | None = None) -> list[str]:
-    """Olaylardan (en yüksek seviye önce, CVE başına bir kez) HTML mesaj metinleri."""
+    """Seviye yükselmeleri (en yüksek seviye önce, CVE başına bir kez) için HTML mesajlar."""
     if not events:
         return []
     if len(events) <= MAX_SINGLE:
-        out = []
-        for e in events:
-            prod = " · ".join(x for x in (e["vendor"], e["product"]) if x and x.lower() != "n/a")
-            icon = "🚨" if e["new_level"] >= 3 else "🟠" if e["new_level"] == 2 else "🟡"
-            lines = [f"{icon} <b>E{e['new_level']} {html.escape(LEVEL_LABEL[e['new_level']])}</b>: {_cve_link(e['cve_id'], base)}"]
+        return [_single_level(e, base) for e in events]
+    # Özet: seviyeye göre gruplu, her satırda CVE, ürün ve tetikleyen kaynak
+    out = [f"🚨 <b>{len(events)} zafiyetin seviyesi yükseldi</b>"]
+    shown = 0
+    for lvl in (3, 2, 1):
+        group = [e for e in events if e["new_level"] == lvl]
+        if not group or shown >= SUMMARY_IDS:
+            continue
+        out += ["", f"{LEVEL_ICON[lvl]} <b>E{lvl} · {_esc(LEVEL_LABEL[lvl])}</b> ({len(group)})"]
+        for e in group[:SUMMARY_IDS - shown]:
+            prod, src = _product(e, 45), _why_source(e)
+            line = f"• {_cve_link(e['cve_id'], base)}"
             if prod:
-                lines.append(html.escape(prod))
-            if e["title"]:
-                lines.append(html.escape(e["title"][:300]))
-            if e.get("why"):
-                was = f"E{e['old_level']} → E{e['new_level']}" if e.get("old_level") is not None else ""
-                lines.append(f"<i>Neden{' (' + was + ')' if was else ''}:</i> {html.escape(e['why'])}")
-            out.append("\n".join(lines))
-        return out
-    top = max(e["new_level"] for e in events)
-    # Özet: her CVE yanında seviyesi ve tetikleyen kaynak, ör. "CVE-… E3 (CISA KEV)"
-    ids = "\n".join(
-        f"• {_cve_link(e['cve_id'], base)} E{e['new_level']}"
-        + (f" ({html.escape(e['why'].split(':')[0].split(' (+')[0])})" if e.get("why") else "")
-        for e in events[:SUMMARY_IDS])
-    more = f" … (+{len(events) - SUMMARY_IDS})" if len(events) > SUMMARY_IDS else ""
-    tail = f'\n<a href="{html.escape(base)}/?preset=urgent">Tümünü gör</a>' if base else ""
-    return [f"🚨 <b>{len(events)} zafiyetin seviyesi yükseldi</b> (en yüksek E{top})\n{ids}{more}{tail}"]
+                line += f" — {_esc(prod)}"
+            if src:
+                line += f" · <i>{_esc(src)}</i>"
+            out.append(line)
+            shown += 1
+    if len(events) > shown:
+        out.append(f"… ve {len(events) - shown} zafiyet daha")
+    if base:
+        out += ["", f'🔗 <a href="{_esc(base)}/?preset=urgent">Tümünü Heimdal\'da gör</a>']
+    return ["\n".join(out)]
 
 
 def trend_messages(events: list, base: str | None = None) -> list[str]:
@@ -105,17 +188,24 @@ def trend_messages(events: list, base: str | None = None) -> list[str]:
     if len(events) <= MAX_SINGLE:
         out = []
         for e in events:
-            prod = " · ".join(x for x in (e["vendor"], e["product"]) if x and x.lower() != "n/a")
-            lines = [f"🔥 <b>Gündemde</b>: {_cve_link(e['cve_id'], base)} · 24 saatte {e.get('seen_24h') or '?'} bahsetme",
-                     f"E{e['new_level']} {html.escape(LEVEL_LABEL[e['new_level']])}" + (f" · {html.escape(prod)}" if prod else "")]
-            if e["title"]:
-                lines.append(html.escape(e["title"][:300]))
-            out.append("\n".join(lines))
+            lines = [f"🔥 <b>GÜNDEMDE</b> · son 24 saatte {_esc(e.get('seen_24h') or '?')} bahsetme",
+                     _cve_head(e['cve_id'], base)]
+            if _product(e):
+                lines.append(f"🏷 {_esc(_product(e))}")
+            if _title(e):
+                lines.append(f"<i>{_esc(_title(e))}</i>")
+            tail = [x for x in (_risk_line(e, with_level=True), _open_link(e["cve_id"], base)) if x]
+            out.append("\n".join(lines + [""] + tail))
         return out
-    ids = ", ".join(_cve_link(e["cve_id"], base) for e in events[:SUMMARY_IDS])
-    more = f" … (+{len(events) - SUMMARY_IDS})" if len(events) > SUMMARY_IDS else ""
-    tail = f'\n<a href="{html.escape(base)}/?preset=trending">Gündemi gör</a>' if base else ""
-    return [f"🔥 <b>{len(events)} zafiyet gündemde</b>\n{ids}{more}{tail}"]
+    lines = [f"🔥 <b>{len(events)} zafiyet gündemde</b>", ""]
+    for e in events[:SUMMARY_IDS]:
+        lines.append(f"• {_cve_link(e['cve_id'], base)} {LEVEL_ICON[e['new_level']]} E{e['new_level']}"
+                     f" — {_esc(e.get('seen_24h') or '?')} bahsetme" + (f" · {_esc(_product(e, 45))}" if _product(e) else ""))
+    if len(events) > SUMMARY_IDS:
+        lines.append(f"… ve {len(events) - SUMMARY_IDS} zafiyet daha")
+    if base:
+        lines += ["", f'🔗 <a href="{_esc(base)}/?preset=trending">Gündemi Heimdal\'da gör</a>']
+    return ["\n".join(lines)]
 
 
 def send_text(text: str, token: str | None = None, chat_id: str | None = None,
