@@ -170,3 +170,84 @@ def test_cna_exploits_evidence_lifecycle(conn):
     # Beyan olumsuza dönerse kanıt silinir
     store_parsed(conn, parse_record(_record(cve, "Juniper SIRT is not aware of any malicious exploitation of this vulnerability.")))
     assert conn.execute("SELECT 1 FROM evidence WHERE cve_id=? AND source='cna_exploits'", (cve,)).fetchone() is None
+
+
+# ---------------- Genel hata kontrolü (regresyon) ----------------
+
+@pytest.mark.parametrize("text,kind", [
+    ("No exploitation of this vulnerability has been reported.", None),
+    ("No malicious exploitation has been reported to the Juniper SIRT.", None),
+    ("Currently, no public exploitation has been reported.", None),
+    ("No exploit exists in the wild at this time.", None),
+    ("Exploitation of this issue has been reported by Google TAG.", "active"),
+    ("No user interaction is required to exploit this; it has been exploited in the wild.", "active"),
+])
+def test_negated_exploitation_not_active(text, kind):
+    assert classify(text)[0] == kind
+
+
+def test_per_cve_previous_sentence_naming_other_cve():
+    """>3 CVE'li metinde "CVE-A sömürülüyor." cümlesi sonraki cümledeki CVE-B'yi işaretlemez."""
+    text = ("Updates fix CVE-2026-0001, CVE-2026-0002, CVE-2026-0003 and CVE-2026-0004. "
+            "Fortinet indique que la vulnérabilité CVE-2026-0001 est activement exploitée. "
+            "CVE-2026-0002 permet un déni de service.")
+    r = classify_per_cve(text, {f"CVE-2026-000{i}" for i in range(1, 5)})
+    assert r["CVE-2026-0001"][0] == "active" and r["CVE-2026-0002"][0] is None
+
+
+class _Resp:
+    def __init__(self, status):
+        self.status_code = status
+
+
+class _HttpErr(Exception):
+    def __init__(self, status):
+        super().__init__(f"HTTP {status}")
+        self.response = _Resp(status)
+
+
+def _feed_collector(fail_status):
+    from collectors.feeds import FeedCollector
+
+    class Fake(FeedCollector):
+        name = "fake_feed"
+        label = "Fake"
+
+        def fetch(self, url, **kw):
+            class R:
+                content = (b"<rss><channel>"
+                           b"<item><guid>a</guid><link>https://x/a</link><title>A</title></item>"
+                           b"<item><guid>b</guid><link>https://x/b</link><title>B</title></item>"
+                           b"</channel></rss>")
+            return R()
+
+        def process(self, item):
+            if item["guid"] == "a":
+                raise _HttpErr(fail_status)
+            return {"CVE-2026-0007"}, "active", "has been exploited", item["link"]
+    return Fake()
+
+
+@pytest.mark.parametrize("status,state,a_done", [(503, "warn", False), (404, "ok", True)])
+def test_feed_item_error_does_not_block_source(conn, status, state, a_done):
+    r = _feed_collector(status).run(conn)
+    keys = {k for (k,) in conn.execute("SELECT item_key FROM feed_items WHERE source='fake_feed'")}
+    assert r["status"] == state
+    assert conn.execute("SELECT 1 FROM evidence WHERE cve_id='CVE-2026-0007' AND source='fake_feed'").fetchone()
+    assert ("a|" in keys) is a_done and "b|" in keys   # geçici hata: yeniden denenir; 404: atlanır
+
+
+def test_cisa_ics_window_after_first_run(conn, monkeypatch):
+    from collectors import feeds
+    rows = "\n".join(f'"2026/icsa-26-{i:03d}.json","2026-12-01T00:00:00Z"' for i in range(500))
+    fetched = []
+
+    class R:
+        text = rows
+    c = feeds.CisaIcsCollector()
+    monkeypatch.setattr(c, "fetch", lambda url, **kw: R())
+    monkeypatch.setattr(feeds.http, "get", lambda url, **kw: fetched.append(url) or type("J", (), {"json": lambda s: {}})())
+    db.set_source_state(conn, "cisa_ics", "ok")
+    c.max_items = 1000
+    c.run(conn)
+    assert len(fetched) == c.window

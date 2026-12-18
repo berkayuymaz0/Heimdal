@@ -776,12 +776,22 @@ async function openDetail(cve) {
   document.getElementById("backdrop").classList.add("show");
   markRow(cve);
   const v = await getJSON("/api/vulns/" + encodeURIComponent(cve));
-  const evItem = e => `<li><div class="evl"><span class="badge b-${e.confidence === "high" ? esc(e.kind) : "low"}">${esc(SRC[e.source] || e.source)}</span>
+  const evItem = e => `<li><div class="evl"><span class="badge b-${e.confidence === "high" ? esc(e.kind) : "low"}">${esc(SRC[e.source] || e.source)}${e.more?.length ? `<span class="n">×${e.more.length + 1}</span>` : ""}</span>
       <a href="${esc(safeUrl(e.url))}" target="_blank" rel="noopener noreferrer">${esc(e.detail || e.url)}</a></div>
-      <div class="sub">ilk görülme: ${esc(day(e.first_seen))}${e.confidence !== "high" ? " · düşük güven" : ""}</div></li>`;
-  const hi = v.evidence.filter(e => e.confidence === "high"), lo = v.evidence.filter(e => e.confidence !== "high");
+      <div class="sub">ilk görülme: ${esc(day(e.first_seen))}${e.confidence !== "high" ? " · düşük güven" : ""}${e.more?.length
+        ? ` · diğer bağlantılar: ${e.more.map((u, i) => `<a href="${esc(safeUrl(u))}" target="_blank" rel="noopener noreferrer">${i + 2}</a>`).join(" ")}` : ""}</div></li>`;
+  // Aynı kaynak + aynı açıklama (ör. aynı Apple notu iOS/macOS/tvOS bültenlerinde) tek satırda, diğer linkler numaralı
+  const grouped = [];
+  const byKey = new Map();
+  for (const e of v.evidence) {
+    const k = `${e.source}|${e.confidence}|${e.detail || ""}`;
+    const g = e.detail && byKey.get(k);
+    if (g) g.more.push(e.url);
+    else { const x = { ...e, more: [] }; byKey.set(k, x); grouped.push(x); }
+  }
+  const hi = grouped.filter(e => e.confidence === "high"), lo = grouped.filter(e => e.confidence !== "high");
   const ev = hi.sort((a, b) => (KIND_ORDER[a.kind] ?? 2) - (KIND_ORDER[b.kind] ?? 2)).map(evItem).join("")
-    + (lo.length ? `<li><details class="more"><summary>${fmt(lo.length)} düşük güvenli kanıt (haber, topluluk bildirimi · seviyeyi yükseltmez)</summary>
+    + (lo.length ? `<li><details class="more"><summary>${fmt(lo.reduce((n, e) => n + 1 + e.more.length, 0))} düşük güvenli kanıt (haber, topluluk bildirimi · seviyeyi yükseltmez)</summary>
         <ul class="lst">${lo.map(evItem).join("")}</ul></details></li>` : "");
   const aff = v.affected.map(a => {
     const vers = JSON.parse(a.versions || "[]").map(x =>

@@ -11,7 +11,9 @@ _CVE = re.compile(r"CVE-\d{4}-\d{4,}", re.I)
 NEGATION = re.compile(
     r"\b(not aware|no (?:known|evidence|indications?|reports?|signs?)|unaware|has not (?:been )?(?:observed|seen|detected)"
     r"|have not (?:been )?(?:observed|seen|detected)|is not being exploited|not been exploited"
-    r"|not currently aware|no active exploitation|exploited:\s*no|no (?:known |confirmed )?attacks?)\b"
+    r"|not currently aware|no active exploitation|exploited:\s*no|no (?:known |confirmed )?attacks?"
+    # "No (malicious/public) exploitation has been reported", "no exploit exists in the wild"
+    r"|no (?:\w+ ){0,2}exploit(?:s|ation)?)\b"
     # CERT-FR (Fransızca)
     r"|n['’]a pas connaissance|aucune (?:exploitation|preuve)|pas d['’]exploitation",
     re.I,
@@ -104,8 +106,13 @@ def classify_per_cve(text: str, cves: set[str], max_page_level: int = 3) -> dict
         for i, sent in enumerate(sents):
             if c.lower() in sent.lower():
                 # Önceki cümle + CVE'nin cümlesi: "aşağıdakiler sömürüldü:" başlığı listeden önce gelir;
-                # sonraki cümleye bakılmaz (yoksa başlıktan önceki CVE'ler de işaretlenirdi)
-                r = classify(" ".join(sents[max(0, i - 1):i + 1]))
+                # sonraki cümleye bakılmaz (yoksa başlıktan önceki CVE'ler de işaretlenirdi).
+                # Önceki cümle başka CVE'leri adıyla sayıyorsa o cümle bu CVE için sayılmaz
+                # ("CVE-A sömürülüyor. CVE-B: DoS." -> CVE-B işaretlenmez).
+                prev = sents[i - 1] if i else ""
+                prev_named = {m.upper() for m in _CVE.findall(prev)}
+                use_prev = prev and (not prev_named or c.upper() in prev_named)
+                r = classify(f"{prev} {sent}" if use_prev else sent)
                 if r[0] == "active" or (r[0] and not hit[0]):
                     hit = r
                 if hit[0] == "active":

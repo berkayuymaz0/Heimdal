@@ -56,7 +56,13 @@ class AppleCollector(Collector):
     def collect(self):
         index = http.get(INDEX, timeout=60).content.decode("utf-8", "replace")
         n = RECENT if db.source_has_run(self._conn, self.name) else BACKFILL
-        for url, title in bulletin_links(index, n):
-            page = http.get(url, timeout=60).content.decode("utf-8", "replace")
+        for url, _ in bulletin_links(index, n):
+            try:
+                page = http.get(url, timeout=60).content.decode("utf-8", "replace")
+            except Exception as e:
+                self.item_failed(url, e)
+                continue
             for cve, snippet in parse_bulletin(page).items():
-                yield {"cve": cve, "kind": "active", "url": url, "detail": f"{title[:120]} — “{snippet}”"}
+                # Detayda bülten adı yok: aynı not iOS/macOS/tvOS… bültenlerinde tekrarlanır; çekmece aynı
+                # kaynak + açıklamayı tek satırda (×N) gösterir, bülten adı linkte kalır
+                yield {"cve": cve, "kind": "active", "url": url, "detail": f"Apple — “{snippet}”"}

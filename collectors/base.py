@@ -43,6 +43,19 @@ class Collector:
         """Kaynak yapılandırılmamışsa (ör. token yok) açıklama döner."""
         return None
 
+    def item_failed(self, what: str, exc: Exception) -> bool:
+        """Tek bir öğe (bülten sayfası, advisory JSON) okunamadı: logla, say, diğer öğelerle devam et.
+
+        True dönerse hata kalıcıdır (404/410): öğe işlenmiş sayılabilir, her turda yeniden denenmez.
+        Geçici hatalarda öğe sonraki turda yeniden denenir; kaynak o tur 'warn' durumuna geçer.
+        """
+        status = getattr(getattr(exc, "response", None), "status_code", None)
+        permanent = status in (404, 410)
+        log.warning("%s: %s okunamadı (%s)%s", self.name, what, exc, " — atlanıyor" if permanent else "")
+        if not permanent:
+            self._item_errors = getattr(self, "_item_errors", 0) + 1
+        return permanent
+
     def fetch(self, url: str, **kw):
         """Koşullu GET: değişmemişse NotModified fırlatır."""
         return http.get_conditional(self._conn, url, self._pending, **kw)
@@ -61,7 +74,7 @@ class Collector:
             conn.commit()
             return {"source": self.name, "status": "disabled"}
         first_run = not db.source_has_run(conn, self.name)
-        self._conn, self._pending = conn, {}
+        self._conn, self._pending, self._item_errors = conn, {}, 0
         try:
             records = list(self.collect())
         except NotModified:
@@ -94,11 +107,16 @@ class Collector:
                 status = "warn"
                 note = f" · {len(gone)}/{existing} kayıt kaynaktan kayboldu, liste eksik olabilir: silme atlandı"
                 log.warning("%s: %d/%d kayıt kayboldu, snapshot silmesi atlandı", self.name, len(gone), existing)
+        if self._item_errors:
+            status = "warn"
+            note += f" · {self._item_errors} öğe okunamadı, sonraki turda yeniden denenecek"
         touched |= self.after_sync(conn, records)
         # İlk çalıştırmada (bootstrap) geçmiş kayıtlar için bildirim olayı üretme
         events = recompute(conn, touched, emit_events=not first_run, source=self.name)
         refresh_speed(conn, touched | {r["cve"] for r in records if r.get("source_date")})
-        http.save_validators(conn, self._pending)
+        # Okunamayan öğe varsa ETag kaydedilmez: yoksa sonraki tur 304 alır ve o öğe hiç yeniden denenmez
+        if not self._item_errors:
+            http.save_validators(conn, self._pending)
         db.set_source_state(conn, self.name, status, count=len(records), message=f"+{new} yeni evidence{note}")
         conn.commit()
         log.info("%s: %d kayıt, %d yeni evidence, %d olay", self.name, len(records), new, events)

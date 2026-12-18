@@ -69,7 +69,12 @@ class FeedCollector(Collector):
             if self._conn.execute("SELECT 1 FROM feed_items WHERE source=? AND item_key=?",
                                   (self.name, key)).fetchone():
                 continue
-            cves, kind, snippet, url = self.process(item)
+            try:
+                cves, kind, snippet, url = self.process(item)
+            except Exception as e:  # tek bozuk advisory tüm kaynağı kilitlemesin
+                if self.item_failed(item.get("link") or key, e):
+                    self._done.append(key)
+                continue
             self._done.append(key)
             # process() CVE başına sonuç da döndürebilir: kind = {cve: (kind, snippet)}
             per = kind if isinstance(kind, dict) else {c: (kind, snippet) for c in cves}
@@ -316,6 +321,7 @@ class CisaIcsCollector(Collector):
     interval_minutes = 60
     snapshot = False
     first_run_items = 150     # ilk çalıştırmada en yeni bu kadar bildirim
+    window = 300              # sonraki turlarda changes.csv'nin yalnız en yeni bu kadar satırına bakılır
     max_items = 200           # bir turda en fazla okunacak bildirim
 
     def collect(self):
@@ -323,7 +329,9 @@ class CisaIcsCollector(Collector):
         first = not db.source_has_run(self._conn, self.name)
         self._done = []
         todo = []
-        for row in rows[: self.first_run_items if first else len(rows)]:
+        # Sonraki turlarda da yalnız en yeni satırlar: yoksa ilk turda okunmayan ~4.000 eski bildirim
+        # saatte 200'er indirilirdi (istenmeyen geçmiş taraması)
+        for row in rows[: self.first_run_items if first else self.window]:
             parts = [x.strip().strip('"') for x in row.split(",")]
             if len(parts) < 2 or not parts[0].endswith(".json"):
                 continue
@@ -334,7 +342,12 @@ class CisaIcsCollector(Collector):
             if len(todo) >= self.max_items:
                 break
         for path, key in todo:
-            doc = http.get(f"{ICS_CSAF}/{path}", timeout=60).json()
+            try:
+                doc = http.get(f"{ICS_CSAF}/{path}", timeout=60).json()
+            except Exception as e:
+                if self.item_failed(path, e):
+                    self._done.append(key)
+                continue
             self._done.append(key)
             cves, kind, snippet = ics_statement(doc)
             if not kind or not cves:

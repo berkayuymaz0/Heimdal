@@ -44,7 +44,11 @@ class AndroidCollector(Collector):
         index = http.get(INDEX, timeout=60).content.decode("utf-8", "replace")
         n = RECENT if db.source_has_run(self._conn, self.name) else BACKFILL
         for url in bulletin_links(index, n):
-            page = http.get(url, timeout=60).content.decode("utf-8", "replace")
+            try:
+                page = http.get(url, timeout=60).content.decode("utf-8", "replace")
+            except Exception as e:
+                self.item_failed(url, e)
+                continue
             month = url.rsplit("/", 1)[-1][:7]
             for cve, snippet in parse_bulletin(page).items():
                 yield {"cve": cve, "kind": "active", "url": url, "detail": f"Android bülteni {month} — “{snippet}”"}
