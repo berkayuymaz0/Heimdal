@@ -840,9 +840,11 @@ async function openDetail(cve) {
       <button class="close" id="close" title="Kapat (Esc)">✕</button>
     </div>
     <div class="dbody">
+      ${v.record_status === "rejected" ? `<div class="warnbox">⛔ Bu CVE, CVE Program tarafından geri çekildi (REJECTED).
+        Listede, sayılarda ve bildirimlerde gösterilmez; kanıtlar kaynaklardan geldiği gibi aşağıda duruyor.</div>` : ""}
       ${v.record_status === "missing" ? `<div class="warnbox">👻 CVE Program'da bu ID için kayıt bulunamadı. Henüz yayınlanmamış (RESERVED)
         ya da kaynaktaki hatalı bir ID olabilir; haftada bir yeniden kontrol edilir. Kanıtlar kaynaklardan geldiği gibi gösterilir.</div>` : ""}
-      ${v.title ? `<p class="dtitle">${esc(v.title)}</p>` : ""}
+      ${v.title && v.record_status !== "rejected" ? `<p class="dtitle">${esc(v.title)}</p>` : ""}
       ${v.description ? `<p class="desc">${esc(v.description)}</p>` : ""}
       <div class="facts">
         <div class="fact"><small>EPSS</small><b>${pct(v.epss)}</b><div class="sub">${v.epss_pct != null ? "yüzdelik " + pct(v.epss_pct) : "&nbsp;"}</div></div>

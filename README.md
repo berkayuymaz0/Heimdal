@@ -202,7 +202,7 @@ dosyasındadır; silinirse mevcut abonelikler geçersizleşir.
    - `HEIMDAL_DATA_DIR=/data`
    - İsteğe bağlı API anahtarları: `GITHUB_TOKEN`, `VULNCHECK_API_TOKEN` vb. (arayüzdeki anahtar paneli yalnızca localhost'tan çalışır; sunucuda anahtarlar ortam değişkeniyle verilir)
    - `HEIMDAL_VAPID_SUB=mailto:<adresin>` (push bildirimleri için iletişim adresi)
-   - İsteğe bağlı Telegram grubu: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `TELEGRAM_MIN_LEVEL` (varsayılan 2 = E2 ve üstü), `TELEGRAM_TRENDING` (varsayılan 1), `TELEGRAM_HEARTBEAT_MINUTES` (varsayılan 15). Aşağıya bakın.
+   - İsteğe bağlı Telegram grubu: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `TELEGRAM_MIN_LEVEL` (varsayılan 2 = E2 ve üstü), `TELEGRAM_TRENDING` (varsayılan 1), `TELEGRAM_HEARTBEAT_MINUTES` (varsayılan 15), `TELEGRAM_DIGEST_HOUR` (varsayılan 9, `off` kapatır), `TELEGRAM_COMMANDS` (varsayılan 1). Aşağıya bakın.
 4. **Settings → Networking → Generate Domain** ile HTTPS adresi al. Push bildirimleri HTTPS gerektirir.
 
 ### 🌐 İnternetten sömürülebilirlik etiketi
@@ -222,11 +222,17 @@ Seviye yükselmeleri (varsayılan E2 ve üstü) ve gündem olayları bir Telegra
 
 **Durum mesajı:** Sistem 15 dakikada bir kendini kontrol eder ve gruba sessiz bir "✅ Heimdal aktif" mesajı yazar (telefon titremez). Tarama motoru arızası veya bayat kaynak gibi bir sorun çıkınca ve düzelince sesli mesaj gelir; her açılışta "🔄 başlatıldı" yazılır. Durum mesajları kesilirse sunucu durmuş demektir. Aralık `TELEGRAM_HEARTBEAT_MINUTES` ile değişir (0 = kapalı).
 
+**Günlük özet:** Her sabah (Türkiye saati `TELEGRAM_DIGEST_HOUR`, varsayılan 09:00) tek mesaj: son 24 saatteki yükselme sayıları, 🌐 internetten sömürülebilir E2+ zafiyetler önde olmak üzere liste, gündemdeki ilk 5 (E1+ veya 🌐) ve toplamlar. Günde bir kez gider; sunucu o saatte kapalıysa en fazla iki saat gecikmeyle gönderilir, daha geç gönderilmez. `off` kapatır.
+
+**Bot komutları:** Grupta `/cve CVE-2024-3400` (seviye, neden, erişim etiketi, risk), `/durum` (sistem durumu + son 24 saat), `/ozet` (günlük özetin şu anki hâli), `/yardim`. Bot yalnızca `TELEGRAM_CHAT_ID` grubundaki komutlara cevap verir. Komutlar `getUpdates` ile alınır; aynı token'la ikinci bir Heimdal kopyası (ör. yerel geliştirme) çalışırsa ikisi çakışır, komutlar için tek kopya açık olmalı. `TELEGRAM_COMMANDS=0` kapatır.
+
+Geri çekilmiş (REJECTED) CVE'ler listede, sayılarda, istatistiklerde ve bildirimlerde gösterilmez; doğrudan bağlantıyla açılırsa detayda uyarı görünür.
+
 1. Telegram'da **@BotFather** → `/newbot` ile bot oluştur, verdiği token'ı al.
 2. Grup oluştur, botu gruba ekle ve grupta herhangi bir mesaj yaz.
 3. Tarayıcıda `https://api.telegram.org/bot<TOKEN>/getUpdates` aç; `"chat":{"id":-100…}` değeri grup kimliğidir.
 4. `TELEGRAM_BOT_TOKEN` ve `TELEGRAM_CHAT_ID` değişkenlerini Railway'e (yerelde 🔑 paneline) gir. Panelde grup kimliğinin "Dene" düğmesi gruba deneme mesajı yollar.
-5. İsteğe bağlı: `TELEGRAM_MIN_LEVEL` (3/2/1), `TELEGRAM_TRENDING` (1/0), `TELEGRAM_HEARTBEAT_MINUTES` ve mesajlardaki bağlantılar için `HEIMDAL_PUBLIC_URL` (Railway'de boşsa Railway alan adı kullanılır).
+5. İsteğe bağlı: `TELEGRAM_MIN_LEVEL` (3/2/1), `TELEGRAM_TRENDING` (1/0), `TELEGRAM_HEARTBEAT_MINUTES`, `TELEGRAM_DIGEST_HOUR`, `TELEGRAM_COMMANDS` ve mesajlardaki bağlantılar için `HEIMDAL_PUBLIC_URL` (Railway'de boşsa Railway alan adı kullanılır).
 
 ### Herkese açık mod
 

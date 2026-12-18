@@ -28,7 +28,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from collectors import ALL
-from core import db, exposure, heartbeat, notifier, settings, telegram
+from core import db, exposure, heartbeat, notifier, settings, telegram, telegram_bot
 from core.exploitability import LEVEL_LABEL
 from core.scanner import Scanner
 
@@ -45,6 +45,7 @@ async def lifespan(_app):
     if os.environ.get("HEIMDAL_SCANNER", "1") != "0":
         scanner.start()
         heartbeat.start(health_state, scanner._stop)
+        telegram_bot.start(health_state, scanner._stop)
     yield
     scanner.stop()
 
@@ -117,15 +118,15 @@ def _since(hours: float) -> str:
 def stats():
     conn = db.connect()
     since = _since(24)
-    levels = {r[0]: r[1] for r in conn.execute("SELECT e_level, COUNT(*) FROM vulns GROUP BY e_level")}
+    levels = {r[0]: r[1] for r in conn.execute(f"SELECT e_level, COUNT(*) FROM vulns WHERE {db.NOT_REJECTED} GROUP BY e_level")}
     ev24 = {r[0]: r[1] for r in conn.execute(
         "SELECT new_level, COUNT(DISTINCT cve_id) FROM events WHERE at >= ? AND kind = 'level' GROUP BY new_level",
         (since,))}
-    trending = conn.execute("SELECT COUNT(*) FROM vulns WHERE trending_at >= ?", (_since(48),)).fetchone()[0]
+    trending = conn.execute(f"SELECT COUNT(*) FROM vulns WHERE trending_at >= ? AND {db.NOT_REJECTED}", (_since(48),)).fetchone()[0]
     poc = {r[0]: r[1] for r in conn.execute("SELECT verdict, COUNT(*) FROM poc_repos GROUP BY verdict")}
     pub24 = conn.execute(
-        "SELECT COUNT(*) FROM vulns WHERE published >= ? AND e_level >= 1", (since,)).fetchone()[0]
-    ransomware = conn.execute("SELECT COUNT(*) FROM vulns WHERE ransomware = 1").fetchone()[0]
+        f"SELECT COUNT(*) FROM vulns WHERE published >= ? AND e_level >= 1 AND {db.NOT_REJECTED}", (since,)).fetchone()[0]
+    ransomware = conn.execute(f"SELECT COUNT(*) FROM vulns WHERE ransomware = 1 AND {db.NOT_REJECTED}").fetchone()[0]
     conn.close()
     return {
         "levels": {str(k): levels.get(k, 0) for k in range(4)},
@@ -146,7 +147,7 @@ def _speed_buckets(conn, col: str) -> list[dict]:
     """Yayından ilk kanıta geçen gün sayısının dağılımı. 0-day: kanıt yayından önce."""
     expr = f"CAST(julianday({col}) - julianday(substr(published, 1, 10)) AS INTEGER)"
     rows = conn.execute(f"SELECT {expr} d FROM vulns WHERE {col} IS NOT NULL AND published IS NOT NULL"
-                        " AND COALESCE(record_status, '') != 'missing'").fetchall()
+                        " AND COALESCE(record_status, '') NOT IN ('missing', 'rejected')").fetchall()
     out = []
     for label, lo, hi in SPEED_BUCKETS:
         n = sum(1 for (d,) in rows if (lo is None or d >= lo) and (hi is None or d <= hi))
@@ -183,11 +184,12 @@ def stats_series(days: int = Query(90, ge=7, le=365)):
     try:
         ups = conn.execute(
             "SELECT substr(at, 1, 10) d, new_level, COUNT(DISTINCT cve_id) FROM events WHERE kind = 'level'"
-            " AND at >= ? GROUP BY d, new_level", (since,)).fetchall()
-        kev = conn.execute("SELECT kev_date, COUNT(*) FROM vulns WHERE kev_date >= ? GROUP BY kev_date",
+            f" AND at >= ? AND cve_id NOT IN (SELECT cve_id FROM vulns WHERE record_status = 'rejected')"
+            " GROUP BY d, new_level", (since,)).fetchall()
+        kev = conn.execute(f"SELECT kev_date, COUNT(*) FROM vulns WHERE kev_date >= ? AND {db.NOT_REJECTED} GROUP BY kev_date",
                            (since[:10],)).fetchall()
         vendor_rows = conn.execute(
-            "SELECT vendor, COUNT(*) n FROM vulns WHERE e_level = 3 AND vendor IS NOT NULL AND vendor != ''"
+            f"SELECT vendor, COUNT(*) n FROM vulns WHERE e_level = 3 AND vendor IS NOT NULL AND vendor != '' AND {db.NOT_REJECTED}"
             " GROUP BY vendor").fetchall()
         src = conn.execute(
             "SELECT source, kind, COUNT(DISTINCT cve_id) FROM evidence WHERE confidence = 'high'"
@@ -195,11 +197,11 @@ def stats_series(days: int = Query(90, ge=7, le=365)):
         # Tek başına belirleyici: o CVE'nin bu seviyedeki tek yüksek güvenli kaynağı
         sole = conn.execute(
             "SELECT source, COUNT(*) FROM (SELECT e.cve_id, MIN(e.source) source FROM evidence e"
-            " JOIN vulns v ON v.cve_id = e.cve_id AND v.e_level = 3"
+            " JOIN vulns v ON v.cve_id = e.cve_id AND v.e_level = 3 AND COALESCE(v.record_status, '') != 'rejected'"
             " WHERE e.confidence = 'high' AND e.kind = 'active' GROUP BY e.cve_id"
             " HAVING COUNT(DISTINCT e.source) = 1) GROUP BY source").fetchall()
         trending = conn.execute(
-            "SELECT cve_id, e_level, title, vendor, product, seen_24h, seen_7d FROM vulns WHERE seen_7d > 0"
+            f"SELECT cve_id, e_level, title, vendor, product, seen_24h, seen_7d FROM vulns WHERE seen_7d > 0 AND {db.NOT_REJECTED}"
             " ORDER BY seen_7d DESC, seen_24h DESC LIMIT 10").fetchall()
         speed = {"poc": _speed_buckets(conn, "first_poc_at"), "active": _speed_buckets(conn, "first_active_at")}
     finally:
@@ -275,7 +277,8 @@ def vendor_facets(q: str = "", limit: int = Query(20, ge=1, le=100)):
     """Vendor otomatik tamamlama: en çok exploitable (E1+) kaydı olan vendor'lar."""
     conn = db.connect()
     rows = conn.execute(
-        "SELECT vendor, COUNT(*) n FROM vulns WHERE vendor IS NOT NULL AND vendor != '' AND e_level >= 1"
+        f"SELECT vendor, COUNT(*) n FROM vulns WHERE vendor IS NOT NULL AND vendor != '' AND e_level >= 1 AND {db.NOT_REJECTED}"
+        " AND lower(vendor) NOT IN ('n/a', 'unknown', 'na', '-')"   # CNA'ların yer tutucuları öneri değildir
         " AND vendor LIKE ? GROUP BY lower(vendor) ORDER BY n DESC LIMIT ?", (f"%{q.strip()}%", limit)).fetchall()
     conn.close()
     return [{"vendor": r["vendor"], "count": r["n"]} for r in rows]

@@ -139,7 +139,7 @@ def _single_level(e, base: str | None) -> str:
     p = e.get("why_parts")
     if p or e.get("why"):
         was = f" · E{e['old_level']} → E{lvl}" if e.get("old_level") is not None else ""
-        out += ["", f"📈 <b>Neden yükseldi?</b>{was}"]
+        out += ["", f"📈 <b>{e.get('why_head') or 'Neden yükseldi?'}</b>{was}"]
         if p:
             detail, label = p["detail"] or "", p["label"]
             if detail.lower().startswith(label.lower()):
@@ -241,14 +241,16 @@ def trend_messages(events: list, base: str | None = None) -> list[str]:
 
 
 def send_text(text: str, token: str | None = None, chat_id: str | None = None,
-              silent: bool = False) -> tuple[bool, str]:
-    """silent: bildirim sesi/titreşim olmadan (durum mesajları için)."""
+              silent: bool = False, reply_to: int | None = None) -> tuple[bool, str]:
+    """silent: bildirim sesi/titreşim olmadan (durum mesajları için). reply_to: yanıtlanan mesaj (bot komutları)."""
     token = token or settings.get("TELEGRAM_BOT_TOKEN")
     chat_id = chat_id or settings.get("TELEGRAM_CHAT_ID")
     try:
-        r = requests.post(f"{API}/bot{token}/sendMessage", timeout=TIMEOUT, json={
-            "chat_id": chat_id, "text": text, "parse_mode": "HTML", "disable_web_page_preview": True,
-            "disable_notification": silent})
+        payload = {"chat_id": chat_id, "text": text, "parse_mode": "HTML", "disable_web_page_preview": True,
+                   "disable_notification": silent}
+        if reply_to:
+            payload["reply_parameters"] = {"message_id": reply_to, "allow_sending_without_reply": True}
+        r = requests.post(f"{API}/bot{token}/sendMessage", timeout=TIMEOUT, json=payload)
         body = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
         global last_error, last_retry_after
         last_retry_after = (body.get("parameters") or {}).get("retry_after") if r.status_code == 429 else None

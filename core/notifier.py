@@ -195,13 +195,14 @@ def dispatch(conn, now: datetime | None = None) -> dict:
     """
     events = conn.execute(
         "SELECT ev.id, ev.cve_id, ev.old_level, ev.new_level, ev.kind, ev.at, ev.source, v.title, v.vendor, v.product,"
-        " v.seen_24h, v.cvss, v.epss, v.kev_date, v.cvss_vector, v.ssvc_automatable,"
+        " v.seen_24h, v.cvss, v.epss, v.kev_date, v.cvss_vector, v.ssvc_automatable, v.record_status,"
         " EXISTS (SELECT 1 FROM evidence hx WHERE hx.cve_id = ev.cve_id AND hx.source = 'shadowserver') AS honeypot"
         " FROM events ev"
         " JOIN vulns v USING (cve_id) WHERE ev.notified = 0 ORDER BY ev.new_level DESC, ev.id").fetchall()
     cutoff = ((now or datetime.now(timezone.utc)) - timedelta(hours=STALE_HOURS)).strftime("%Y-%m-%dT%H:%M:%SZ")
     stale = [e for e in events if e["at"] < cutoff]
-    fresh = [dict(e) for e in events if e["at"] >= cutoff]
+    # Geri çekilmiş CVE'ler bildirilmez (olayları yine "bildirildi" işaretlenir, kuyrukta kalmaz)
+    fresh = [dict(e) for e in events if e["at"] >= cutoff and e["record_status"] != "rejected"]
     for e in fresh:
         e["exposure"], e["exposure_reason"] = exposure.classify(e["cvss_vector"], e["ssvc_automatable"],
                                                                 bool(e["honeypot"]))

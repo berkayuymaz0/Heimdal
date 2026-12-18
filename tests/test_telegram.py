@@ -268,3 +268,118 @@ def test_level_and_trend_same_cve_single_message(tg):
     _, sent = tg
     n = telegram.notify([ev("CVE-2026-0005", 3), {**ev("CVE-2026-0005", 3, kind="trend"), "seen_24h": 55}], mem())
     assert n == 1 and "🔥 <b>Gündemde</b> · son 24 saatte 55 bahsetme" in sent[0] and "AKTİF SÖMÜRÜ" in sent[0]
+
+
+# ---------------- Bot komutları ve günlük özet ----------------
+
+from datetime import datetime, timezone   # noqa: E402
+
+from core import telegram_bot   # noqa: E402
+
+NOW = datetime(2026, 12, 18, 6, 30, tzinfo=timezone.utc)   # TR 09:30
+
+
+def _seed(tmp_path, monkeypatch):
+    monkeypatch.setattr(db, "DB_PATH", tmp_path / "t.db")
+    conn = db.connect()
+    rows = [("CVE-2026-0001", 3, "AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H", "ok"),
+            ("CVE-2026-0002", 2, "AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H", "ok"),
+            ("CVE-2026-0003", 3, "AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H", "rejected")]
+    for cve, lvl, vec, status in rows:
+        db.ensure_vuln(conn, cve)
+        conn.execute("UPDATE vulns SET e_level=?, cvss_vector=?, record_status=?, vendor='Acme', product='Gate',"
+                     " title='T' WHERE cve_id=?", (lvl, vec, status, cve))
+        conn.execute("INSERT INTO events(cve_id, old_level, new_level, at, kind, notified) VALUES (?,?,?,?,'level',1)",
+                     (cve, 0, lvl, "2026-12-18T05:00:00Z"))
+    db.add_evidence(conn, "CVE-2026-0001", "cisa_kev", "active", "https://x", "KEV'e eklendi", confidence="high")
+    conn.commit()
+    return conn
+
+
+def test_parse_command():
+    assert telegram_bot.parse_command("/cve@HeimdalBot cve-2024-3400") == ("cve", "cve-2024-3400")
+    assert telegram_bot.parse_command("/durum") == ("durum", "")
+    assert telegram_bot.parse_command("merhaba /cve") is None
+
+
+def test_cve_reply(tg, tmp_path, monkeypatch):
+    conn = _seed(tmp_path, monkeypatch)
+    t = telegram_bot.cve_reply(conn, "cve-2026-0001", None)
+    assert "AKTİF SÖMÜRÜ" in t and "Neden bu seviyede?" in t and "CISA KEV" in t and "İNTERNETTEN" in t
+    assert "kayıt yok" in telegram_bot.cve_reply(conn, "CVE-2099-0001", None)
+    assert "REJECTED" in telegram_bot.cve_reply(conn, "CVE-2026-0003", None)
+    assert "Kullanım" in telegram_bot.cve_reply(conn, "", None)
+
+
+def test_handle_only_own_chat_and_replies(tg, tmp_path, monkeypatch):
+    vals, _ = tg
+    conn = _seed(tmp_path, monkeypatch)
+    calls = []
+    monkeypatch.setattr(telegram, "send_text", lambda text, **kw: (calls.append((text, kw)), (True, "ok"))[1])
+    msg = lambda chat, text: {"update_id": 1, "message": {"message_id": 77, "chat": {"id": chat}, "text": text}}
+    assert not telegram_bot.handle(conn, msg(-555, "/cve CVE-2026-0001"), dict)        # başka sohbet
+    assert not telegram_bot.handle(conn, msg(int(vals["TELEGRAM_CHAT_ID"]), "/bilinmeyen"), dict)
+    assert telegram_bot.handle(conn, msg(int(vals["TELEGRAM_CHAT_ID"]), "/cve CVE-2026-0001"), dict)
+    assert len(calls) == 1 and calls[0][1]["reply_to"] == 77
+
+
+def test_poll_skips_old_then_advances_offset(tg, tmp_path, monkeypatch):
+    conn = _seed(tmp_path, monkeypatch)
+    vals, sent = tg
+    batches = [{"result": [{"update_id": 40}]},                                 # ilk açılış: eski mesaj atlanır
+               {"result": [{"update_id": 41, "message": {"message_id": 1, "chat": {"id": int(vals["TELEGRAM_CHAT_ID"])},
+                                                          "text": "/yardim"}}]}]
+    monkeypatch.setattr(telegram_bot, "_api", lambda method, http_timeout, /, **p: batches.pop(0))
+    telegram_bot.poll_once(conn, dict)
+    assert telegram_bot._state(conn, "offset") == "41" and sent == []
+    telegram_bot.poll_once(conn, dict)
+    assert telegram_bot._state(conn, "offset") == "42" and "Heimdal komutları" in sent[0]
+
+
+def test_digest_content_excludes_rejected(tg, tmp_path, monkeypatch):
+    conn = _seed(tmp_path, monkeypatch)
+    t = telegram_bot.compose_digest(conn, NOW, "https://h")
+    assert "Günlük özet" in t and "CVE-2026-0001" in t and "CVE-2026-0002" in t and "CVE-2026-0003" not in t
+    assert t.index("İnternetten") < t.index("CVE-2026-0001") < t.index("Diğer E2+") < t.index("CVE-2026-0002")
+    assert "🔴 1 aktif sömürü · 🟠 1 silahlanmış" in t
+
+
+def test_digest_schedule(tg, tmp_path, monkeypatch):
+    vals, sent = tg
+    conn = _seed(tmp_path, monkeypatch)
+    monkeypatch.setattr(telegram, "flush", lambda c, now=None: 0)
+    early = datetime(2026, 12, 18, 5, 0, tzinfo=timezone.utc)                  # TR 08:00
+    late = datetime(2026, 12, 18, 9, 0, tzinfo=timezone.utc)                   # TR 12:00
+    assert not telegram_bot.maybe_send_digest(conn, early)
+    assert not telegram_bot.maybe_send_digest(conn, late)
+    assert telegram_bot.maybe_send_digest(conn, NOW)
+    assert not telegram_bot.maybe_send_digest(conn, NOW)                       # aynı gün ikinci kez yok
+    assert conn.execute("SELECT COUNT(*) FROM telegram_outbox").fetchone()[0] == 1
+    vals["TELEGRAM_DIGEST_HOUR"] = "off"
+    conn.execute("DELETE FROM feed_items WHERE source='telegram'")
+    assert not telegram_bot.maybe_send_digest(conn, NOW)
+
+
+def test_send_text_reply_parameters(monkeypatch):
+    got = {}
+
+    class R:
+        ok, status_code, headers = True, 200, {"content-type": "application/json"}
+        json = staticmethod(lambda: {"ok": True})
+    monkeypatch.setattr(telegram.requests, "post", lambda url, timeout, json: (got.update(json), R())[1])
+    assert telegram.send_text("x", token="t", chat_id="-1", reply_to=5)[0]
+    assert got["reply_parameters"]["message_id"] == 5
+
+
+def test_rejected_not_dispatched_or_counted(tg, tmp_path, monkeypatch):
+    _, sent = tg
+    conn = _seed(tmp_path, monkeypatch)
+    conn.execute("UPDATE events SET notified=0, at=?", (db.now(),))
+    conn.execute("DELETE FROM events WHERE cve_id != 'CVE-2026-0003'")
+    conn.commit()
+    notifier.dispatch(conn)
+    assert sent == [] and conn.execute("SELECT notified FROM events").fetchone()[0] == 1
+    from fastapi.testclient import TestClient
+    from api.app import app
+    levels = TestClient(app).get("/api/stats").json()["levels"]
+    assert levels["3"] == 1 and levels["2"] == 1

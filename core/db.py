@@ -10,6 +10,9 @@ log = logging.getLogger("heimdal")
 DATA_DIR = Path(os.environ.get("HEIMDAL_DATA_DIR") or Path(__file__).resolve().parent.parent / "data")
 DB_PATH = DATA_DIR / "heimdal.db"
 
+# Geri çekilmiş (REJECTED) CVE'ler sayılara, önerilere ve bildirimlere girmez
+NOT_REJECTED = "COALESCE(record_status, '') != 'rejected'"
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS vulns (
     cve_id TEXT PRIMARY KEY,
