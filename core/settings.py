@@ -57,7 +57,22 @@ SPECS = {
         "secret": False,
         "help": "Gruba gönderilecek en düşük seviye: 3 = yalnız E3 (aktif sömürü), 2 = E2 ve üstü, 1 = E1 ve üstü.",
         "pattern": r"^[123]$",
-        "default": "3",
+        "default": "2",
+    },
+    "TELEGRAM_TRENDING": {
+        "label": "Telegram gündem bildirimi",
+        "secret": False,
+        "help": "1 = sosyal medyada son 24 saatte ani artış gösteren (gündemdeki) zafiyetleri de gruba gönder, 0 = gönderme.",
+        "pattern": r"^[01]$",
+        "default": "1",
+    },
+    "TELEGRAM_HEARTBEAT_MINUTES": {
+        "label": "Telegram durum mesajı aralığı (dk)",
+        "secret": False,
+        "help": "Sistem bu aralıkla kendini kontrol eder ve gruba sessiz bir 'aktif' mesajı yazar; sorun çıkınca ve "
+                "düzelince sesli mesaj gönderir. Mesajların kesilmesi sistemin durduğunu gösterir. 0 = kapalı.",
+        "pattern": r"^(0|[5-9]|[1-9]\d{1,3})$",
+        "default": "15",
     },
     "HEIMDAL_PUBLIC_URL": {
         "label": "Sitenin genel adresi",

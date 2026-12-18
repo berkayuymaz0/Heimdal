@@ -3,9 +3,11 @@
 Ayarlar (API anahtarları paneli veya ortam değişkeni):
   TELEGRAM_BOT_TOKEN   @BotFather'dan alınan bot token'ı
   TELEGRAM_CHAT_ID     grup/kanal kimliği (ör. -1001234567890) veya @kanaladi
-  TELEGRAM_MIN_LEVEL   bildirilecek en düşük seviye (3: yalnız E3, 2: E2+, 1: E1+); varsayılan 3
-Web Push ile aynı olaylar gider (notifier.dispatch çağırır): seviye yükselmesi; düşüş, geri yükselme ve
-gündem olayları gitmez. Gönderim hatası taramayı durdurmaz, yalnızca günlüğe yazılır.
+  TELEGRAM_MIN_LEVEL   bildirilecek en düşük seviye (3: yalnız E3, 2: E2+, 1: E1+); varsayılan 2
+  TELEGRAM_TRENDING    gündem (sosyal medyada ani artış) olaylarını da gönder (1/0); varsayılan 1
+  TELEGRAM_HEARTBEAT_MINUTES  durum mesajı aralığı (core/heartbeat.py); varsayılan 15, 0 kapalı
+Web Push ile aynı taze olaylar gider (notifier.dispatch çağırır): seviye yükselmesi ve gündem; düşüş, geri
+yükselme ve eski kanıtla yükselme gitmez. Gönderim hatası taramayı durdurmaz, yalnızca günlüğe yazılır.
 """
 import html
 import logging
@@ -29,9 +31,13 @@ def configured() -> bool:
 
 def min_level() -> int:
     try:
-        return min(3, max(1, int(settings.get("TELEGRAM_MIN_LEVEL") or 3)))
+        return min(3, max(1, int(settings.get("TELEGRAM_MIN_LEVEL") or 2)))
     except ValueError:
-        return 3
+        return 2
+
+
+def trending_enabled() -> bool:
+    return (settings.get("TELEGRAM_TRENDING") or "1").strip() != "0"
 
 
 def site_url() -> str | None:
@@ -54,7 +60,8 @@ def messages(events: list, base: str | None = None) -> list[str]:
         out = []
         for e in events:
             prod = " · ".join(x for x in (e["vendor"], e["product"]) if x)
-            lines = [f"🚨 <b>E{e['new_level']} {html.escape(LEVEL_LABEL[e['new_level']])}</b>: {_cve_link(e['cve_id'], base)}"]
+            icon = "🚨" if e["new_level"] >= 3 else "🟠" if e["new_level"] == 2 else "🟡"
+            lines = [f"{icon} <b>E{e['new_level']} {html.escape(LEVEL_LABEL[e['new_level']])}</b>: {_cve_link(e['cve_id'], base)}"]
             if prod:
                 lines.append(html.escape(prod))
             if e["title"]:
@@ -68,12 +75,35 @@ def messages(events: list, base: str | None = None) -> list[str]:
     return [f"🚨 <b>{len(events)} zafiyetin seviyesi yükseldi</b> (en yüksek E{top})\n{ids}{more}{tail}"]
 
 
-def send_text(text: str, token: str | None = None, chat_id: str | None = None) -> tuple[bool, str]:
+def trend_messages(events: list, base: str | None = None) -> list[str]:
+    """Gündem olayları: sosyal medyada son 24 saatte ani artış."""
+    if not events:
+        return []
+    if len(events) <= MAX_SINGLE:
+        out = []
+        for e in events:
+            prod = " · ".join(x for x in (e["vendor"], e["product"]) if x)
+            lines = [f"🔥 <b>Gündemde</b>: {_cve_link(e['cve_id'], base)} · 24 saatte {e.get('seen_24h') or '?'} bahsetme",
+                     f"E{e['new_level']} {html.escape(LEVEL_LABEL[e['new_level']])}" + (f" · {html.escape(prod)}" if prod else "")]
+            if e["title"]:
+                lines.append(html.escape(e["title"][:300]))
+            out.append("\n".join(lines))
+        return out
+    ids = ", ".join(_cve_link(e["cve_id"], base) for e in events[:SUMMARY_IDS])
+    more = f" … (+{len(events) - SUMMARY_IDS})" if len(events) > SUMMARY_IDS else ""
+    tail = f'\n<a href="{html.escape(base)}/?preset=trending">Gündemi gör</a>' if base else ""
+    return [f"🔥 <b>{len(events)} zafiyet gündemde</b>\n{ids}{more}{tail}"]
+
+
+def send_text(text: str, token: str | None = None, chat_id: str | None = None,
+              silent: bool = False) -> tuple[bool, str]:
+    """silent: bildirim sesi/titreşim olmadan (durum mesajları için)."""
     token = token or settings.get("TELEGRAM_BOT_TOKEN")
     chat_id = chat_id or settings.get("TELEGRAM_CHAT_ID")
     try:
         r = requests.post(f"{API}/bot{token}/sendMessage", timeout=TIMEOUT, json={
-            "chat_id": chat_id, "text": text, "parse_mode": "HTML", "disable_web_page_preview": True})
+            "chat_id": chat_id, "text": text, "parse_mode": "HTML", "disable_web_page_preview": True,
+            "disable_notification": silent})
         body = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
         if r.ok and body.get("ok"):
             return True, "gönderildi"
@@ -83,16 +113,21 @@ def send_text(text: str, token: str | None = None, chat_id: str | None = None) -
 
 
 def notify(events: list) -> int:
-    """Taze seviye olaylarını gruba gönderir; gönderilen mesaj sayısını döner."""
+    """Taze seviye ve gündem olaylarını gruba gönderir; gönderilen mesaj sayısını döner."""
     if not configured():
         return 0
-    lvl, seen, mine = min_level(), set(), []
+    lvl, trends = min_level(), trending_enabled()
+    seen, seen_t, mine, trending = set(), set(), [], []
     for e in events:
         if e["kind"] == "level" and e["new_level"] >= lvl and e["cve_id"] not in seen:
             seen.add(e["cve_id"])
             mine.append(e)
+        elif e["kind"] == "trend" and trends and e["cve_id"] not in seen_t:
+            seen_t.add(e["cve_id"])
+            trending.append(e)
+    base = site_url()
     sent = 0
-    for text in messages(mine, site_url()):
+    for text in messages(mine, base) + trend_messages(trending, base):
         ok, why = send_text(text)
         if not ok:
             # Token'ı içeren URL günlüğe yazılmaz; yalnızca Telegram'ın açıklaması

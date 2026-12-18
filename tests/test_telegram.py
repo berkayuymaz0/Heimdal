@@ -19,7 +19,8 @@ def tg(monkeypatch):
 
 
 def test_threshold_dedupe_and_kinds(tg):
-    _, sent = tg
+    vals, sent = tg
+    vals.update(TELEGRAM_MIN_LEVEL="3", TELEGRAM_TRENDING="0")
     n = telegram.notify([ev("CVE-2026-0001", 3), ev("CVE-2026-0001", 3), ev("CVE-2026-0002", 2),
                          ev("CVE-2026-0003", 3, kind="trend"), ev("CVE-2026-0004", 3, kind="drop")])
     assert n == 1 and "CVE-2026-0001" in sent[0] and "E3" in sent[0]
@@ -54,3 +55,53 @@ def test_dispatch_sends_without_push_subscribers(tg, tmp_path, monkeypatch):
     r = notifier.dispatch(conn)
     assert r["telegram"] == 1 and "CVE-2026-0009" in sent[0]
     assert notifier.dispatch(conn)["telegram"] == 0          # ikinci kez gitmez
+
+
+def test_default_level_is_e2_and_trends_sent(tg):
+    _, sent = tg
+    n = telegram.notify([ev("CVE-2026-0001", 2), ev("CVE-2026-0002", 1),
+                         {**ev("CVE-2026-0003", 1, kind="trend"), "seen_24h": 40}])
+    assert n == 2 and "E2" in sent[0] and "Gündemde" in sent[1] and "40 bahsetme" in sent[1]
+
+
+def test_trends_can_be_disabled(tg):
+    vals, sent = tg
+    vals["TELEGRAM_TRENDING"] = "0"
+    assert telegram.notify([{**ev("CVE-2026-0003", 1, kind="trend"), "seen_24h": 40}]) == 0
+
+
+# ---------------- Durum mesajı ----------------
+
+def test_heartbeat_compose_transitions():
+    from core import heartbeat
+    ok = {"ok": True, "problems": [], "warnings": [], "last_finished": None}
+    bad = {"ok": False, "problems": ["tarama iş parçacığı durmuş"], "warnings": ["CISA KEV 26 saattir güncellenemedi"]}
+    counts = {"ok": 29, "disabled": 2}
+    text, silent, prev = heartbeat.compose(ok, counts, None)
+    assert text.startswith("✅ Heimdal aktif") and silent and "29 çalışıyor" in text
+    text, silent, prev = heartbeat.compose(bad, counts, prev)
+    assert "sorun var" in text and not silent and "26 saattir" in text          # yeni sorun: sesli
+    text, silent, prev = heartbeat.compose(bad, counts, prev)
+    assert "sürüyor" in text and silent                                          # aynı sorun: sessiz hatırlatma
+    text, silent, prev = heartbeat.compose(ok, counts, prev)
+    assert "giderildi" in text and not silent                                    # düzeldi: sesli
+
+
+def test_heartbeat_loop_sends(tg, monkeypatch, tmp_path):
+    import threading
+    from core import heartbeat
+    _, sent = tg
+    monkeypatch.setattr(db, "DB_PATH", tmp_path / "t.db")
+    monkeypatch.setattr(heartbeat, "interval_minutes", lambda: 15)
+    stop = threading.Event()
+    calls = []
+
+    def health():
+        calls.append(1)
+        if len(calls) >= 2:
+            stop.set()
+        return {"ok": True, "problems": [], "warnings": [], "last_finished": None}
+    waits = iter([False, False, True])
+    monkeypatch.setattr(stop, "wait", lambda s: next(waits) or stop.is_set())
+    heartbeat.loop(health, stop, first_wait=0)
+    assert sent[0].startswith("🔄") and sent[1].startswith("✅ Heimdal aktif")

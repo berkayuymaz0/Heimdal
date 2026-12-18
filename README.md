@@ -202,18 +202,20 @@ dosyasındadır; silinirse mevcut abonelikler geçersizleşir.
    - `HEIMDAL_DATA_DIR=/data`
    - İsteğe bağlı API anahtarları: `GITHUB_TOKEN`, `VULNCHECK_API_TOKEN` vb. (arayüzdeki anahtar paneli yalnızca localhost'tan çalışır; sunucuda anahtarlar ortam değişkeniyle verilir)
    - `HEIMDAL_VAPID_SUB=mailto:<adresin>` (push bildirimleri için iletişim adresi)
-   - İsteğe bağlı Telegram grubu: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `TELEGRAM_MIN_LEVEL` (varsayılan 3 = yalnız E3). Aşağıya bakın.
+   - İsteğe bağlı Telegram grubu: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `TELEGRAM_MIN_LEVEL` (varsayılan 2 = E2 ve üstü), `TELEGRAM_TRENDING` (varsayılan 1), `TELEGRAM_HEARTBEAT_MINUTES` (varsayılan 15). Aşağıya bakın.
 4. **Settings → Networking → Generate Domain** ile HTTPS adresi al. Push bildirimleri HTTPS gerektirir.
 
 ### Telegram grubu
 
-Web Push'a giden seviye yükselmeleri bir Telegram grubuna da gönderilebilir (düşüşler, geri yükselmeler ve gündem olayları gönderilmez; 5'ten fazla olay tek özet mesaj olur).
+Seviye yükselmeleri (varsayılan E2 ve üstü) ve gündem olayları bir Telegram grubuna da gönderilebilir. Düşüşler, geri yükselmeler ve eski tarihli kanıtla yükselmeler gönderilmez; 5'ten fazla olay tek özet mesaj olur.
+
+**Durum mesajı:** Sistem 15 dakikada bir kendini kontrol eder ve gruba sessiz bir "✅ Heimdal aktif" mesajı yazar (telefon titremez). Tarama motoru arızası veya bayat kaynak gibi bir sorun çıkınca ve düzelince sesli mesaj gelir; her açılışta "🔄 başlatıldı" yazılır. Durum mesajları kesilirse sunucu durmuş demektir. Aralık `TELEGRAM_HEARTBEAT_MINUTES` ile değişir (0 = kapalı).
 
 1. Telegram'da **@BotFather** → `/newbot` ile bot oluştur, verdiği token'ı al.
 2. Grup oluştur, botu gruba ekle ve grupta herhangi bir mesaj yaz.
 3. Tarayıcıda `https://api.telegram.org/bot<TOKEN>/getUpdates` aç; `"chat":{"id":-100…}` değeri grup kimliğidir.
 4. `TELEGRAM_BOT_TOKEN` ve `TELEGRAM_CHAT_ID` değişkenlerini Railway'e (yerelde 🔑 paneline) gir. Panelde grup kimliğinin "Dene" düğmesi gruba deneme mesajı yollar.
-5. İsteğe bağlı: `TELEGRAM_MIN_LEVEL` (3/2/1) ve mesajlardaki bağlantılar için `HEIMDAL_PUBLIC_URL` (Railway'de boşsa Railway alan adı kullanılır).
+5. İsteğe bağlı: `TELEGRAM_MIN_LEVEL` (3/2/1), `TELEGRAM_TRENDING` (1/0), `TELEGRAM_HEARTBEAT_MINUTES` ve mesajlardaki bağlantılar için `HEIMDAL_PUBLIC_URL` (Railway'de boşsa Railway alan adı kullanılır).
 
 ### Herkese açık mod
 

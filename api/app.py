@@ -27,7 +27,7 @@ from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from collectors import ALL
-from core import db, notifier, settings, telegram
+from core import db, heartbeat, notifier, settings, telegram
 from core.exploitability import LEVEL_LABEL
 from core.scanner import Scanner
 
@@ -43,6 +43,7 @@ scanner = Scanner(ALL)
 async def lifespan(_app):
     if os.environ.get("HEIMDAL_SCANNER", "1") != "0":
         scanner.start()
+        heartbeat.start(health_state, scanner._stop)
     yield
     scanner.stop()
 
@@ -382,14 +383,13 @@ def _last_backup_info() -> dict | None:
             "mb": round(st.st_size / 1e6, 1)}
 
 
-@app.get("/api/health")
-def health():
-    """Sağlık: API ve veritabanı yanıt veriyor mu, tarama motoru çalışıyor mu. Sorun varsa 503."""
+def health_state() -> dict:
+    """Sağlık durumu (/api/health ve Telegram durum mesajı ortak kullanır). problems: gerçek arıza; warnings: bayat kaynak."""
     problems = []
     try:
         last_ok = _last_ok_from_db()
     except Exception as e:
-        return JSONResponse({"ok": False, "problems": [f"veritabanı: {type(e).__name__}"]}, 503)
+        return {"ok": False, "problems": [f"veritabanı: {type(e).__name__}"], "warnings": []}
     engine = os.environ.get("HEIMDAL_SCANNER", "1") != "0"
     if engine:
         _, problems = scanner.health()
@@ -412,7 +412,14 @@ def health():
             "running_minutes": round(scanner.running_seconds() / 60, 1), "last_finished": st["last_finished"] or last_ok,
             "consecutive_failures": st["consecutive_failures"], "last_error": st["last_error"],
             "last_backup": _last_backup_info(), "backup_error": scanner.backup_error}
-    return JSONResponse(body, 200 if not problems else 503)
+    return body
+
+
+@app.get("/api/health")
+def health():
+    """Sağlık: API ve veritabanı yanıt veriyor mu, tarama motoru çalışıyor mu. Sorun varsa 503."""
+    body = health_state()
+    return JSONResponse(body, 200 if body["ok"] else 503)
 
 
 def scan_now():
