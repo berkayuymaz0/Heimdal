@@ -280,6 +280,57 @@
     .tablewrap { overflow-x: auto; }
     #vulnTable th { position: static; }
   }
+  /* ---- telefon ---- */
+  @media (max-width: 600px) {
+    .filtercard { scroll-margin-top: 12px; }   /* başlık mobilde yapışkan değil */
+    header { position: static; gap: 8px; padding: 10px 12px; }
+    .toolbar { margin-left: 0; width: 100%; flex-wrap: wrap; gap: 4px; }
+    .toolbar .sep { display: none; }
+    .toolbar .navlink, .toolbar button { padding: 0 8px; font-size: 12.5px; }
+    main { padding: 12px 10px 40px; }
+    details.panel { padding: 0 12px 12px; }
+    .ptable { display: block; overflow-x: auto; white-space: nowrap; }
+    .keyrow input { min-width: 0; }
+    .stats-main, .stats-sub { gap: 8px; }
+    .stats-sub { margin-top: 8px; }
+    .stat { padding: 12px; }
+    .stat b { font-size: 24px; }
+    .stat .k, .stat .d, .stat.mini .t { white-space: normal; }
+    .stat.mini { padding: 10px; gap: 10px; }
+    .stat.mini .ic { width: 32px; height: 32px; font-size: 15px; }
+    .filtercard { padding: 12px 12px 4px; }
+    .presets .hint { margin-left: 0; width: 100%; }
+    #q, #vendor { flex: 1 1 100%; width: auto; min-width: 0; }
+    .chips { width: 100%; }
+    .chips button { flex: 1; justify-content: center; gap: 4px; padding: 0 4px; }
+    .chips button small { font-size: 11px; }
+    .fgroup { flex: 1 1 100%; }
+    .fgroup select { flex: 1; min-width: 0; }
+    /* açılır menüler ekran dışına taşmasın: filtre alanının tüm genişliğinde açılır */
+    .filters { position: relative; }
+    details.dd { position: static; }
+    details.dd > div { left: 0; right: 0; min-width: 0; max-height: 60vh; }
+    details.dd label { white-space: normal; }
+    #sort { width: 100%; }
+    /* tablo -> kart: 1. satır seviye · CVE · EPSS, 2. satır başlık/ürün */
+    #vulnTable thead { display: none; }
+    #vulnTable, #vulnTable tbody { display: block; }
+    #vulnTable tbody tr { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 10px; align-items: center;
+      padding: 10px 12px; border-bottom: 1px solid var(--line); box-shadow: inset 3px 0 0 var(--c, transparent); }
+    #vulnTable td { padding: 0; border: 0; }
+    #vulnTable tbody tr td:first-child { box-shadow: none; }
+    #vulnTable td.title { grid-column: 1 / -1; grid-row: 2; max-width: none; margin-top: 6px; }
+    #vulnTable td:nth-child(5) { grid-column: 3; grid-row: 1; font-size: 12.5px; }
+    #vulnTable td:nth-child(5)::before { content: "EPSS "; color: var(--muted); font-size: 11px; }
+    #vulnTable td.empty { display: block; grid-column: 1 / -1; padding: 40px 12px !important; }
+    .title .sub { max-width: none; }
+    .meter { margin-top: 4px; }
+    .pager { padding: 10px; }
+    .dhead { padding: 12px 14px; }
+    .dbody { padding: 14px 14px 32px; }
+    dl { grid-template-columns: 1fr; gap: 0 0; } dd { margin-bottom: 8px; }
+    #toast { left: 10px; right: 10px; bottom: 10px; max-width: none; }
+  }
 </style>
 </head>
 <body>

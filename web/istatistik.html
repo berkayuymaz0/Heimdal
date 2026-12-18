@@ -65,6 +65,10 @@
   #tip b { font-variant-numeric: tabular-nums; }
   .empty { color: var(--muted); padding: 24px 0; text-align: center; }
   #err { display: none; border: 1px solid var(--e3); color: var(--e3); border-radius: 8px; padding: 10px 14px; margin-bottom: 16px; }
+  @media (max-width: 600px) {
+    header { padding: 10px 12px; } main { padding: 16px 10px 60px; } .card { padding: 14px 12px; }
+    .seg button { padding: 6px 10px; } #tip { max-width: calc(100vw - 20px); }
+  }
   @media (max-width: 860px) { .grid, .tiles { grid-template-columns: minmax(0, 1fr); } ol.trend li { grid-template-columns: 24px 44px minmax(0, 1fr) 70px; } ol.trend .t { display: none; } }
 </style>
 </head>
@@ -166,9 +170,10 @@ function showTip(e, html) {
   let x = e.clientX + 14, y = e.clientY - h - 10;
   if (x + w > innerWidth - 8) x = e.clientX - w - 14;
   if (y < 8) y = e.clientY + 16;
-  tip.style.left = x + "px"; tip.style.top = y + "px";
+  tip.style.left = Math.max(8, x) + "px"; tip.style.top = y + "px";
 }
 const hideTip = () => { tip.style.display = "none"; };
+addEventListener("scroll", hideTip, { passive: true });   // dokunmatikte mouseleave gelmez
 
 function el(tag, attrs = {}, parent) {
   const n = document.createElementNS(NS, tag);
@@ -252,9 +257,10 @@ function hBars(host, items, opts) {
 // ---- histogram (kategorik kovalar) ----
 function histogram(host, title, buckets, color, unit) {
   host.innerHTML = `<div class="sub" style="margin-bottom:4px"><b style="color:var(--text)">${esc(title)}</b> · ${fmt(buckets.reduce((s, b) => s + b.count, 0))} CVE</div>`;
-  const W = host.clientWidth || 500, H = 120, axisH = 18, top = 14;
-  const svg = el("svg", { class: "chart", viewBox: `0 0 ${W} ${H + axisH}`, role: "img", "aria-label": title }, host);
+  const W = host.clientWidth || 500, H = 120, top = 14;
   const max = Math.max(1, ...buckets.map(b => b.count)), step = W / buckets.length, bw = step - 8;
+  const wrap = step < 90, axisH = wrap ? 32 : 18;   // dar ekranda kova etiketleri iki satır
+  const svg = el("svg", { class: "chart", viewBox: `0 0 ${W} ${H + axisH}`, role: "img", "aria-label": title }, host);
   el("line", { x1: 0, x2: W, y1: H + .5, y2: H + .5, stroke: "var(--line)" }, svg);
   const total = buckets.reduce((s, b) => s + b.count, 0) || 1;
   buckets.forEach((b, i) => {
@@ -262,7 +268,13 @@ function histogram(host, title, buckets, color, unit) {
     const g = el("g", { class: "row" }, svg);
     if (b.count) el("path", { class: "mark", d: barPath(x, H - Math.max(h, 2), bw, Math.max(h, 2), true), fill: color }, g);
     const v = el("text", { x: x + bw / 2, y: H - Math.max(h, 2) - 4, "text-anchor": "middle", class: "v" }, g); v.textContent = fmt(b.count);
-    const l = el("text", { x: x + bw / 2, y: H + 14, "text-anchor": "middle" }, g); l.textContent = b.label;
+    const l = el("text", { x: x + bw / 2, y: H + 14, "text-anchor": "middle" }, g);
+    const sp = b.label.indexOf(" ");
+    if (wrap && sp > 0) {
+      [b.label.slice(0, sp), b.label.slice(sp + 1)].forEach((part, k) => {
+        const ts = el("tspan", { x: x + bw / 2, dy: k ? 13 : 0 }, l); ts.textContent = part;
+      });
+    } else l.textContent = b.label;
     const hit = el("rect", { class: "hit", x: i * step, y: 0, width: step, height: H + axisH }, g);
     hit.addEventListener("mousemove", e => showTip(e, `${esc(unit)} ${esc(b.label)}<br><b>${fmt(b.count)}</b> CVE (%${Math.round(b.count / total * 100)})`));
     hit.addEventListener("mouseleave", hideTip);
@@ -275,9 +287,12 @@ function sourceGrid(host, rows) {
   if (!rows.length) { host.innerHTML = '<div class="empty">Henüz veri yok</div>'; return; }
   const cols = [["active", "Aktif sömürü (E3)", "var(--e3)"], ["weaponized", "Silah (E2)", "var(--e2)"],
                 ["poc", "PoC (E1)", "var(--e1)"], ["sole_active", "Tek kaynak (E3)", "var(--e3)"]];
-  const W = host.clientWidth || 1000, labelW = 170, rowH = 22, headH = 22, gapX = 18;
+  // dar ekranda matris sıkışmasın: en az 640 px çizilir, kart içinde yatay kaydırılır
+  const fit = host.clientWidth || 1000, W = Math.max(fit, 640), labelW = W < 760 ? 160 : 170, rowH = 22, headH = 22, gapX = 18;
+  host.style.overflowX = W > fit ? "auto" : "";
   const colW = (W - labelW - gapX * (cols.length - 1)) / cols.length, H = headH + rows.length * rowH;
   const svg = el("svg", { class: "chart", viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "Kaynak katkısı" }, host);
+  if (W > fit) svg.style.width = W + "px";
   cols.forEach(([k, title], ci) => {
     const t = el("text", { x: labelW + ci * (colW + gapX), y: 12, class: "v", "font-weight": 600 }, svg); t.textContent = title;
   });
