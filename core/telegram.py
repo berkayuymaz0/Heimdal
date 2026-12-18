@@ -86,7 +86,14 @@ def _esc(s) -> str:
 
 
 def _product(e, limit: int | None = None) -> str:
-    s = " · ".join(x for x in (e.get("vendor"), e.get("product")) if x and x.lower() != "n/a")
+    """"Vendor · Ürün"; biri diğerinin başıysa yalnızca ürün ("Red Hat · Red Hat Enterprise Linux" ->
+    "Red Hat Enterprise Linux", "open5gs · open5gs" -> "open5gs", "PHP Group · PHP" -> "PHP")."""
+    vendor, product = (x if x and x.strip().lower() != "n/a" else None for x in (e.get("vendor"), e.get("product")))
+    if vendor and product and product.lower().startswith(vendor.lower()):
+        vendor = None
+    elif vendor and product and vendor.lower().startswith(product.lower()):
+        vendor = None                            # "PHP Group · PHP" -> "PHP" (ürün asıl bilgi)
+    s = " · ".join(x for x in (vendor, product) if x)
     return s if not limit or len(s) <= limit else s[:limit - 1] + "…"
 
 
@@ -133,12 +140,17 @@ def _open_link(cve: str, base: str | None) -> str | None:
     return f'🔗 <a href="{_esc(base)}/?cve={cve}">Heimdal\'da aç</a>' if base else None
 
 
+EXPOSURE_TEXT = {exposure.OPEN: "🌐 <b>İnternetten sömürülebilir</b>",
+                 exposure.ACCOUNT: "🌐🔑 <b>İnternetten, hesapla sömürülebilir</b>"}
+
+
 def _exposure_lines(e) -> list[str]:
-    """🌐 etiketi ve kısa nedeni (internetten sömürülebilirlik); etiket yoksa boş."""
+    """Tek satır 🌐 etiketi; gerekçe yalnızca gözlem temelliyse (honeypot) kısa ek olarak. Etiket yoksa boş."""
     t = e.get("exposure")
     if not t:
         return []
-    return [f"🌐 <b>{exposure.LABEL[t]}</b>", f"<i>{_esc(e.get('exposure_reason') or '')}</i>"]
+    seen = " · <i>honeypot'ta görüldü</i>" if e.get("exposure_reason") == exposure.R_HONEYPOT else ""
+    return [EXPOSURE_TEXT[t] + seen]
 
 
 def _single_level(e, base: str | None) -> str:
@@ -157,9 +169,15 @@ def _single_level(e, base: str | None) -> str:
         out += ["", f"📈 <b>{e.get('why_head') or 'Neden yükseldi?'}</b>{was}"]
         if p:
             detail, label = p["detail"] or "", p["label"]
+            short = label.split(" (")[0]          # "CISA SSVC (CVE kaydı)" -> "CISA SSVC"
             if detail.lower().startswith(label.lower()):
                 # "VulnCheck KEV (2026-12-17)": kaynak adı açıklamanın başında, tek satır yeterli
                 body = f"<b>{_esc(label)}</b>{_esc(detail[len(label):])}"
+            elif detail.lower().startswith(short.split()[-1].lower() + " "):
+                # "SSVC Exploitation: poc": kaynak adı açıklamada tekrar ediyor
+                body = f"<b>{_esc(short)}</b> — {_esc(detail.split(' ', 1)[1])}"
+            elif detail and len(detail) <= 60:
+                body = f"<b>{_esc(short)}</b> — {_esc(detail)}"
             else:
                 body = f"<b>{_esc(label)}</b>" + (f"\n{_esc(detail)}" if detail else "")
             out.append(f"<blockquote>{body}</blockquote>")
@@ -180,17 +198,17 @@ def _legend(events: list) -> list[str]:
         return []
     parts = []
     if exposure.OPEN in tags:
-        parts.append("🌐 internetten, giriş gerektirmeden sömürülebilir")
+        parts.append("🌐 internetten, girişsiz")
     if exposure.ACCOUNT in tags:
-        parts.append("🌐🔑 internetten, sıradan bir hesapla")
+        parts.append("🌐🔑 internetten, hesapla")
     return ["", "<i>" + " · ".join(parts) + "</i>"]
 
 
 def _why_source(e) -> str:
+    """Kısa kaynak adı: "CISA SSVC (CVE kaydı)" -> "CISA SSVC"."""
     p = e.get("why_parts")
-    if p:
-        return p["label"]
-    return (e.get("why") or "").split(":")[0].split(" (+")[0]
+    s = p["label"] if p else (e.get("why") or "").split(":")[0].split(" (+")[0]
+    return s.split(" (")[0].strip()
 
 
 def messages(events: list, base: str | None = None) -> list[str]:
@@ -206,9 +224,15 @@ def messages(events: list, base: str | None = None) -> list[str]:
         group = [e for e in events if e["new_level"] == lvl]
         if not group or shown >= SUMMARY_IDS:
             continue
-        out += ["", f"{LEVEL_ICON[lvl]} <b>E{lvl} · {_esc(LEVEL_LABEL[lvl])}</b> ({len(group)})"]
+        # En sık kaynak grup başlığına bir kez yazılır; satırlarda yalnızca ondan farklı olanlar görünür
+        srcs = [_why_source(e) for e in group]
+        top = max(set(srcs), key=srcs.count) if srcs else ""
+        common = top if top and srcs.count(top) * 2 > len(srcs) else None
+        head = "" if not common else f" · <i>{_esc(common)}</i>" if srcs.count(top) == len(srcs) else f" · <i>çoğu {_esc(common)}</i>"
+        out += ["", f"{LEVEL_ICON[lvl]} <b>E{lvl} · {_esc(LEVEL_LABEL[lvl])}</b> ({len(group)}){head}"]
         for e in group[:SUMMARY_IDS - shown]:
             src = _why_source(e)
+            src = None if src == common else src
             line = (f"• {_lead(e)}{_cve_link(e['cve_id'], base)}"
                     + (f" {exposure.SHORT[e['exposure']]}" if e.get("exposure") else "")
                     + (" 🔥" if e.get("trend_merged") else ""))
@@ -242,8 +266,8 @@ def trend_messages(events: list, base: str | None = None) -> list[str]:
     for e in events[:SUMMARY_IDS]:
         lines.append(f"• {_lead(e)}{_cve_link(e['cve_id'], base)}"
                      + (f" {exposure.SHORT[e['exposure']]}" if e.get("exposure") else "")
-                     + f" {LEVEL_ICON[e['new_level']]} E{e['new_level']}"
-                     f" · {_esc(e.get('seen_24h') or '?')} bahsetme")
+                     + (f" {LEVEL_ICON[e['new_level']]} E{e['new_level']}" if e["new_level"] else "")
+                     + f" · {_esc(e.get('seen_24h') or '?')} bahsetme")
     if len(events) > SUMMARY_IDS:
         lines.append(f"… ve {len(events) - SUMMARY_IDS} zafiyet daha")
     lines += _legend(events[:SUMMARY_IDS])

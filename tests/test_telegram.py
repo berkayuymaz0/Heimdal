@@ -145,11 +145,12 @@ def test_reason_in_messages(tmp_path, monkeypatch):
     msg = telegram.messages([{**ev(cve, 3), "old_level": 2, "why": why, "why_parts": parts, "cvss": 9.8,
                               "epss": 0.87, "kev_date": "2026-12-17"}])[0]
     assert "📈 <b>Neden yükseldi?</b> · E2 → E3" in msg
-    assert "<blockquote><b>CISA KEV</b>\nKEV&#x27;e eklendi 2026-12-17</blockquote>" in msg
+    assert "<blockquote><b>CISA KEV</b> — KEV&#x27;e eklendi 2026-12-17</blockquote>" in msg
     assert "➕ 1 kaynak daha doğruluyor" in msg
     assert "📊 CVSS <b>9.8</b> (kritik) · EPSS <b>%87</b> · CISA KEV&#x27;de" in msg or "CISA KEV'de" in msg
     many = telegram.messages([{**ev(f"CVE-2026-{i:04d}", 3), "why": "CISA KEV: x (+1 kaynak daha)"} for i in range(1, 8)])[0]
-    assert "• <b>V · P</b> — <b>CVE-2026-0006</b> · <i>CISA KEV</i>" in many      # ürün satırın başında
+    assert "• <b>V · P</b> — <b>CVE-2026-0006</b>\n" in many                       # ürün satırın başında
+    assert "(7) · <i>CISA KEV</i>" in many                                          # ortak kaynak başlıkta bir kez
 
 
 def test_dispatch_attaches_reason(tg, tmp_path, monkeypatch):
@@ -172,14 +173,14 @@ def test_exposure_tag_in_messages():
     acc_e = {**ev("CVE-2026-0002", 2), "exposure": "account", "exposure_reason": exposure.R_ACCOUNT}
     plain = ev("CVE-2026-0003", 2)
     m = telegram.messages([open_e])[0]
-    assert "🌐 <b>İNTERNETTEN SÖMÜRÜLEBİLİR</b>" in m and "giriş gerektirmez" in m
-    assert "HESAP GEREKİR" in telegram.messages([acc_e])[0]
+    assert "🌐 <b>İnternetten sömürülebilir</b>" in m and "giriş gerektirmez" not in m   # gerekçe satırı yok
+    assert "İnternetten, hesapla sömürülebilir" in telegram.messages([acc_e])[0]
     assert "🌐" not in telegram.messages([plain])[0]
     summary = telegram.messages([open_e, acc_e] + [ev(f"CVE-2026-01{i:02d}", 2) for i in range(5)])[0]
     assert "<b>CVE-2026-0001</b> 🌐\n" in summary and "<b>CVE-2026-0002</b> 🌐🔑" in summary
-    assert "🌐 internetten, giriş gerektirmeden sömürülebilir · 🌐🔑 internetten, sıradan bir hesapla" in summary
+    assert "🌐 internetten, girişsiz · 🌐🔑 internetten, hesapla" in summary
     trend = telegram.trend_messages([{**open_e, "kind": "trend", "seen_24h": 9}])[0]
-    assert "İNTERNETTEN SÖMÜRÜLEBİLİR" in trend
+    assert "İnternetten sömürülebilir" in trend
 
 
 def test_dispatch_adds_exposure_and_push_prefix(tg, tmp_path, monkeypatch):
@@ -198,7 +199,7 @@ def test_dispatch_adds_exposure_and_push_prefix(tg, tmp_path, monkeypatch):
     monkeypatch.setattr(notifier, "_vapid", lambda: None)
     monkeypatch.setattr(notifier, "_push", lambda s, p: (pushed.append(p), (True, None))[1])
     notifier.dispatch(conn)
-    assert "İNTERNETTEN SÖMÜRÜLEBİLİR" in sent[0]
+    assert "İnternetten sömürülebilir" in sent[0]
     assert pushed[0]["title"].startswith("🌐 E3")
 
 
@@ -305,7 +306,7 @@ def test_parse_command():
 def test_cve_reply(tg, tmp_path, monkeypatch):
     conn = _seed(tmp_path, monkeypatch)
     t = telegram_bot.cve_reply(conn, "cve-2026-0001", None)
-    assert "AKTİF SÖMÜRÜ" in t and "Neden bu seviyede?" in t and "CISA KEV" in t and "İNTERNETTEN" in t
+    assert "AKTİF SÖMÜRÜ" in t and "Neden bu seviyede?" in t and "CISA KEV" in t and "İnternetten sömürülebilir" in t
     assert "kayıt yok" in telegram_bot.cve_reply(conn, "CVE-2099-0001", None)
     assert "REJECTED" in telegram_bot.cve_reply(conn, "CVE-2026-0003", None)
     assert "Kullanım" in telegram_bot.cve_reply(conn, "", None)
@@ -445,3 +446,42 @@ def test_vendor_reply(tg, tmp_path, monkeypatch):
     later = datetime(2027, 3, 1, tzinfo=timezone.utc)                              # 30 gün geçti
     old = telegram_bot.vendor_reply(conn, "acme", None, later)
     assert "yükselme yok" in old and "En son aktif sömürülenler" in old and "CVE-2026-0001" in old
+
+
+
+def test_compact_format_rules():
+    base = {"cve_id": "CVE-2026-0010", "new_level": 1, "kind": "level"}
+    # Erişim tek satır; gerekçe yalnızca honeypot gözleminde
+    from core import exposure
+    lines = telegram._single_level({**base, "exposure": "open", "exposure_reason": "ağ üzerinden · giriş gerektirmez"}, None)
+    assert "giriş gerektirmez" not in lines and "🌐 <b>İnternetten sömürülebilir</b>" in lines
+    hp = telegram._single_level({**base, "exposure": "open", "exposure_reason": exposure.R_HONEYPOT}, None)
+    assert "honeypot'ta görüldü" in hp
+    acc = telegram._single_level({**base, "exposure": "account", "exposure_reason": "x"}, None)
+    assert "🌐🔑 <b>İnternetten, hesapla sömürülebilir</b>" in acc
+    # Ürün adında tekrar eden vendor atılır
+    assert telegram._product({"vendor": "Red Hat", "product": "Red Hat Enterprise Linux 10"}) == "Red Hat Enterprise Linux 10"
+    assert telegram._product({"vendor": "open5gs", "product": "open5gs"}) == "open5gs"
+    assert telegram._product({"vendor": "Microsoft", "product": "Windows 10"}) == "Microsoft · Windows 10"
+    # Kısa neden tek satır, kaynak adındaki tekrar atılır
+    ssvc = telegram._single_level({**base, "why_parts": {"label": "CISA SSVC (CVE kaydı)",
+                                                         "detail": "SSVC Exploitation: poc", "more": 0}}, None)
+    assert "<blockquote><b>CISA SSVC</b> — Exploitation: poc</blockquote>" in ssvc
+
+
+def test_summary_common_source_in_header():
+    mk = lambda i, src: {"cve_id": f"CVE-2026-1{i:03d}", "new_level": 1, "kind": "level",
+                         "why_parts": {"label": src, "detail": "", "more": 0}}
+    same = telegram.messages([mk(i, "CISA SSVC (CVE kaydı)") for i in range(7)])[0]
+    assert "(7) · <i>CISA SSVC</i>" in same and same.count("CISA SSVC") == 1
+    mostly = telegram.messages([mk(i, "PoC-in-GitHub" if i == 0 else "CISA SSVC (CVE kaydı)") for i in range(7)])[0]
+    assert "(7) · <i>çoğu CISA SSVC</i>" in mostly and mostly.count("CISA SSVC") == 1
+    assert mostly.count("<i>PoC-in-GitHub</i>") == 1 and "(CVE kaydı)" not in mostly
+    split = telegram.messages([mk(i, ["A", "B", "C"][i % 3]) for i in range(7)])[0]
+    assert "(7)\n" in split and split.count("<i>A</i>") == 3
+    assert telegram._product({"vendor": "PHP Group", "product": "PHP"}) == "PHP"
+
+
+def test_help_command_name():
+    names = [c for c, _ in telegram_bot.COMMANDS]
+    assert "help" in names and "yardim" not in names and "/help" in telegram_bot.HELP

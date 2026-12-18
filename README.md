@@ -224,7 +224,7 @@ Seviye yükselmeleri (varsayılan E2 ve üstü) ve gündem olayları bir Telegra
 
 **Günlük özet:** Her sabah (Türkiye saati `TELEGRAM_DIGEST_HOUR`, varsayılan 09:00) tek mesaj: son 24 saatteki yükselme sayıları, 🌐 internetten sömürülebilir E2+ zafiyetler önde olmak üzere liste, gündemdeki ilk 5 (E1+ veya 🌐) ve toplamlar. Günde bir kez gider; sunucu o saatte kapalıysa en fazla iki saat gecikmeyle gönderilir, daha geç gönderilmez. `off` kapatır.
 
-**Bot komutları:** Grupta `/cve CVE-2024-3400` (seviye, neden, erişim etiketi, risk), `/vendor fortinet` (üretici veya ürün adıyla son 30 günde E2+'ya yükselenler, 🌐 önde, ve toplamlar), `/durum` (sistem durumu + son 24 saat), `/ozet` (günlük özetin şu anki hâli), `/yardim`. Bot yalnızca `TELEGRAM_CHAT_ID` grubundaki komutlara cevap verir. Komutlar `getUpdates` ile alınır; aynı token'la ikinci bir Heimdal kopyası (ör. yerel geliştirme) çalışırsa ikisi çakışır, komutlar için tek kopya açık olmalı. `TELEGRAM_COMMANDS=0` kapatır.
+**Bot komutları:** Grupta `/cve CVE-2024-3400` (seviye, neden, erişim etiketi, risk), `/vendor fortinet` (üretici veya ürün adıyla son 30 günde E2+'ya yükselenler, 🌐 önde, ve toplamlar), `/durum` (sistem durumu + son 24 saat), `/ozet` (günlük özetin şu anki hâli), `/help` (komut listesi). Bot yalnızca `TELEGRAM_CHAT_ID` grubundaki komutlara cevap verir. Komutlar `getUpdates` ile alınır; aynı token'la ikinci bir Heimdal kopyası (ör. yerel geliştirme) çalışırsa ikisi çakışır, komutlar için tek kopya açık olmalı. `TELEGRAM_COMMANDS=0` kapatır.
 
 Geri çekilmiş (REJECTED) CVE'ler listede, sayılarda, istatistiklerde ve bildirimlerde gösterilmez; doğrudan bağlantıyla açılırsa detayda uyarı görünür.
 

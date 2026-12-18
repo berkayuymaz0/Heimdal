@@ -4,7 +4,7 @@ Komutlar (yalnızca TELEGRAM_CHAT_ID grubundan; bot herkese açık olsa da başk
   /cve CVE-2024-3400  kaydın seviyesi, nedeni, erişim etiketi ve risk satırı
   /durum              sistem durumu (heartbeat ile aynı) + son 24 saatteki yükselmeler
   /ozet               günlük özetin şu anki hâli
-  /yardim             komut listesi
+  /help               komut listesi (/yardim da çalışır)
 Komutlar getUpdates uzun yoklamasıyla alınır (webhook/ek ayar gerekmez); TELEGRAM_COMMANDS=0 kapatır.
 
 Günlük özet: her gün TELEGRAM_DIGEST_HOUR (Türkiye saati, varsayılan 9) ile iki saat sonrası arasında bir kez
@@ -29,13 +29,13 @@ DIGEST_WINDOW_HOURS = 2    # saatinde açık değilse bu kadar geç gönderilebi
 CVE_RE = re.compile(r"CVE-\d{4}-\d{4,}", re.I)
 COMMANDS = [("cve", "CVE sorgula: /cve CVE-2024-3400"), ("vendor", "Üretici/ürün: /vendor fortinet"),
             ("durum", "Sistem durumu ve son 24 saat"),
-            ("ozet", "Günlük özetin şu anki hâli"), ("yardim", "Komut listesi")]
+            ("ozet", "Günlük özetin şu anki hâli"), ("help", "Komut listesi")]
 HELP = ("🤖 <b>Heimdal komutları</b>\n"
         "/cve CVE-2024-3400 — seviye, neden ve erişim bilgisi\n"
         "/vendor fortinet — üretici veya ürünün son 30 gündeki E2+ zafiyetleri\n"
         "/durum — sistem durumu ve son 24 saatteki yükselmeler\n"
         "/ozet — günlük özetin şu anki hâli\n"
-        "/yardim — bu liste")
+        "/help — bu liste")
 _esc = telegram._esc
 
 
@@ -308,7 +308,7 @@ def handle(conn, update: dict, health_fn) -> bool:
         text = status_reply(conn, health_fn)
     elif name == "ozet":
         text = compose_digest(conn, base=base)
-    elif name in ("yardim", "help", "start"):
+    elif name in ("help", "yardim", "start"):     # /yardim eski ad, çalışmaya devam eder
         text = HELP
     else:
         return False                     # bilinmeyen komut: grup sohbetini kirletmemek için sessiz
