@@ -107,10 +107,11 @@ def _payloads(events: list) -> list[dict]:
     if len(events) <= MAX_SINGLE:
         out = []
         for e in events:
-            prod = " · ".join(x for x in (e["vendor"], e["product"]) if x)
+            prod = " · ".join(x for x in (e["vendor"], e["product"]) if x and x.lower() != "n/a")
             out.append({
                 "title": f"E{e['new_level']} {LEVEL_LABEL[e['new_level']]}: {e['cve_id']}",
-                "body": f"{prod}\n{e['title'] or ''}".strip()[:240],
+                "body": "\n".join(x for x in (prod, ("Neden: " + e["why"]) if e.get("why") else "", e["title"] or "")
+                                  if x)[:240],
                 "tag": e["cve_id"], "url": f"/?cve={e['cve_id']}", "timestamp": _epoch_ms(e["at"]),
             })
         return out
@@ -128,7 +129,7 @@ def _trend_payloads(events: list) -> list[dict]:
         return [{
             "title": f"🔥 Gündemde: {e['cve_id']} (24 saatte {e['seen_24h']} bahsetme)",
             "body": (f"E{e['new_level']} {LEVEL_LABEL[e['new_level']]} · "
-                     + " · ".join(x for x in (e["vendor"], e["product"]) if x) + f"\n{e['title'] or ''}").strip()[:240],
+                     + " · ".join(x for x in (e["vendor"], e["product"]) if x and x.lower() != "n/a") + f"\n{e['title'] or ''}").strip()[:240],
             "tag": f"trend-{e['cve_id']}", "url": f"/?cve={e['cve_id']}", "timestamp": _epoch_ms(e["at"]),
         } for e in events]
     return [{
@@ -139,6 +140,40 @@ def _trend_payloads(events: list) -> list[dict]:
     }]
 
 
+EXTRA_LABELS = {"cisa_ssvc": "CISA SSVC (CVE kaydı)", "cna_exploits": "CNA exploit beyanı (CVE kaydı)",
+                "shadowserver": "Shadowserver honeypot"}
+
+
+def source_label(source: str | None) -> str:
+    from collectors import ALL   # geç içe aktarma: collectors core'u kullanır
+    labels = {c.name: c.label for c in ALL}
+    return labels.get(source or "") or EXTRA_LABELS.get(source or "") or (source or "?")
+
+
+def reason(conn, cve: str, level: int, trigger: str | None = None, at: str | None = None) -> str | None:
+    """Yükselmenin kısa nedeni: bu seviyeyi sağlayan yüksek güvenli kanıtlardan en yenisi (olayı tetikleyen
+    kaynağınki öncelikli), ör. "CISA KEV: KEV'e eklendi 2026-12-17 (+2 kaynak daha)"."""
+    from core.exploitability import KIND_LEVEL
+    kinds = [k for k, lvl in KIND_LEVEL.items() if lvl == level]
+    if not kinds:
+        return None
+    rows = conn.execute(
+        f"SELECT source, detail, first_seen FROM evidence WHERE cve_id = ? AND confidence = 'high'"
+        f" AND kind IN ({','.join('?' * len(kinds))}) AND (? IS NULL OR first_seen <= ?)"
+        f" ORDER BY (source = ?) DESC, first_seen DESC", (cve, *kinds, at, at, trigger or "")).fetchall()
+    if not rows:
+        return None
+    top = rows[0]
+    detail = " ".join((top["detail"] or "").split())
+    if len(detail) > 160:
+        detail = detail[:157] + "…"
+    others = len({r["source"] for r in rows}) - 1
+    label = source_label(top["source"])
+    # Açıklama zaten kaynak adıyla başlıyorsa tekrar etme ("VulnCheck KEV: VulnCheck KEV (…)")
+    text = detail if detail.lower().startswith(label.lower()) else label + (f": {detail}" if detail else "")
+    return text + (f" (+{others} kaynak daha)" if others > 0 else "")
+
+
 def dispatch(conn, now: datetime | None = None) -> dict:
     """Bildirilmemiş olayları abonelere gönderir ve olayları bildirildi olarak işaretler.
 
@@ -146,11 +181,18 @@ def dispatch(conn, now: datetime | None = None) -> dict:
     kind='trend': sosyal medyada ani artış, yalnızca notify_trending=1 abonelere.
     """
     events = conn.execute(
-        "SELECT ev.id, ev.cve_id, ev.new_level, ev.kind, ev.at, v.title, v.vendor, v.product, v.seen_24h FROM events ev"
+        "SELECT ev.id, ev.cve_id, ev.old_level, ev.new_level, ev.kind, ev.at, ev.source, v.title, v.vendor, v.product,"
+        " v.seen_24h FROM events ev"
         " JOIN vulns v USING (cve_id) WHERE ev.notified = 0 ORDER BY ev.new_level DESC, ev.id").fetchall()
     cutoff = ((now or datetime.now(timezone.utc)) - timedelta(hours=STALE_HOURS)).strftime("%Y-%m-%dT%H:%M:%SZ")
     stale = [e for e in events if e["at"] < cutoff]
-    fresh = [e for e in events if e["at"] >= cutoff]
+    fresh = [dict(e) for e in events if e["at"] >= cutoff]
+    for e in fresh:
+        if e["kind"] == "level":
+            try:
+                e["why"] = reason(conn, e["cve_id"], e["new_level"], e["source"], e["at"])
+            except Exception:
+                e["why"] = None
     subs = conn.execute("SELECT * FROM push_subscriptions").fetchall()
     # Önce "bildirildi" işaretlenir: gönderim yarıda kesilirse aynı bildirim ikinci kez gitmez (en fazla bir kez)
     if events:

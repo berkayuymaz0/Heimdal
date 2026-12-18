@@ -75,17 +75,24 @@ def messages(events: list, base: str | None = None) -> list[str]:
     if len(events) <= MAX_SINGLE:
         out = []
         for e in events:
-            prod = " · ".join(x for x in (e["vendor"], e["product"]) if x)
+            prod = " · ".join(x for x in (e["vendor"], e["product"]) if x and x.lower() != "n/a")
             icon = "🚨" if e["new_level"] >= 3 else "🟠" if e["new_level"] == 2 else "🟡"
             lines = [f"{icon} <b>E{e['new_level']} {html.escape(LEVEL_LABEL[e['new_level']])}</b>: {_cve_link(e['cve_id'], base)}"]
             if prod:
                 lines.append(html.escape(prod))
             if e["title"]:
                 lines.append(html.escape(e["title"][:300]))
+            if e.get("why"):
+                was = f"E{e['old_level']} → E{e['new_level']}" if e.get("old_level") is not None else ""
+                lines.append(f"<i>Neden{' (' + was + ')' if was else ''}:</i> {html.escape(e['why'])}")
             out.append("\n".join(lines))
         return out
     top = max(e["new_level"] for e in events)
-    ids = ", ".join(_cve_link(e["cve_id"], base) for e in events[:SUMMARY_IDS])
+    # Özet: her CVE yanında seviyesi ve tetikleyen kaynak, ör. "CVE-… E3 (CISA KEV)"
+    ids = "\n".join(
+        f"• {_cve_link(e['cve_id'], base)} E{e['new_level']}"
+        + (f" ({html.escape(e['why'].split(':')[0].split(' (+')[0])})" if e.get("why") else "")
+        for e in events[:SUMMARY_IDS])
     more = f" … (+{len(events) - SUMMARY_IDS})" if len(events) > SUMMARY_IDS else ""
     tail = f'\n<a href="{html.escape(base)}/?preset=urgent">Tümünü gör</a>' if base else ""
     return [f"🚨 <b>{len(events)} zafiyetin seviyesi yükseldi</b> (en yüksek E{top})\n{ids}{more}{tail}"]
@@ -98,7 +105,7 @@ def trend_messages(events: list, base: str | None = None) -> list[str]:
     if len(events) <= MAX_SINGLE:
         out = []
         for e in events:
-            prod = " · ".join(x for x in (e["vendor"], e["product"]) if x)
+            prod = " · ".join(x for x in (e["vendor"], e["product"]) if x and x.lower() != "n/a")
             lines = [f"🔥 <b>Gündemde</b>: {_cve_link(e['cve_id'], base)} · 24 saatte {e.get('seen_24h') or '?'} bahsetme",
                      f"E{e['new_level']} {html.escape(LEVEL_LABEL[e['new_level']])}" + (f" · {html.escape(prod)}" if prod else "")]
             if e["title"]:

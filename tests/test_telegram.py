@@ -116,3 +116,32 @@ def test_env_values_trimmed(monkeypatch):
 def test_chat_hint_missing_minus():
     assert "-1005977353027" in telegram.chat_hint("Bad Request: chat not found", "1005977353027")
     assert "getUpdates" in telegram.chat_hint("Bad Request: chat not found", "-1001")
+
+
+def test_reason_in_messages(tmp_path, monkeypatch):
+    from core.exploitability import recompute
+    monkeypatch.setattr(db, "DB_PATH", tmp_path / "t.db")
+    conn = db.connect()
+    cve = "CVE-2015-8103"
+    db.add_evidence(conn, cve, "metasploit", "weaponized", "https://msf/x", "exploit: Jenkins CLI RMI (rank excellent)")
+    recompute(conn, {cve}, emit_events=False)
+    db.add_evidence(conn, cve, "vulncheck_kev", "active", "https://vc/x", "VulnCheck KEV (2026-12-17)")
+    db.add_evidence(conn, cve, "cisa_kev", "active", "https://kev/x", "KEV'e eklendi 2026-12-17")
+    why = notifier.reason(conn, cve, 3, trigger="cisa_kev")
+    assert why == "CISA KEV: KEV'e eklendi 2026-12-17 (+1 kaynak daha)"
+    msg = telegram.messages([{**ev(cve, 3), "old_level": 2, "why": why}])[0]
+    assert "Neden (E2 → E3):" in msg and "KEV&#x27;e eklendi" in msg
+    many = telegram.messages([{**ev(f"CVE-2026-{i:04d}", 3), "why": "CISA KEV: x (+1 kaynak daha)"} for i in range(1, 8)])[0]
+    assert "E3 (CISA KEV)" in many
+
+
+def test_dispatch_attaches_reason(tg, tmp_path, monkeypatch):
+    from core.exploitability import recompute
+    _, sent = tg
+    monkeypatch.setattr(db, "DB_PATH", tmp_path / "t.db")
+    conn = db.connect()
+    cve = "CVE-2026-0077"
+    db.add_evidence(conn, cve, "nuclei", "weaponized", "https://n/x", "Nuclei şablonu: X RCE (critical)")
+    recompute(conn, {cve}, source="nuclei")
+    notifier.dispatch(conn)
+    assert "Neden (E0 → E2):</i> Nuclei şablonu: X RCE (critical)" in sent[0]
