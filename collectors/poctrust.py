@@ -141,11 +141,15 @@ class PocTrustCollector(Collector):
 
 
 def apply_verdict(conn, root: str, verdict: str) -> set[str]:
-    """Şüpheli/kaldırılmış depoya dayanan kanıtları düşük güvene çeker (seviyeyi yükseltmez)."""
+    """Şüpheli/kaldırılmış depoya dayanan PoC kanıtlarını düşük güvene çeker (seviyeyi yükseltmez).
+
+    Yalnızca kind='poc': CIRCL'de bir PoC deposunu "exploited" diye işaretleyen bildirimler (kind='active')
+    sınıflandırmada bilerek düşük güvenlidir; depo güvenilir bulundu diye sömürü kanıtına dönüşmemeli
+    (CVE-2024-9264 yanlış E3 bildirimi)."""
     conf = "low" if verdict in (poctrust.SUPHELI, poctrust.KALDIRILMIS) else "high"
     ph = ",".join("?" * len(POC_SOURCES))
     like = root.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "/tree/%"
-    where = f"source IN ({ph}) AND (url = ? OR url LIKE ? ESCAPE '\\')"
+    where = f"source IN ({ph}) AND kind = 'poc' AND (url = ? OR url LIKE ? ESCAPE '\\')"
     args = [*POC_SOURCES, root, like]
     cves = {r[0] for r in conn.execute(f"SELECT cve_id FROM evidence WHERE {where} AND confidence != ?",
                                        [*args, conf])}

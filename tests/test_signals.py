@@ -186,3 +186,36 @@ def test_established_repo_binaries_are_info_only():
     # köklü depoda da gizlenmiş kod güçlü sinyaldir
     v, _, _ = poctrust.analyze(meta, OWNER, tree, {"poc.py": "exec(base64.b64decode(x))"}, "CVE-2026-1111", now=NOW)
     assert v == poctrust.SUPHELI
+
+
+def test_apply_verdict_never_promotes_circl_exploited_report(tmp_path, monkeypatch):
+    """CVE-2024-9264: PoC deposunu "exploited" diye işaretleyen CIRCL bildirimi, depo güvenilir bulununca
+    yüksek güvenli sömürü kanıtına dönüşüp yanlış E3 üretmemeli."""
+    from core.exploitability import recompute
+    monkeypatch.setattr(db, "DB_PATH", tmp_path / "t.db")
+    conn = db.connect()
+    cve, repo = "CVE-2024-9264", "https://github.com/nollium/CVE-2024-9264"
+    db.add_evidence(conn, cve, "metasploit", "weaponized", "https://msf/x")
+    db.add_evidence(conn, cve, "circl", "active", repo, "Sömürü bildirimi: github.com", confidence="low")
+    db.add_evidence(conn, cve, "poc_github", "poc", repo, confidence="low")
+    apply_verdict(conn, repo, poctrust.GUVENILIR)
+    recompute(conn, {cve})
+    rows = dict(conn.execute("SELECT source, confidence FROM evidence WHERE cve_id=? AND url=?", (cve, repo)).fetchall())
+    assert rows == {"circl": "low", "poc_github": "high"}
+    assert conn.execute("SELECT e_level FROM vulns WHERE cve_id=?", (cve,)).fetchone()[0] == 2
+
+
+def test_repair_promoted_circl_reports(tmp_path, monkeypatch):
+    from core.exploitability import recompute
+    monkeypatch.setattr(db, "DB_PATH", tmp_path / "t.db")
+    conn = db.connect()
+    cve = "CVE-2024-9264"
+    db.add_evidence(conn, cve, "metasploit", "weaponized", "https://msf/x")
+    db.add_evidence(conn, cve, "circl", "active", "https://github.com/a/b", "Sömürü bildirimi: github.com")
+    db.add_evidence(conn, "CVE-2024-0001", "circl", "active", "https://vulnerability.circl.lu/known-exploited-vulnerabilities-catalog/x",
+                    "KEV kataloğu: CISA (CIRCL)")
+    recompute(conn, {cve, "CVE-2024-0001"}, emit_events=False)
+    db._fix_promoted_circl_reports(conn)                  # açılışta (init) çalışan onarım
+    assert conn.execute("SELECT e_level FROM vulns WHERE cve_id=?", (cve,)).fetchone()[0] == 2
+    assert conn.execute("SELECT e_level FROM vulns WHERE cve_id='CVE-2024-0001'").fetchone()[0] == 3   # KEV dokunulmaz
+    assert [tuple(r) for r in conn.execute("SELECT kind, notified FROM events WHERE cve_id=?", (cve,))] == [("drop", 1)]

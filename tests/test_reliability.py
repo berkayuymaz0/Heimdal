@@ -121,3 +121,36 @@ def test_lower_level_rise_after_higher_still_suppressed(conn, monkeypatch):
     recompute(conn, {cve})
     db.add_evidence(conn, cve, "poc_github", "poc", "u2")
     assert recompute(conn, {cve}) == 0 and _events(conn)[-1][0] == "restore"
+
+
+# ---------------- Bildirim tazeliği ----------------
+
+def test_old_cve_fresh_news_is_notified(conn):
+    """2015 tarihli CVE bugün KEV'e eklendi: yeni gelişme, bildirilir."""
+    from core import db as _db
+    cve = "CVE-2015-8103"
+    _db.add_evidence(conn, cve, "metasploit", "weaponized", "https://msf/x")
+    recompute(conn, {cve}, emit_events=False)
+    _db.add_evidence(conn, cve, "cisa_kev", "active", "https://kev/x", source_date=_db.now())
+    assert recompute(conn, {cve}, source="cisa_kev") == 1
+    assert _events(conn) == [("level", 2, 3, 0)]
+
+
+def test_late_old_evidence_not_notified(conn):
+    """2024 tarihli sömürü bildirimi bugün (geç) bulundu: seviye yükselir, bildirim gitmez (CVE-2024-9264)."""
+    from core import db as _db
+    cve = "CVE-2024-9264"
+    _db.add_evidence(conn, cve, "metasploit", "weaponized", "https://msf/x")
+    recompute(conn, {cve}, emit_events=False)
+    _db.add_evidence(conn, cve, "circl", "active", "https://x/y", source_date="2024-10-17")
+    assert recompute(conn, {cve}, source="circl") == 0
+    assert _events(conn) == [("late", 2, 3, 1)]
+    assert conn.execute("SELECT e_level, last_change FROM vulns WHERE cve_id=?", (cve,)).fetchone()[:] == (3, None)
+
+
+def test_undated_new_evidence_is_fresh(conn):
+    """Tarih vermeyen kaynak (Metasploit): Heimdal'ın ilk gördüğü an esas alınır, yeni modül bildirilir."""
+    from core import db as _db
+    cve = "CVE-2026-0050"
+    _db.add_evidence(conn, cve, "metasploit", "weaponized", "https://msf/y")
+    assert recompute(conn, {cve}, source="metasploit") == 1

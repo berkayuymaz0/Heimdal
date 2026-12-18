@@ -131,6 +131,24 @@ CREATE TABLE IF NOT EXISTS source_state (
 """
 
 
+def _fix_promoted_circl_reports(conn) -> None:
+    """Onarım: eski sürümde PoC güven analizi, güvenilir bulduğu bir depoyu "exploited" diye işaretleyen CIRCL
+    bildirimlerini de yüksek güvene çekiyordu; PoC deposu böylece aktif sömürü kanıtı sayılıp yanlış E3 üretti.
+    Bu bildirimler her zaman düşük güvenlidir; seviyeler yeniden hesaplanır (düşüş izi kalır, bildirim gitmez). Etkilenen yoksa iş yapmaz."""
+    if "evidence" not in {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}:
+        return
+    where = "source = 'circl' AND kind = 'active' AND confidence = 'high' AND detail LIKE 'Sömürü bildirimi:%'"
+    cves = {r[0] for r in conn.execute(f"SELECT cve_id FROM evidence WHERE {where}")}
+    if not cves:
+        return
+    conn.execute(f"UPDATE evidence SET confidence = 'low' WHERE {where}")
+    from core.exploitability import recompute, refresh_speed
+    # Güven yalnızca düştüğü için yalnızca 'drop' olayı oluşur (notified=1): bildirim gitmez, zaman çizelgesinde görünür
+    recompute(conn, cves, emit_events=True, source="circl")
+    refresh_speed(conn, cves)
+    log.info("CIRCL sömürü bildirimi güveni düzeltildi: %d CVE", len(cves))
+
+
 def _drop_backlog_events(conn) -> None:
     """Tek seferlik temizlik: eski sürümde cvelist, birikmiş listeden ilk kez okuduğu eski kayıtlardaki SSVC
     değerini yeni yükselme sayıp olay (ve bildirim) üretiyordu. Yükselmeye yol açan tek kanıt o turda eklenen
@@ -210,6 +228,7 @@ def _migrate(conn: sqlite3.Connection) -> None:
         refresh_speed(conn)
     if "events.source" in added and "updated" in {r[1] for r in conn.execute("PRAGMA table_info(vulns)")}:
         _drop_backlog_events(conn)
+    _fix_promoted_circl_reports(conn)
     conn.execute("CREATE INDEX IF NOT EXISTS ix_vulns_last_change ON vulns(e_level, last_change)")
     conn.execute("CREATE INDEX IF NOT EXISTS ix_vulns_last_change2 ON vulns(last_change)")
     conn.execute("CREATE INDEX IF NOT EXISTS ix_vulns_trending ON vulns(trending_at)")

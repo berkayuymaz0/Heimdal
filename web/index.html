@@ -815,6 +815,7 @@ async function openDetail(cve) {
       const by = e.source ? ` · ${SRC[e.source] || e.source}` : "";
       if (e.kind === "trend") return ["🔥 Gündeme girdi", e.at, "up"];
       if (e.kind === "drop") return [`Seviye düştü: E${e.old_level} → E${e.new_level}${by} (kanıt kaldırıldı veya güveni düşürüldü)`, e.at, "down"];
+      if (e.kind === "late") return [`Seviye E${e.old_level} → E${e.new_level}${by} (tetikleyen kanıt 30 günden eski tarihli; yeni bir gelişme olmadığı için bildirilmedi)`, e.at, "up"];
       if (e.kind === "restore") return [`Seviye geri yükseldi: E${e.old_level} → E${e.new_level}${by} (son 14 günde zaten bildirildiği için tekrar bildirilmedi)`, e.at, "up"];
       return [`Seviye E${e.old_level} → E${e.new_level}${by}`, e.at, "up"];
     }),
