@@ -35,6 +35,37 @@ SPECS = {
         "pattern": r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
         "url": "https://nvd.nist.gov/developers/request-an-api-key",
     },
+    "TELEGRAM_BOT_TOKEN": {
+        "label": "Telegram bot token",
+        "secret": True,
+        "help": "Bildirimleri bir Telegram grubuna/kanalına da gönderir. Telegram'da @BotFather → /newbot ile bot oluştur, "
+                "verdiği token'ı buraya gir, botu gruba ekle. Grup kimliği de gerekir.",
+        "pattern": r"^\d{6,12}:[A-Za-z0-9_-]{30,}$",
+        "url": "https://t.me/BotFather",
+    },
+    "TELEGRAM_CHAT_ID": {
+        "label": "Telegram grup kimliği",
+        "secret": False,
+        "help": "Grup için eksi ile başlayan sayı (ör. -1001234567890), herkese açık kanal için @kanaladi. "
+                "Kimliği öğrenmek için botu gruba ekleyip grupta bir mesaj yaz, sonra "
+                "https://api.telegram.org/bot<TOKEN>/getUpdates adresindeki chat.id değerine bak. "
+                "'Dene' gruba deneme mesajı gönderir.",
+        "pattern": r"^(-?\d{5,20}|@[A-Za-z][A-Za-z0-9_]{4,31})$",
+    },
+    "TELEGRAM_MIN_LEVEL": {
+        "label": "Telegram bildirim eşiği",
+        "secret": False,
+        "help": "Gruba gönderilecek en düşük seviye: 3 = yalnız E3 (aktif sömürü), 2 = E2 ve üstü, 1 = E1 ve üstü.",
+        "pattern": r"^[123]$",
+        "default": "3",
+    },
+    "HEIMDAL_PUBLIC_URL": {
+        "label": "Sitenin genel adresi",
+        "secret": False,
+        "help": "İsteğe bağlı. Telegram mesajlarındaki CVE bağlantıları için (ör. https://heimdal.example.com). "
+                "Railway'de boş bırakılırsa Railway'in verdiği alan adı kullanılır.",
+        "pattern": r"^https?://[^\s/]+(/\S*)?$",
+    },
     "HEIMDAL_VAPID_SUB": {
         "label": "Bildirim iletişim adresi (VAPID)",
         "secret": False,

@@ -14,7 +14,7 @@ from cryptography.hazmat.primitives import serialization
 from py_vapid import Vapid
 from pywebpush import WebPushException, webpush
 
-from core import db, settings
+from core import db, settings, telegram
 from core.exploitability import LEVEL_LABEL
 
 log = logging.getLogger("heimdal")
@@ -181,6 +181,11 @@ def dispatch(conn, now: datetime | None = None) -> dict:
             _record(conn, s["endpoint"], ok, status)
             sent += ok
         conn.commit()
+    tg = 0
+    try:
+        tg = telegram.notify(fresh)   # aynı taze olaylar; push aboneliği olmasa da gider
+    except Exception as e:
+        log.warning("telegram: %s", type(e).__name__)
     if stale:
         log.info("push: %d eski olay (%d saatten eski) bildirilmedi", len(stale), STALE_HOURS)
-    return {"status": "ok", "events": len(fresh), "stale": len(stale), "subscribers": len(subs), "sent": sent}
+    return {"status": "ok", "events": len(fresh), "stale": len(stale), "subscribers": len(subs), "sent": sent, "telegram": tg}

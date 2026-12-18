@@ -36,7 +36,7 @@ def test_dispatch_marks_events_without_subscribers(tmp_path):
     db.ensure_vuln(conn, "CVE-2024-0001")
     conn.execute("INSERT INTO events(cve_id, old_level, new_level, at) VALUES ('CVE-2024-0001', 1, 3, ?)", (db.now(),))
     r = notifier.dispatch(conn)
-    assert r == {"status": "ok", "events": 1, "stale": 0, "subscribers": 0, "sent": 0}
+    assert r == {"status": "ok", "events": 1, "stale": 0, "subscribers": 0, "sent": 0, "telegram": 0}
     assert conn.execute("SELECT notified FROM events").fetchone()[0] == 1
 
 

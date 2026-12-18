@@ -27,7 +27,7 @@ from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from collectors import ALL
-from core import db, notifier, settings
+from core import db, notifier, settings, telegram
 from core.exploitability import LEVEL_LABEL
 from core.scanner import Scanner
 
@@ -500,6 +500,19 @@ def settings_test(key: str, request: Request, value: str | None = Body(None, emb
                 return {"ok": False, "message": f"NVD anahtarı reddetti ({r.status_code})"}
             r.raise_for_status()
             return {"ok": True, "message": "Geçerli: NVD erişimi var"}
+        if key == "TELEGRAM_BOT_TOKEN":
+            settings.validate(key, val)
+            r = requests.get(f"https://api.telegram.org/bot{val}/getMe", timeout=15)
+            if r.status_code in (401, 404):
+                return {"ok": False, "message": "Telegram token'ı reddetti"}
+            r.raise_for_status()
+            return {"ok": True, "message": f"Geçerli: bot @{r.json()['result'].get('username')}"}
+        if key == "TELEGRAM_CHAT_ID":
+            settings.validate(key, val)
+            if not settings.get("TELEGRAM_BOT_TOKEN"):
+                return {"ok": False, "message": "Önce Telegram bot token'ını kaydet"}
+            ok, why = telegram.send_text("✅ Heimdal bağlantı denemesi: bildirimler bu sohbete gelecek.", chat_id=val)
+            return {"ok": ok, "message": "Deneme mesajı gönderildi" if ok else f"Gönderilemedi: {why}"}
         settings.validate(key, val)
         return {"ok": True, "message": "Biçim geçerli"}
     except ValueError as e:

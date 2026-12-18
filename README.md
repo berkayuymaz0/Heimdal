@@ -202,7 +202,18 @@ dosyasındadır; silinirse mevcut abonelikler geçersizleşir.
    - `HEIMDAL_DATA_DIR=/data`
    - İsteğe bağlı API anahtarları: `GITHUB_TOKEN`, `VULNCHECK_API_TOKEN` vb. (arayüzdeki anahtar paneli yalnızca localhost'tan çalışır; sunucuda anahtarlar ortam değişkeniyle verilir)
    - `HEIMDAL_VAPID_SUB=mailto:<adresin>` (push bildirimleri için iletişim adresi)
+   - İsteğe bağlı Telegram grubu: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `TELEGRAM_MIN_LEVEL` (varsayılan 3 = yalnız E3). Aşağıya bakın.
 4. **Settings → Networking → Generate Domain** ile HTTPS adresi al. Push bildirimleri HTTPS gerektirir.
+
+### Telegram grubu
+
+Web Push'a giden seviye yükselmeleri bir Telegram grubuna da gönderilebilir (düşüşler, geri yükselmeler ve gündem olayları gönderilmez; 5'ten fazla olay tek özet mesaj olur).
+
+1. Telegram'da **@BotFather** → `/newbot` ile bot oluştur, verdiği token'ı al.
+2. Grup oluştur, botu gruba ekle ve grupta herhangi bir mesaj yaz.
+3. Tarayıcıda `https://api.telegram.org/bot<TOKEN>/getUpdates` aç; `"chat":{"id":-100…}` değeri grup kimliğidir.
+4. `TELEGRAM_BOT_TOKEN` ve `TELEGRAM_CHAT_ID` değişkenlerini Railway'e (yerelde 🔑 paneline) gir. Panelde grup kimliğinin "Dene" düğmesi gruba deneme mesajı yollar.
+5. İsteğe bağlı: `TELEGRAM_MIN_LEVEL` (3/2/1) ve mesajlardaki bağlantılar için `HEIMDAL_PUBLIC_URL` (Railway'de boşsa Railway alan adı kullanılır).
 
 ### Herkese açık mod
 
