@@ -8,6 +8,7 @@ URL = "https://raw.githubusercontent.com/projectdiscovery/nuclei-templates/main/
 
 class NucleiCollector(Collector):
     name = "nuclei"
+    min_records = 2500   # mevcut kayıt sayısının ~yarısı; altı liste/biçim bozukluğu sayılır
     label = "Nuclei"
 
     def collect(self):

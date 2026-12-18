@@ -47,6 +47,7 @@ def parse_sheet(text: str, gid: str) -> list[dict]:
 
 class ZeroDayItwCollector(Collector):
     name = "zeroday_itw"
+    min_records = 200   # mevcut kayıt sayısının ~yarısı; altı liste/biçim bozukluğu sayılır
     label = "Project Zero 0-day ITW"
     interval_minutes = 360
 

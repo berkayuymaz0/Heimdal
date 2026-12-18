@@ -4,12 +4,20 @@ Koşullu istek, 5 dakikalık taramada değişmeyen büyük dosyaların (Metasplo
 Nuclei) tekrar indirilmesini önler. GitHub API'de 304 yanıtları istek limitinden düşmez.
 """
 import requests
+from urllib3.util import Retry
 
 UA = "heimdal-vuln-radar/0.2"
 
+# Geçici hatalarda (bağlantı kopması, zaman aşımı, 5xx) birkaç kez yeniden denenir: 2, 4, 8 sn bekleme.
+# 429 yok: GitHub limitini poctrust.RateLimited yönetiyor. Retry-After'a uyulmaz: saatlik bir bekleme
+# tarama döngüsünü kilitlerdi; o kaynak bir sonraki periyotta yeniden denenir.
+RETRY = Retry(total=3, connect=3, read=2, status=3, backoff_factor=2,
+              status_forcelist=(500, 502, 503, 504), allowed_methods=frozenset({"GET", "HEAD"}),
+              raise_on_status=False, respect_retry_after_header=False)
+
 _session = requests.Session()
 _session.headers["User-Agent"] = UA
-_session.mount("https://", requests.adapters.HTTPAdapter(pool_connections=8, pool_maxsize=32))
+_session.mount("https://", requests.adapters.HTTPAdapter(pool_connections=8, pool_maxsize=32, max_retries=RETRY))
 
 
 class NotModified(Exception):

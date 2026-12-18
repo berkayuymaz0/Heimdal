@@ -7,6 +7,7 @@ SEARCH = "https://euvdservices.enisa.europa.eu/api/search?exploited=true&size=10
 
 class EuvdCollector(Collector):
     name = "euvd"
+    min_records = 900   # mevcut kayıt sayısının ~yarısı; altı liste/biçim bozukluğu sayılır
     label = "ENISA EUVD"
     interval_minutes = 30  # tam liste ~20 sayfa, API ETag desteklemiyor
 

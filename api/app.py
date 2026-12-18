@@ -291,7 +291,7 @@ def vuln_detail(cve_id: str):
                       " ORDER BY CASE kind WHEN 'active' THEN 0 WHEN 'weaponized' THEN 1 ELSE 2 END, source",
                       (cve_id,)).fetchall()
     aff = conn.execute("SELECT vendor, product, versions, cpes FROM affected WHERE cve_id = ?", (cve_id,)).fetchall()
-    events = conn.execute("SELECT old_level, new_level, at, kind FROM events WHERE cve_id = ? ORDER BY at",
+    events = conn.execute("SELECT old_level, new_level, at, kind, source FROM events WHERE cve_id = ? ORDER BY at",
                           (cve_id,)).fetchall()
     repos = conn.execute("SELECT url, stars, forks, repo_created, owner_created, verdict, score, reasons,"
                          " analyzed_at, error FROM poc_repos WHERE cve_id = ? OR url IN (SELECT url FROM evidence"
@@ -324,6 +324,20 @@ def events(limit: int = Query(50, ge=1, le=500)):
     return [dict(r) for r in rows]
 
 
+STALE_FACTOR, STALE_MIN_HOURS = 3, 3
+
+
+def stale_hours(st: dict | None, interval_minutes: int, now: datetime | None = None) -> float | None:
+    """Kaynağın son başarılı çalışmasından bu yana geçen saat; periyodunun 3 katını (en az 3 saat) aşmadıysa None.
+    Devre dışı (token yok) ve hiç başarılı olmamış kaynaklar bayat sayılmaz (onlar zaten hata/devre dışı görünür)."""
+    if not st or st.get("status") == "disabled" or not st.get("last_ok"):
+        return None
+    now = now or datetime.now(timezone.utc)
+    last = datetime.strptime(st["last_ok"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    hours = (now - last).total_seconds() / 3600
+    return hours if hours > max(STALE_FACTOR * interval_minutes / 60, STALE_MIN_HOURS) else None
+
+
 @app.get("/api/sources")
 def sources():
     conn = db.connect()
@@ -333,6 +347,7 @@ def sources():
     conn.close()
     return [{"source": c.name, "label": c.label, "interval_minutes": c.interval_minutes,
              "confidence": c.confidence, "evidence_total": totals.get(c.name, 0),
+             "stale_hours": (lambda h: round(h, 1) if h else None)(stale_hours(state.get(c.name), c.interval_minutes)),
              **{k: v for k, v in state.get(c.name, {}).items() if k != "source"}}
             for c in ALL]
 
@@ -379,7 +394,21 @@ def health():
     if engine:
         _, problems = scanner.health()
     st = scanner.status()
-    body = {"ok": not problems, "problems": problems, "scanner": engine, "running": st["running"],
+    # Bayat kaynaklar uyarıdır, sorun değil: Railway bu ucu deploy sağlık kontrolü olarak kullanıyor, 503 deploy'u düşürür
+    warnings = []
+    try:
+        conn = db.connect()
+        try:
+            state = {r["source"]: dict(r) for r in conn.execute("SELECT * FROM source_state")}
+        finally:
+            conn.close()
+        for c in ALL:
+            h = stale_hours(state.get(c.name), c.interval_minutes)
+            if h:
+                warnings.append(f"{c.label} {int(h)} saattir güncellenemedi")
+    except Exception:
+        pass
+    body = {"ok": not problems, "problems": problems, "warnings": warnings, "scanner": engine, "running": st["running"],
             "running_minutes": round(scanner.running_seconds() / 60, 1), "last_finished": st["last_finished"] or last_ok,
             "consecutive_failures": st["consecutive_failures"], "last_error": st["last_error"],
             "last_backup": _last_backup_info(), "backup_error": scanner.backup_error}

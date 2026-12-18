@@ -1,0 +1,202 @@
+[
+ {
+  "source": "apple",
+  "text": "Apple is aware of a report that this issue may have been exploited in an extremely sophisticated attack against specific targeted individuals on versions of iOS before iOS 26.",
+  "expected": "active"
+ },
+ {
+  "source": "apple",
+  "text": "Impact: An app may be able to leak sensitive user information",
+  "expected": null
+ },
+ {
+  "source": "apple",
+  "text": "Impact: Processing a maliciously crafted file may lead to arbitrary code execution.",
+  "expected": null
+ },
+ {
+  "source": "android",
+  "text": "Note : There are indications that CVE-2026-21385 may be under limited, targeted exploitation.",
+  "expected": "active"
+ },
+ {
+  "source": "android",
+  "text": "The most severe of these issues is a critical security vulnerability in the System component that could lead to paired device escalation of privilege with no additional execution privileges needed.",
+  "expected": null
+ },
+ {
+  "source": "chrome",
+  "text": "Google is aware that an exploit for CVE-2025-6554 exists in the wild.",
+  "expected": "active"
+ },
+ {
+  "source": "cisco",
+  "text": "In November 2026, the Cisco Product Security Incident Response Team (PSIRT) became aware of active exploitation of this vulnerability.",
+  "expected": "active"
+ },
+ {
+  "source": "cisco",
+  "text": "The Cisco PSIRT is aware of limited exploitation of this vulnerability.",
+  "expected": "active"
+ },
+ {
+  "source": "cisco",
+  "text": "The Cisco PSIRT is aware that proof-of-concept exploit code is available for the vulnerability described in this advisory.",
+  "expected": "poc"
+ },
+ {
+  "source": "cisco",
+  "text": "The Cisco PSIRT is aware that proof-of-concept exploit code is available for the vulnerabilities that are described in this advisory. The Cisco PSIRT is not aware of any malicious use of the vulnerabilities that are described in this advisory.",
+  "expected": "poc"
+ },
+ {
+  "source": "cisco",
+  "text": "The Cisco PSIRT is not aware of any public announcements or malicious use of the vulnerabilities that are described in this advisory.",
+  "expected": null
+ },
+ {
+  "source": "cisco",
+  "text": "Cisco strongly recommends that customers upgrade to a fixed software release to remediate this vulnerability.",
+  "expected": null
+ },
+ {
+  "source": "paloalto",
+  "text": "Palo Alto Networks has become aware of exploit attempts on unpatched PAN-OS devices without mitigations applied.",
+  "expected": "active"
+ },
+ {
+  "source": "paloalto",
+  "text": "Palo Alto Networks is not aware of any malicious exploitation of this issue.",
+  "expected": null
+ },
+ {
+  "source": "juniper",
+  "text": "At least one instance of malicious exploitation has been reported to the Juniper SIRT.",
+  "expected": "active"
+ },
+ {
+  "source": "juniper",
+  "text": "Juniper SIRT is not aware of any malicious exploitation of this vulnerability.",
+  "expected": null
+ },
+ {
+  "source": "ivanti",
+  "text": "At the time of disclosure, we are aware of very limited exploitation of CVE-2026-6973, which requires admin authentication for successful exploitation.",
+  "expected": "active"
+ },
+ {
+  "source": "ivanti",
+  "text": "It is important for customers to know: We have no evidence of these vulnerabilities being exploited in the wild.",
+  "expected": null
+ },
+ {
+  "source": "jpcert",
+  "text": "According to Six Apart Ltd., attacks exploiting this vulnerability have been observed.",
+  "expected": "active"
+ },
+ {
+  "source": "jpcert",
+  "text": "According to Microsoft, among the vulnerabilities, the following vulnerability has been confirmed to be exploited in the wild.",
+  "expected": "active"
+ },
+ {
+  "source": "cisa_ics",
+  "text": "No known public exploitation specifically targeting these vulnerabilities has been reported to CISA at this time.",
+  "expected": null
+ },
+ {
+  "source": "cisa_ics",
+  "text": "No known public exploits specifically target this vulnerability.",
+  "expected": null
+ },
+ {
+  "source": "cisa_ics",
+  "text": "CISA recommends users take defensive measures to minimize the risk of exploitation of these vulnerabilities.",
+  "expected": null
+ },
+ {
+  "source": "cisa_ics",
+  "text": "Successful exploitation of these vulnerabilities could allow an attacker to cause a denial-of-service condition.",
+  "expected": null
+ },
+ {
+  "source": "cisa_ics",
+  "text": "These vulnerabilities are not exploitable remotely.",
+  "expected": null
+ },
+ {
+  "source": "abb",
+  "text": "No, ABB had not received any information indicating that this vulnerability had been exploited when this security advisory was originally issued.",
+  "expected": null
+ },
+ {
+  "source": "certfr",
+  "text": "Ivanti indique que les vulnérabilités CVE-2026-1281 et CVE-2026-1340 sont activement exploitées dans le cadre d'attaques ciblées.",
+  "expected": "active"
+ },
+ {
+  "source": "certfr",
+  "text": "Fortinet indique que la vulnérabilité CVE-2026-147577 est activement exploitée.",
+  "expected": "active"
+ },
+ {
+  "source": "certfr",
+  "text": "Selon l'éditeur, la vulnérabilité fait l'objet d'une exploitation active.",
+  "expected": "active"
+ },
+ {
+  "source": "certfr",
+  "text": "Le CERT-FR a connaissance de plusieurs compromissions dans lesquelles ces vulnérabilités ont été exploitées.",
+  "expected": "active"
+ },
+ {
+  "source": "certfr",
+  "text": "Le CERT-FR a connaissance d'une preuve de concept publique pour la vulnérabilité CVE-2026-123007.",
+  "expected": "poc"
+ },
+ {
+  "source": "certfr",
+  "text": "[Mise à jour du 06 juin 2025] Une preuve de concept est publiquement disponible.",
+  "expected": "poc"
+ },
+ {
+  "source": "certfr",
+  "text": "L'exploitation de cette vulnérabilité permet donc une écriture arbitraire de fichier avec des privilèges élevés.",
+  "expected": null
+ },
+ {
+  "source": "certfr",
+  "text": "Se référer au bulletin de sécurité de l'éditeur pour l'obtention des correctifs.",
+  "expected": null
+ },
+ {
+  "source": "certfr",
+  "text": "Des traces d'exploitation sont identifiables dans les journaux.",
+  "expected": null
+ },
+ {
+  "source": "thehackernews",
+  "text": "A newly patched critical security flaw impacting Fortinet FortiWeb has come under active exploitation in the wild.",
+  "expected": "active"
+ },
+ {
+  "source": "thehackernews",
+  "text": "Cisco Discloses Actively Exploited CVSS 10.0 VPN RCE Flaw in ASA and FTD Firewalls.",
+  "expected": "active"
+ },
+ {
+  "source": "securityweek",
+  "text": "Code Execution Flaw in Cisco Firewalls Exploited in Attacks.",
+  "expected": "active"
+ },
+ {
+  "source": "securityweek",
+  "text": "Microsoft Flags In-the-Wild Exploitation of IIS2Bleed Vulnerability.",
+  "expected": "active"
+ },
+ {
+  "source": "helpnetsecurity",
+  "text": "Maximum-severity RCE flaw in Cisco firewalls under active attack (CVE-2026-131524).",
+  "expected": "active"
+ }
+]

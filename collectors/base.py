@@ -38,6 +38,8 @@ class Collector:
     interval_minutes = 5
     snapshot = True
     confidence = "high"
+    # Tam liste kaynağı bundan az kayıt verirse liste/biçim bozuk sayılır: durum 'warn', snapshot silmesi yapılmaz
+    min_records = 0
 
     def disabled_reason(self) -> str | None:
         """Kaynak yapılandırılmamışsa (ör. token yok) açıklama döner."""
@@ -99,7 +101,12 @@ class Collector:
                 new += 1
                 touched.add(cve)
         status, note = "ok", ""
-        if self.snapshot and records:
+        short = len(records) < self.min_records
+        if short:
+            status = "warn"
+            note = f" · beklenenden az kayıt ({len(records)} < {self.min_records}), biçim değişmiş olabilir: silme atlandı"
+            log.warning("%s: %d kayıt, beklenen en az %d", self.name, len(records), self.min_records)
+        if self.snapshot and records and not short:
             gone, existing = db.missing_evidence(conn, self.name, keep)
             if deletion_allowed(len(gone), existing):
                 touched |= db.remove_evidence_source(conn, self.name, keep, gone)

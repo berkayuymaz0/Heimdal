@@ -63,6 +63,8 @@ class FeedCollector(Collector):
 
     def collect(self):
         items = rss_items(self.fetch(self.feed_url).content)
+        if not items:  # beslemeler her zaman öğe içerir; boşsa adres/biçim değişmiştir
+            raise RuntimeError(f"beslemede öğe yok, biçim değişmiş olabilir: {self.feed_url}")
         self._done, self._mentions = [], {}
         for item in items:
             key = self.item_key(item)
@@ -326,6 +328,8 @@ class CisaIcsCollector(Collector):
 
     def collect(self):
         rows = self.fetch(f"{ICS_CSAF}/changes.csv", timeout=60).text.splitlines()
+        if not any(".json" in r for r in rows[:50]):
+            raise RuntimeError("changes.csv'de bildirim yok, biçim değişmiş olabilir")
         first = not db.source_has_run(self._conn, self.name)
         self._done = []
         todo = []

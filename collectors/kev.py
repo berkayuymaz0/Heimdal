@@ -7,6 +7,7 @@ URL = "https://raw.githubusercontent.com/cisagov/kev-data/main/known_exploited_v
 
 class KevCollector(Collector):
     name = "cisa_kev"
+    min_records = 900   # mevcut kayıt sayısının ~yarısı; altı liste/biçim bozukluğu sayılır
     label = "CISA KEV"
 
     def collect(self):

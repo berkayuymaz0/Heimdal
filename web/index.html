@@ -253,6 +253,7 @@
   .timeline li::after { content: ""; position: absolute; left: 7px; top: 17px; bottom: 0; width: 1px; background: var(--line); }
   .timeline li:last-child::after { display: none; }
   .timeline li.up::before { background: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  .timeline li.down::before { background: var(--panel); box-shadow: 0 0 0 1px var(--e2); }
   dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 0; font-size: 13px; }
   dt { color: var(--muted); } dd { margin: 0; overflow-wrap: anywhere; }
   .links { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -509,6 +510,9 @@ const KIND = { cisa_kev: "active", cisa_ssvc: "active", euvd: "active", msrc: "a
   zeroday_itw: "active", certcc: "active", jpcert: "active", ivanti: "active", apple: "active", chrome: "active",
   android: "active", certfr: "active", cisa_ics: "active", trickest: "poc", cna_exploits: "active",
   securityweek: "low", therecord: "low", helpnetsecurity: "low" };
+// Kanıtı metin sınıflandırmasıyla (kural tabanlı cümle eşleşmesi) üreten kaynaklar
+const TEXT_SOURCES = new Set(["fortinet", "cisco", "paloalto", "ivanti", "apple", "chrome", "android", "certcc",
+  "jpcert", "certfr", "cisa_ics", "cna_exploits"]);
 const VERDICT = {
   guvenilir: ["✓ Güvenilir", "b-ok"], belirsiz: ["? Belirsiz", ""], supheli: ["⚠ Şüpheli", "b-warn"],
   kaldirilmis: ["✕ Kaldırılmış", "b-low"],
@@ -790,6 +794,12 @@ async function openDetail(cve) {
     else { const x = { ...e, more: [] }; byKey.set(k, x); grouped.push(x); }
   }
   const hi = grouped.filter(e => e.confidence === "high"), lo = grouped.filter(e => e.confidence !== "high");
+  // Aktif sömürü tek kaynağa dayanıyorsa söyle; kaynak bir metin sınıflandırmasıysa (vendor/CERT metni) cümleyi kontrol ettir
+  const activeSrc = [...new Set(hi.filter(e => e.kind === "active").map(e => e.source))];
+  const singleNote = activeSrc.length === 1
+    ? `<div class="warnbox">Aktif sömürü kanıtı yalnızca tek kaynaktan geliyor: <b>${esc(SRC[activeSrc[0]] || activeSrc[0])}</b>. Başka kaynaklar henüz doğrulamadı.${
+        TEXT_SOURCES.has(activeSrc[0]) ? " Bu kanıt bülten metninin otomatik sınıflandırılmasına dayanır; aşağıdaki kaynak cümlesini kontrol edin." : ""}</div>`
+    : "";
   const ev = hi.sort((a, b) => (KIND_ORDER[a.kind] ?? 2) - (KIND_ORDER[b.kind] ?? 2)).map(evItem).join("")
     + (lo.length ? `<li><details class="more"><summary>${fmt(lo.reduce((n, e) => n + 1 + e.more.length, 0))} düşük güvenli kanıt (haber, topluluk bildirimi · seviyeyi yükseltmez)</summary>
         <ul class="lst">${lo.map(evItem).join("")}</ul></details></li>` : "");
@@ -801,7 +811,13 @@ async function openDetail(cve) {
   const timeline = [
     v.published && ["Yayınlandı", v.published, ""],
     v.kev_date && ["KEV'e eklendi", v.kev_date, "up"],
-    ...v.events.map(e => [e.kind === "trend" ? "🔥 Gündeme girdi" : `Seviye E${e.old_level} → E${e.new_level}`, e.at, "up"]),
+    ...v.events.map(e => {
+      const by = e.source ? ` · ${SRC[e.source] || e.source}` : "";
+      if (e.kind === "trend") return ["🔥 Gündeme girdi", e.at, "up"];
+      if (e.kind === "drop") return [`Seviye düştü: E${e.old_level} → E${e.new_level}${by} (kanıt kaldırıldı veya güveni düşürüldü)`, e.at, "down"];
+      if (e.kind === "restore") return [`Seviye geri yükseldi: E${e.old_level} → E${e.new_level}${by} (son 14 günde zaten bildirildiği için tekrar bildirilmedi)`, e.at, "up"];
+      return [`Seviye E${e.old_level} → E${e.new_level}${by}`, e.at, "up"];
+    }),
   ].filter(Boolean).sort((a, b) => a[1].localeCompare(b[1]));
   dr.innerHTML = `<div class="dhead">
       <span class="lvl l${v.e_level}">E${v.e_level}</span>
@@ -825,6 +841,7 @@ async function openDetail(cve) {
         <dt>Exploit hızı</dt><dd>${speedText(v) || '<span class="sub">tarih bilgisi yok (ilk taramada gelen kanıtların gerçek tarihi bilinmeyebilir)</span>'}</dd>
         <dt>SSVC</dt><dd>Exploitation: ${esc(v.ssvc_exploitation || "–")} · Automatable: ${esc(v.ssvc_automatable || "–")} · Impact: ${esc(v.ssvc_impact || "–")}</dd>
       </dl>
+      ${singleNote}
       <h3>Neden exploitable? (kanıtlar) · <a href="/nasil.html?cve=${encodeURIComponent(v.cve_id)}#inceleyici" style="text-transform:none;letter-spacing:0">Bu karar nasıl verildi? →</a></h3><ul class="lst">${ev || "<li class='sub'>Kanıt yok</li>"}</ul>
       ${pocSection(v)}
       ${signalSection(v)}
@@ -985,13 +1002,13 @@ async function loadSources() {
       }).join("");
     syncControls();
   }
-  const errs = list.filter(s => s.status === "error" || s.status === "warn").length;
+  const errs = list.filter(s => s.status === "error" || s.status === "warn" || s.stale_hours).length;
   const badge = document.getElementById("srcBadge");
   badge.textContent = errs ? `${errs} sorun` : `${list.filter(s => s.status === "ok").length}/${list.length}`;
   badge.classList.toggle("bad", errs > 0);
   document.getElementById("srcRows").innerHTML = list.map(s => `<tr>
     <td>${esc(s.label)}${s.confidence === "low" ? ' <span class="badge b-low">düşük güven</span>' : ""}</td>
-    <td class="st-${esc(s.status || "")}">${esc({ ok: "çalışıyor", warn: "uyarı", error: "hata", disabled: "kapalı" }[s.status] || "bekliyor")}</td>
+    <td class="st-${esc(s.status || "")}">${esc({ ok: "çalışıyor", warn: "uyarı", error: "hata", disabled: "kapalı" }[s.status] || "bekliyor")}${s.stale_hours ? ` <span class="badge b-warn" title="Son başarılı çalışma ${esc(String(Math.round(s.stale_hours)))} saat önce (periyodunun 3 katından eski)">bayat · ${esc(String(Math.round(s.stale_hours)))} sa</span>` : ""}</td>
     <td>${esc(day(s.last_run))} <span class="sub">(${esc(ago(s.last_run))})</span></td>
     <td>${s.interval_minutes} dk</td>
     <td class="num" title="Son turda işlenen kayıt: ${s.count != null ? fmt(s.count) : "–"}">${fmt(s.evidence_total)}</td>

@@ -7,6 +7,7 @@ RANKS = {600: "excellent", 500: "great", 400: "good", 300: "normal", 200: "avera
 
 class MetasploitCollector(Collector):
     name = "metasploit"
+    min_records = 1500   # mevcut kayıt sayısının ~yarısı; altı liste/biçim bozukluğu sayılır
     label = "Metasploit"
 
     def collect(self):

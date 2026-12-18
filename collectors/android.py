@@ -43,7 +43,10 @@ class AndroidCollector(Collector):
     def collect(self):
         index = http.get(INDEX, timeout=60).content.decode("utf-8", "replace")
         n = RECENT if db.source_has_run(self._conn, self.name) else BACKFILL
-        for url in bulletin_links(index, n):
+        links = bulletin_links(index, n)
+        if not links:
+            raise RuntimeError("bülten listesinde aylık bülten linki bulunamadı, biçim değişmiş olabilir")
+        for url in links:
             try:
                 page = http.get(url, timeout=60).content.decode("utf-8", "replace")
             except Exception as e:

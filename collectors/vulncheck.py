@@ -12,6 +12,7 @@ URL = "https://api.vulncheck.com/v3/index/vulncheck-kev"
 
 class VulnCheckKevCollector(Collector):
     name = "vulncheck_kev"
+    min_records = 5000   # mevcut kayıt sayısının ~yarısı; altı liste/biçim bozukluğu sayılır
     label = "VulnCheck KEV"
     interval_minutes = 60
 

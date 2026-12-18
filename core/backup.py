@@ -41,6 +41,11 @@ def last_backup_age() -> float | None:
     return time.time() - b.stat().st_mtime if b else None
 
 
+def verify(conn: sqlite3.Connection) -> str:
+    """Yedeğin bütünlüğü: 'ok' ya da SQLite'ın hata metni."""
+    return conn.execute("PRAGMA quick_check").fetchone()[0]
+
+
 def make_backup(now: datetime | None = None) -> Path:
     """Yedek alır, eskileri temizler, yedeğin yolunu döner."""
     now = now or datetime.now(timezone.utc)
@@ -55,9 +60,13 @@ def make_backup(now: datetime | None = None) -> Path:
         dst = sqlite3.connect(raw)
         try:
             src.backup(dst, pages=4096, sleep=0.01)   # parça parça: taramanın yazmasını uzun süre engellemez
+            # Bozuk yedek sağlam eskilerin yerine geçmesin (aşağıdaki rotasyon onları silerdi): hemen doğrula
+            check = verify(dst)
         finally:
             dst.close()
             src.close()
+        if check != "ok":
+            raise RuntimeError(f"yedek doğrulanamadı (quick_check: {check[:200]}); eski yedekler korundu")
         with open(raw, "rb") as fi, gzip.open(gz_tmp, "wb", compresslevel=6) as fo:
             shutil.copyfileobj(fi, fo, 1 << 20)
         os.chmod(gz_tmp, 0o600)
