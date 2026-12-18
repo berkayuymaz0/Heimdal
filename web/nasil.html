@@ -190,7 +190,7 @@
       <h2>Karar akışı</h2>
       <p class="lead">Her 5 dakikada bir şu zincir çalışır:</p>
       <div class="flow">
-        <div class="step"><span class="n">1</span><b>Kaynaklar taranır</b><span class="d">KEV, EUVD, MSRC, PSIRT'ler, Metasploit, Nuclei, Exploit-DB, GitHub PoC, CIRCL…</span></div>
+        <div class="step"><span class="n">1</span><b>Kaynaklar taranır</b><span class="d">KEV, EUVD, MSRC, PSIRT'ler, Apple, Chrome, Android, CERT'ler, Metasploit, Nuclei, Exploit-DB, GitHub PoC, CIRCL…</span></div>
         <div class="step"><span class="n">2</span><b>Kanıt kaydedilir</b><span class="d">CVE · kaynak · tür (aktif / silah / PoC) · güven · bağlantı</span></div>
         <div class="step"><span class="n">3</span><b>Güven süzgeci</b><span class="d">Düşük güvenli kanıtlar seviye hesabından çıkarılır</span></div>
         <div class="step key"><span class="n">4</span><b>Seviye = en güçlü kanıt</b><span class="d">Aktif → E3, silah → E2, PoC → E1, yoksa E0</span></div>
@@ -225,14 +225,14 @@
         <div class="card"><h3><span class="badge b-active">yüksek</span> Seviyeyi belirler</h3>
           <ul class="plain">
             <li>Resmi kataloglar: CISA KEV, ENISA EUVD, VulnCheck KEV, CIRCL/CISA/ENISA/Shadowserver KEV katalogları</li>
-            <li>Vendor'ın kendi beyanı: MSRC, Fortinet, Cisco, Palo Alto</li>
-            <li>Ulusal CERT'ler ve araştırmacılar: CERT/CC, JPCERT/CC duyuruları, Google Project Zero 0-day listesi</li>
+            <li>Vendor'ın kendi beyanı: MSRC, Fortinet, Cisco, Palo Alto, Ivanti, Apple, Chrome, Android ve CVE kaydındaki CNA beyanı (ör. Juniper)</li>
+            <li>Ulusal CERT'ler ve araştırmacılar: CERT/CC, JPCERT/CC, CERT-FR, CISA ICS bildirimleri, Google Project Zero 0-day listesi</li>
             <li>Exploit araçlarının kendi veritabanları: Metasploit, Nuclei, Exploit-DB</li>
             <li>PoC depoları (güven analizinde şüpheli çıkmadıkça)</li>
           </ul></div>
         <div class="card"><h3><span class="badge b-low">düşük</span> Gösterilir, seviyeyi yükseltmez</h3>
           <ul class="plain">
-            <li>Haber siteleri (The Hacker News, BleepingComputer): ikinci el, başlıklar abartılı olabilir</li>
+            <li>Haber siteleri (The Hacker News, BleepingComputer, SecurityWeek, The Record, Help Net Security): ikinci el, başlıklar abartılı olabilir</li>
             <li>CIRCL topluluk "sömürüldü" bildirimleri (bir Telegram kanalı, blog vb.)</li>
             <li>Toplayıcı KEV listeleri (Previdian, SiberKapan): başka listelerin kopyası</li>
             <li>Şüpheli veya kaldırılmış bulunan PoC depoları</li>
@@ -381,7 +381,10 @@ const LEVEL_TXT = { 3: "Aktif sömürü", 2: "Silahlanmış exploit", 1: "Public
 const SRC = { cisa_kev: "CISA KEV", cisa_ssvc: "CISA SSVC", metasploit: "Metasploit", nuclei: "Nuclei", exploitdb: "Exploit-DB",
   poc_github: "GitHub PoC", euvd: "ENISA EUVD", msrc: "Microsoft MSRC", vulncheck_kev: "VulnCheck", fortinet: "Fortinet",
   cisco: "Cisco", paloalto: "Palo Alto", thehackernews: "The Hacker News", bleepingcomputer: "BleepingComputer",
-  circl: "CIRCL", shadowserver: "Shadowserver", zeroday_itw: "Project Zero 0-day ITW", certcc: "CERT/CC", jpcert: "JPCERT/CC" };
+  circl: "CIRCL", shadowserver: "Shadowserver", zeroday_itw: "Project Zero 0-day ITW", certcc: "CERT/CC", jpcert: "JPCERT/CC",
+  ivanti: "Ivanti", apple: "Apple", chrome: "Google Chrome", android: "Android", certfr: "CERT-FR", cisa_ics: "CISA ICS",
+  trickest: "Trickest", cna_exploits: "CNA beyanı", securityweek: "SecurityWeek", therecord: "The Record",
+  helpnetsecurity: "Help Net Security", nvd: "NVD" };
 
 // Kaynak -> ürettiği kanıt (koddaki toplayıcılarla aynı)
 const B = (k, t) => `<span class="badge b-${k}">${t}</span>`;
@@ -396,6 +399,17 @@ const ROLE = {
   zeroday_itw: [B("active", "aktif sömürü"), "yüksek", "Google Project Zero'nun gerçek saldırıda yakalanan 0-day tablosu"],
   certcc: [B("active", "aktif") + B("poc", "PoC"), "yüksek", "Vulnerability Note metninden sınıflandırma"],
   jpcert: [B("active", "aktif") + B("poc", "PoC"), "yüksek", "Duyuru metninden; çok CVE'li duyuruda yalnızca ilgili cümleler"],
+  ivanti: [B("active", "aktif") + B("poc", "PoC"), "yüksek", "Güvenlik güncellemesi yazısındaki sömürü ifadesi"],
+  apple: [B("active", "aktif sömürü"), "yüksek", "Bültendeki \"may have been exploited\" notu, ilgili CVE için"],
+  chrome: [B("active", "aktif sömürü"), "yüksek", "Sürüm notundaki \"exploit … exists in the wild\" cümlesi"],
+  android: [B("active", "aktif sömürü"), "yüksek", "Aylık bültendeki \"limited, targeted exploitation\" notu"],
+  certfr: [B("active", "aktif") + B("poc", "PoC"), "yüksek", "Fransızca bildirim metni ve zaman çizelgesi tablosu"],
+  cisa_ics: [B("active", "aktif") + B("poc", "PoC"), "yüksek", "ICS bildirimindeki kamuya açık sömürü ifadesi"],
+  trickest: [B("poc", "PoC"), "yüksek*", "Adında CVE numarası geçen GitHub depoları (*şüpheliler düşük)"],
+  securityweek: [B("active", "aktif") + B("poc", "PoC"), "düşük", "Haber metninden sınıflandırma"],
+  therecord: [B("active", "aktif") + B("poc", "PoC"), "düşük", "Haber metninden sınıflandırma"],
+  helpnetsecurity: [B("active", "aktif") + B("poc", "PoC"), "düşük", "Haber metninden sınıflandırma"],
+  nvd: [B("info", "CVSS"), "–", "CVE kaydında olmayan CVSS puanını tamamlar; seviyeyi etkilemez"],
   metasploit: [B("weaponized", "silahlanmış"), "yüksek", "Modül referanslarındaki CVE'ler"],
   nuclei: [B("weaponized", "silahlanmış"), "yüksek", "CVE şablonları"],
   exploitdb: [B("weaponized", "silahlanmış") + B("poc", "PoC"), "yüksek", "Doğrulanmış ve DoS değilse silah, değilse PoC"],
@@ -404,7 +418,7 @@ const ROLE = {
   bleepingcomputer: [B("active", "aktif") + B("poc", "PoC"), "düşük", "Haber metninden sınıflandırma"],
   circl: [B("active", "aktif") + B("poc", "PoC") + B("trend", "gündem"), "karışık", "KEV katalogları yüksek; topluluk bildirimleri düşük; Shadowserver honeypot yüksek"],
   poc_trust: [B("info", "güven analizi"), "–", "Şüpheli PoC kanıtlarını düşük güvene indirir"],
-  cvelist: [B("info", "metadata") + B("active", "SSVC"), "yüksek", "Başlık, ürün, CVSS + CISA SSVC kararları"],
+  cvelist: [B("info", "metadata") + B("active", "SSVC / CNA"), "yüksek", "Başlık, ürün, CVSS, CISA SSVC kararları ve CNA'nın kayıttaki exploit beyanı (ör. Juniper)"],
   epss: [B("info", "skor"), "–", "Sömürülme olasılığı; seviyeyi etkilemez"],
 };
 

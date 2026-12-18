@@ -27,6 +27,14 @@ SPECS = {
         "pattern": r"^[A-Za-z0-9_\-.]{16,}$",
         "url": "https://vulncheck.com/register",
     },
+    "NVD_API_KEY": {
+        "label": "NVD API anahtarı",
+        "secret": True,
+        "help": "İsteğe bağlı. NVD'den eksik CVSS tamamlamayı hızlandırır (ilk tam tarama anahtarsız ~1 gün, anahtarla ~1 saat). "
+                "Ücretsiz: e-posta ile istenir.",
+        "pattern": r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+        "url": "https://nvd.nist.gov/developers/request-an-api-key",
+    },
     "HEIMDAL_VAPID_SUB": {
         "label": "Bildirim iletişim adresi (VAPID)",
         "secret": False,

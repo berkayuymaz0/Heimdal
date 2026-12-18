@@ -463,6 +463,14 @@ def settings_test(key: str, request: Request, value: str | None = Body(None, emb
                 return {"ok": False, "message": f"VulnCheck token'ı reddetti ({r.status_code})"}
             r.raise_for_status()
             return {"ok": True, "message": "Geçerli: VulnCheck KEV erişimi var"}
+        if key == "NVD_API_KEY":
+            settings.validate(key, val)
+            r = requests.get("https://services.nvd.nist.gov/rest/json/cves/2.0", params={"resultsPerPage": 1},
+                             timeout=30, headers={"apiKey": val})
+            if r.status_code in (401, 403, 404):
+                return {"ok": False, "message": f"NVD anahtarı reddetti ({r.status_code})"}
+            r.raise_for_status()
+            return {"ok": True, "message": "Geçerli: NVD erişimi var"}
         settings.validate(key, val)
         return {"ok": True, "message": "Biçim geçerli"}
     except ValueError as e:

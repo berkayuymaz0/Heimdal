@@ -6,11 +6,14 @@ böylece aynı metindeki "PoC mevcut ama aktif sömürü yok" doğru sınıflan�
 import re
 
 _SENT = re.compile(r"(?<=[.!?])\s+|\n+")
+_CVE = re.compile(r"CVE-\d{4}-\d{4,}", re.I)
 
 NEGATION = re.compile(
     r"\b(not aware|no (?:known|evidence|indications?|reports?|signs?)|unaware|has not (?:been )?(?:observed|seen|detected)"
     r"|have not (?:been )?(?:observed|seen|detected)|is not being exploited|not been exploited"
-    r"|not currently aware|no active exploitation|exploited:\s*no|no (?:known |confirmed )?attacks?)\b",
+    r"|not currently aware|no active exploitation|exploited:\s*no|no (?:known |confirmed )?attacks?)\b"
+    # CERT-FR (Fransızca)
+    r"|n['’]a pas connaissance|aucune (?:exploitation|preuve)|pas d['’]exploitation",
     re.I,
 )
 
@@ -23,13 +26,23 @@ ACTIVE = re.compile(
     r"|has been exploited|have been exploited|being exploited|was exploited|were exploited"
     # JPCERT/CERT: "attacks exploiting this vulnerability have been observed", "confirmed attacks exploiting"
     r"|attacks? exploiting (?:[\w.-]+ ){0,4}(?:ha(?:ve|s) been|were|was) (?:observed|confirmed|reported|detected)"
-    r"|confirmed (?:\w+ ){0,3}attacks? exploiting)",
+    r"|confirmed (?:\w+ ){0,3}attacks? exploiting"
+    # Juniper/CISA ICS: "malicious exploitation has been reported" (olumsuz hali NEGATION'da elenir)
+    r"|exploitation (?:[\w-]+ ){0,5}(?:has|have) been reported"
+    # Chrome: "an exploit for CVE-… exists in the wild"
+    r"|exploits? (?:for \S+ )?exists? in the wild"
+    # Android: "may be under limited, targeted exploitation"
+    r"|limited,? targeted exploitation"
+    # CERT-FR (Fransızca)
+    r"|activement exploité|(?:ont|a) été exploité|exploitations? (?:actives?|constatées?)"
+    r"|connaissance d['’](?:une |des )?(?:exploitations?|compromissions?)|compromissions? dans lesquelles)",
     re.I,
 )
 
 POC = re.compile(
     r"(proof[- ]of[- ]concept|\bpoc\b|exploit code (?:is |has been )?(?:publicly )?(?:available|released|published)"
-    r"|public(?:ly available)? exploits?\b|exploit (?:is |has been )?(?:publicly )?(?:released|published|available))",
+    r"|public(?:ly available)? exploits?\b|exploit (?:is |has been )?(?:publicly )?(?:released|published|available)"
+    r"|preuves? de concept|codes? d['’]exploitation publics?)",
     re.I,
 )
 
@@ -67,12 +80,23 @@ def strip_html(s: str) -> str:
 def classify_per_cve(text: str, cves: set[str], max_page_level: int = 3) -> dict[str, tuple[str | None, str | None]]:
     """Birden çok CVE içeren metinde her CVE'yi kendi çevresine göre sınıflar.
 
-    En fazla `max_page_level` CVE varsa metnin tamamı hepsi için geçerlidir (tek konulu uyarı).
+    En fazla `max_page_level` CVE varsa (tek konulu uyarı) sömürü cümlesi CVE adı vermiyorsa hepsi için,
+    CVE adı veriyorsa yalnızca adı geçenler için geçerlidir ("Fortinet, CVE-A'nın sömürüldüğünü belirtiyor"
+    cümlesi aynı bildirimdeki CVE-B'yi işaretlemez).
     Daha fazlaysa (ör. aylık güncelleme özeti) yalnızca CVE'nin geçtiği cümle ile bir önceki cümleye bakılır; böylece "aşağıdakiler sömürüldü" listesi dışındaki CVE'ler işaretlenmez.
     """
     if len(cves) <= max_page_level:
-        r = classify(text)
-        return {c: r for c in cves}
+        rank = {"active": 2, "poc": 1, None: 0}
+        out = {c: (None, None) for c in cves}
+        for sent in _SENT.split(text or ""):
+            r = classify(sent)
+            if not r[0]:
+                continue
+            named = {m.upper() for m in _CVE.findall(sent)} & {c.upper() for c in cves}
+            for c in cves:
+                if (not named or c.upper() in named) and rank[r[0]] > rank[out[c][0]]:
+                    out[c] = r
+        return out
     sents = [x.strip() for x in _SENT.split(text or "") if x.strip()]
     out = {}
     for c in cves:

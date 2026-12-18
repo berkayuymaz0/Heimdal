@@ -14,7 +14,7 @@ DEFAULT_LEVELS = (3, 2, 1)
 DATE_FIELDS = ("change", "published", "kev", "any")
 DATE_LABELS = {"change": "seviye değişimi", "published": "yayın", "kev": "KEV'e eklenme", "any": "herhangi bir aktivite"}
 # Yalnızca düşük güvenli kanıt üreten kaynaklar: seçilirlerse düşük güvenli kanıt da sayılır
-LOW_ONLY_SOURCES = {"thehackernews", "bleepingcomputer"}
+LOW_ONLY_SOURCES = {"thehackernews", "bleepingcomputer", "securityweek", "therecord", "helpnetsecurity"}
 TRENDING_HOURS = 48
 
 # Son seviye yükselmesi: recompute olay yazarken vulns.last_change kolonunu günceller (indeksli)

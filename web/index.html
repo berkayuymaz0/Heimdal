@@ -500,11 +500,15 @@
 const SRC = { cisa_kev: "KEV", cisa_ssvc: "SSVC", metasploit: "MSF", nuclei: "Nuclei", exploitdb: "EDB", poc_github: "PoC-GH",
   euvd: "EUVD", msrc: "MSRC", vulncheck_kev: "VC-KEV", fortinet: "Fortinet", cisco: "Cisco", paloalto: "PAN",
   thehackernews: "THN", bleepingcomputer: "Bleeping", circl: "CIRCL", shadowserver: "Shadowserver",
-  zeroday_itw: "P0-ITW", certcc: "CERT/CC", jpcert: "JPCERT" };
+  zeroday_itw: "P0-ITW", certcc: "CERT/CC", jpcert: "JPCERT", ivanti: "Ivanti", apple: "Apple", chrome: "Chrome",
+  android: "Android", certfr: "CERT-FR", cisa_ics: "CISA ICS", trickest: "Trickest", cna_exploits: "CNA",
+  securityweek: "SecWeek", therecord: "Record", helpnetsecurity: "HelpNet" };
 const KIND = { cisa_kev: "active", cisa_ssvc: "active", euvd: "active", msrc: "active", vulncheck_kev: "active",
   fortinet: "active", cisco: "active", paloalto: "active", metasploit: "weaponized", nuclei: "weaponized",
   exploitdb: "poc", poc_github: "poc", thehackernews: "low", bleepingcomputer: "low", circl: "poc", shadowserver: "active",
-  zeroday_itw: "active", certcc: "active", jpcert: "active" };
+  zeroday_itw: "active", certcc: "active", jpcert: "active", ivanti: "active", apple: "active", chrome: "active",
+  android: "active", certfr: "active", cisa_ics: "active", trickest: "poc", cna_exploits: "active",
+  securityweek: "low", therecord: "low", helpnetsecurity: "low" };
 const VERDICT = {
   guvenilir: ["✓ Güvenilir", "b-ok"], belirsiz: ["? Belirsiz", ""], supheli: ["⚠ Şüpheli", "b-warn"],
   kaldirilmis: ["✕ Kaldırılmış", "b-low"],
@@ -960,8 +964,9 @@ async function loadSources() {
   const boxes = document.getElementById("srcBoxes");
   if (!boxes.children.length) {
     boxes.innerHTML = [...list, { source: "cisa_ssvc", label: "CISA SSVC (Vulnrichment)" },
-                       { source: "shadowserver", label: "Shadowserver honeypot" }]
-      .filter(s => !["epss", "cvelist", "poc_trust"].includes(s.source))
+                       { source: "shadowserver", label: "Shadowserver honeypot" },
+                       { source: "cna_exploits", label: "CNA exploit beyanı (CVE kaydı)" }]
+      .filter(s => !["epss", "cvelist", "poc_trust", "nvd"].includes(s.source))
       .map(s => {
         SOURCE_LABEL[s.source] = s.label;
         return `<label><input type="checkbox" value="${esc(s.source)}"> <span>${esc(s.label)}</span>

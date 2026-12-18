@@ -8,6 +8,7 @@ import re
 import xml.etree.ElementTree as ET
 
 from core import db, http
+from core.http import NotModified
 from core.textclass import classify, classify_per_cve, strip_html
 from .base import CVE_RE, Collector, norm_cve
 
@@ -234,3 +235,138 @@ class JpcertCollector(FeedCollector):
         text = text[:m.start()] if m else text
         cves = {norm_cve(c) for c in CVE_RE.findall(f"{item.get('title', '')} {text}")}
         return cves, classify_per_cve(text, cves), None, url
+
+
+# ---------------- Tarayıcı / platform vendor'ları ----------------
+
+class ChromeCollector(FeedCollector):
+    """Chrome Releases blogu (Atom). Kararlı sürüm notlarındaki
+    "Google is aware that an exploit for CVE-… exists in the wild" cümlesi CVE başına sınıflanır."""
+    name = "chrome"
+    label = "Google Chrome Releases"
+    vendor = "Google"
+    interval_minutes = 60
+    feed_url = "https://chromereleases.googleblog.com/feeds/posts/default"
+
+    def process(self, item):
+        text = strip_html(item.get("description", ""))
+        cves = {norm_cve(c) for c in CVE_RE.findall(text)}
+        return cves, classify_per_cve(text, cves), None, item.get("link", "")
+
+
+class IvantiCollector(FeedCollector):
+    """Ivanti güvenlik güncellemesi blog yazıları. Yazıdaki "exploited" ifadesi ve CVE'ler sayfadan okunur."""
+    name = "ivanti"
+    label = "Ivanti PSIRT"
+    vendor = "Ivanti"
+    interval_minutes = 60
+    feed_url = "https://www.ivanti.com/blog/topics/security-advisory/rss"
+
+    def process(self, item):
+        url = item.get("link", "")
+        body = item.get("description", "")
+        if url.startswith("https://www.ivanti.com/"):
+            page = http.get(url, timeout=60).content.decode("utf-8", "replace")
+            m = re.search(r"<article\b.*?</article>", page, re.S)
+            body = m.group(0) if m else body
+        text = strip_html(body)
+        cves = {norm_cve(c) for c in CVE_RE.findall(f"{item.get('title', '')} {text}")}
+        return cves, classify_per_cve(text, cves), None, url
+
+
+# ---------------- Ulusal CERT'ler (devam) ----------------
+
+class CisaIcsCollector(FeedCollector):
+    """CISA ICS bildirimleri. Bildirim düzeyindeki "known public exploitation … has been reported" ifadesi
+    bildirimdeki tüm CVE'ler için geçerlidir; "No known public exploitation …" olumsuz cümlesi elenir."""
+    name = "cisa_ics"
+    label = "CISA ICS bildirimleri"
+    interval_minutes = 60
+    feed_url = "https://www.cisa.gov/cybersecurity-advisories/ics-advisories.xml"
+
+    def process(self, item):
+        text = strip_html(item.get("description", ""))
+        cves = {norm_cve(c) for c in CVE_RE.findall(text)}
+        kind, snippet = classify(text) if cves else (None, None)
+        return cves, kind, snippet, item.get("link", "")
+
+
+CERTFR_ROW = re.compile(r"^\|\s*([^|]+?)\s*\|(.*)$", re.M)
+
+
+def certfr_table(content: str) -> dict[str, tuple[str, str]]:
+    """CERT-FR bildirimindeki zaman çizelgesi tablosu: "| Exploitation | tarih | kaynak | CVE | …" -> active,
+    "Publication d'une preuve de concept" satırı -> poc."""
+    out: dict[str, tuple[str, str]] = {}
+    for m in CERTFR_ROW.finditer(content or ""):
+        head, rest = m.group(1).lower(), m.group(2)
+        row = strip_html(m.group(0)).strip(" |")
+        if head == "exploitation":
+            kind = "active"
+        elif "preuve de concept" in rest.lower() or "code d'exploitation" in rest.lower():
+            kind = "poc"
+        else:
+            continue
+        for c in CVE_RE.findall(rest):
+            c = norm_cve(c)
+            if out.get(c, ("",))[0] != "active":
+                out[c] = (kind, row[:200])
+    return out
+
+
+class CertFrCollector(FeedCollector):
+    """CERT-FR (ANSSI) avis ve alertes. Bildirimin JSON hali okunur: CVE listesi, Fransızca metindeki
+    "activement exploitée" / "preuve de concept" ifadeleri ve zaman çizelgesi tablosu."""
+    name = "certfr"
+    label = "CERT-FR (ANSSI)"
+    interval_minutes = 60
+    feed_url = "https://www.cert.cyber.gouv.fr/avis/feed/"
+    feeds = ("https://www.cert.cyber.gouv.fr/avis/feed/", "https://www.cert.cyber.gouv.fr/alerte/feed/")
+
+    def collect(self):
+        # İki besleme: biri değişmemişse (NotModified) diğeri yine işlenir
+        done, mentions = [], {}
+        for self.feed_url in self.feeds:
+            self._done, self._mentions = [], {}
+            try:
+                yield from super().collect()
+            except NotModified:
+                pass
+            done += self._done
+            mentions.update(self._mentions)
+        self._done, self._mentions = done, mentions
+
+    def process(self, item):
+        url = item.get("link", "")
+        if not re.match(r"^https://www\.cert\.(?:cyber|ssi)\.gouv\.fr/(?:avis|alerte)/CERTFR-[\w-]+/?$", url):
+            return set(), None, None, url
+        d = http.get(url.rstrip("/") + "/json/", timeout=60).json()
+        content = d.get("content") or ""
+        text = strip_html(f"{d.get('summary') or ''}\n{content}")
+        cves = {norm_cve(c["name"]) for c in d.get("cves") or [] if CVE_RE.fullmatch(c.get("name") or "")}
+        cves |= {norm_cve(c) for c in CVE_RE.findall(text)}
+        per = classify_per_cve(text, cves)
+        for c, hit in certfr_table(content).items():
+            if c in cves and (per.get(c, (None,))[0] != "active"):
+                per[c] = hit
+        return cves, per, None, url
+
+
+# ---------------- Haberler (devam, düşük güven) ----------------
+
+class SecurityWeekCollector(NewsCollector):
+    name = "securityweek"
+    label = "SecurityWeek"
+    feed_url = "https://www.securityweek.com/feed/"
+
+
+class TheRecordCollector(NewsCollector):
+    name = "therecord"
+    label = "The Record"
+    feed_url = "https://therecord.media/feed"
+
+
+class HelpNetCollector(NewsCollector):
+    name = "helpnetsecurity"
+    label = "Help Net Security"
+    feed_url = "https://www.helpnetsecurity.com/feed/"

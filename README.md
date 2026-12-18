@@ -5,9 +5,9 @@ bir *kanıt seviyesi* (E-level) ve bu seviyeyi doğuran kanıtlar tutulur.
 
 | Seviye | Anlamı | Kaynaklar |
 |---|---|---|
-| E3 | Aktif sömürü (in-the-wild) | CISA KEV, ENISA EUVD exploited, MSRC `Exploited:Yes`, Fortinet/Cisco/Palo Alto PSIRT resmi ifadeleri, Google Project Zero 0-day ITW listesi, CERT/CC ve JPCERT/CC duyuruları, CISA SSVC `active`, Shadowserver honeypot ve CIRCL/CISA/ENISA KEV katalogları (CIRCL Vulnerability-Lookup üzerinden), VulnCheck KEV* |
+| E3 | Aktif sömürü (in-the-wild) | CISA KEV, ENISA EUVD exploited, MSRC `Exploited:Yes`, Fortinet/Cisco/Palo Alto/Ivanti PSIRT resmi ifadeleri, Apple / Chrome / Android bülten notları, CVE kaydındaki CNA exploit beyanı (ör. Juniper), Google Project Zero 0-day ITW listesi, CERT/CC, JPCERT/CC, CERT-FR ve CISA ICS duyuruları, CISA SSVC `active`, Shadowserver honeypot ve CIRCL/CISA/ENISA KEV katalogları (CIRCL Vulnerability-Lookup üzerinden), VulnCheck KEV* |
 | E2 | Silahlanmış exploit | Metasploit (exploit/auxiliary), Nuclei, Exploit-DB doğrulanmış (DoS hariç) |
-| E1 | Public PoC | PoC-in-GitHub, Exploit-DB (doğrulanmamış/DoS), SSVC `poc`, vendor "PoC mevcut" ifadeleri, CIRCL PoC bildirimleri (GitHub depo/advisory, Exploit-DB, Packet Storm), VulnCheck XDB* |
+| E1 | Public PoC | PoC-in-GitHub, Trickest (adında CVE geçen GitHub depoları), Exploit-DB (doğrulanmamış/DoS), SSVC `poc`, vendor "PoC mevcut" ifadeleri, CIRCL PoC bildirimleri (GitHub depo/advisory, Exploit-DB, Packet Storm), VulnCheck XDB* |
 | E0 | Kanıt yok | — |
 
 \* `VULNCHECK_API_TOKEN` ile açılır (ücretsiz community hesabı).
@@ -25,7 +25,10 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 ```
 
 Sunucu açılır açılmaz tarama motoru başlar ve **5 dakikada bir** tarar (`HEIMDAL_SCAN_INTERVAL`, saniye).
-Her kaynak kendi en kısa periyoduna uyar (EUVD/MSRC 30 dk, EPSS ve VulnCheck 60 dk, diğerleri 5 dk).
+Her kaynak kendi en kısa periyoduna uyar (EUVD/MSRC 30 dk; EPSS, VulnCheck, CERT'ler ve vendor blogları 60 dk;
+NVD 2 sa; Apple 3 sa; Android 6 sa; Trickest 12 sa; diğerleri 5 dk).
+Haber kaynakları (The Hacker News, BleepingComputer, SecurityWeek, The Record, Help Net Security) yalnızca düşük güvenli kanıt üretir.
+NVD kanıt üretmez; CVE kaydında CVSS olmayan zafiyetlerin puanını ve vektörünü tamamlar.
 Değişmeyen dosyalar ETag ile tekrar indirilmez. Arayüzdeki **⟳ Şimdi tara** tüm kaynakları hemen çalıştırır.
 
 İlk kurulumda geçmiş veriyi tek seferde doldurmak için (~20 dk):
@@ -53,6 +56,7 @@ Arayüzden girilen değer aynı adlı ortam değişkeninin önüne geçer.
 | `HEIMDAL_WATCHDOG_MINUTES` | Bu süreyi aşan taramada süreç kapanır ve Railway yeniden başlatır (varsayılan 90) |
 | `GITHUB_TOKEN` | GitHub API limiti (60/saat) yerine 5000/saat (arayüzden de girilebilir) |
 | `VULNCHECK_API_TOKEN` | VulnCheck KEV kaynağını açar (arayüzden de girilebilir) |
+| `NVD_API_KEY` | İsteğe bağlı; NVD CVSS tamamlamasını hızlandırır (arayüzden de girilebilir) |
 | `HEIMDAL_VAPID_SUB` | Web Push iletişim adresi (`mailto:...`, arayüzden de girilebilir) |
 | `HEIMDAL_RATE_LIMIT` | IP başına dakikada en fazla `/api` isteği (varsayılan 120, `0` kapalı) |
 | `HEIMDAL_BACKUP_KEEP` | Saklanacak günlük yedek sayısı (varsayılan 7) |

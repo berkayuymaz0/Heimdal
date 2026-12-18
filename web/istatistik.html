@@ -155,7 +155,10 @@
 const SRC = { cisa_kev: "CISA KEV", cisa_ssvc: "CISA SSVC", euvd: "ENISA EUVD", msrc: "Microsoft MSRC", vulncheck_kev: "VulnCheck KEV",
   fortinet: "Fortinet PSIRT", cisco: "Cisco PSIRT", paloalto: "Palo Alto", zeroday_itw: "Project Zero 0-day ITW", certcc: "CERT/CC",
   jpcert: "JPCERT/CC", metasploit: "Metasploit", nuclei: "Nuclei", exploitdb: "Exploit-DB", poc_github: "PoC-in-GitHub",
-  thehackernews: "The Hacker News", bleepingcomputer: "BleepingComputer", circl: "CIRCL", shadowserver: "Shadowserver" };
+  thehackernews: "The Hacker News", bleepingcomputer: "BleepingComputer", circl: "CIRCL", shadowserver: "Shadowserver",
+  ivanti: "Ivanti PSIRT", apple: "Apple", chrome: "Google Chrome", android: "Android bülteni", certfr: "CERT-FR",
+  cisa_ics: "CISA ICS", trickest: "Trickest", cna_exploits: "CNA beyanı", securityweek: "SecurityWeek",
+  therecord: "The Record", helpnetsecurity: "Help Net Security" };
 const NS = "http://www.w3.org/2000/svg";
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fmt = n => Number(n || 0).toLocaleString("tr-TR");

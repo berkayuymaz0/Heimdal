@@ -4,6 +4,7 @@
 - Evidence'ı olup metadatası eksik CVE'ler kayıt dosyasından zenginleştirilir.
 - CISA Vulnrichment ADP container'ındaki SSVC `Exploitation` değeri evidence olur
   (active -> E3, poc -> E1).
+- CNA'nın kayıttaki `exploits` beyanı (ör. Juniper SIRT) sınıflanıp `cna_exploits` evidence'ı olur.
 """
 import json
 import logging
@@ -12,6 +13,7 @@ from datetime import datetime, timedelta, timezone
 
 from core import db
 from core.exploitability import recompute
+from core.textclass import classify
 from .base import Collector, http_get, norm_cve
 
 log = logging.getLogger("heimdal")
@@ -69,6 +71,9 @@ def parse_record(rec: dict) -> dict | None:
         "ssvc_automatable": (ssvc.get("Automatable") or "").lower() or None,
         "ssvc_impact": (ssvc.get("Technical Impact") or "").lower() or None,
         "affected": affected,
+        # CNA'nın kendi sömürü beyanı (ör. Juniper: "malicious exploitation has been reported to the Juniper SIRT")
+        "cna_exploits": " ".join(x.get("value") or "" for x in cna.get("exploits") or []).strip() or None,
+        "cna_name": (cna.get("providerMetadata") or {}).get("shortName"),
     }
 
 
@@ -94,6 +99,17 @@ def store_parsed(conn, p: dict, fresh: bool = False) -> None:
     elif existing["kind"] != kind:
         conn.execute("UPDATE evidence SET kind=?, detail=? WHERE cve_id=? AND source='cisa_ssvc'",
                      (kind, f"SSVC Exploitation: {p['ssvc_exploitation']}", cve))
+    # CNA exploit beyanı: tek satır; beyan kaldırılır veya olumsuza dönerse kanıt silinir
+    kind, snippet = classify(p.get("cna_exploits") or "")
+    existing = conn.execute("SELECT kind FROM evidence WHERE cve_id=? AND source='cna_exploits'", (cve,)).fetchone()
+    detail = f"{p.get('cna_name') or 'CNA'} beyanı — “{snippet}”" if kind else None
+    if kind is None:
+        conn.execute("DELETE FROM evidence WHERE cve_id=? AND source='cna_exploits'", (cve,))
+    elif existing is None:
+        db.add_evidence(conn, cve, "cna_exploits", kind, url, detail, seen_is_date=fresh)
+    elif existing["kind"] != kind:
+        conn.execute("UPDATE evidence SET kind=?, detail=? WHERE cve_id=? AND source='cna_exploits'",
+                     (kind, detail, cve))
 
 
 def _fetch(cve: str) -> tuple[str, dict | None, str | None]:

@@ -1,0 +1,50 @@
+"""Android Güvenlik Bülteni: "There are indications that CVE-… may be under limited, targeted exploitation" -> E3.
+
+Bülten listesi asb-overview sayfasından okunur (adresler /docs/security/bulletin/YYYY/YYYY-MM-01).
+Not genellikle bültenin başında tek cümlede ve yalnızca ilgili CVE'leri sayar; bu yüzden yalnızca
+sömürü cümlesinde geçen CVE'ler işaretlenir. Google notu sonradan güncelleyebildiği için son bültenler
+her turda yeniden okunur.
+"""
+import re
+
+from core import db, http
+from core.textclass import _SENT, classify, strip_html
+from .base import CVE_RE, Collector, norm_cve
+
+BASE = "https://source.android.com"
+INDEX = f"{BASE}/docs/security/bulletin/asb-overview"
+LINK = re.compile(r'href="(/docs/security/bulletin/(\d{4})/(\d{4}-\d{2}-01))"')
+RECENT = 6
+BACKFILL = 24   # ilk çalıştırmada son iki yıl
+
+
+def bulletin_links(index_html: str, limit: int = RECENT) -> list[str]:
+    found = sorted({m.group(1) for m in LINK.finditer(index_html)}, reverse=True)
+    return [BASE + p for p in found[:limit]]
+
+
+def parse_bulletin(page_html: str) -> dict[str, str]:
+    """{cve: sömürü cümlesi}: yalnızca sömürü ifadesi geçen cümledeki CVE'ler."""
+    out = {}
+    for sent in _SENT.split(strip_html(page_html)):
+        kind, snippet = classify(sent)
+        if kind == "active":
+            for c in CVE_RE.findall(sent):
+                out.setdefault(norm_cve(c), snippet)
+    return out
+
+
+class AndroidCollector(Collector):
+    name = "android"
+    label = "Android Güvenlik Bülteni"
+    interval_minutes = 360
+    snapshot = False
+
+    def collect(self):
+        index = http.get(INDEX, timeout=60).content.decode("utf-8", "replace")
+        n = RECENT if db.source_has_run(self._conn, self.name) else BACKFILL
+        for url in bulletin_links(index, n):
+            page = http.get(url, timeout=60).content.decode("utf-8", "replace")
+            month = url.rsplit("/", 1)[-1][:7]
+            for cve, snippet in parse_bulletin(page).items():
+                yield {"cve": cve, "kind": "active", "url": url, "detail": f"Android bülteni {month} — “{snippet}”"}

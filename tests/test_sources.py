@@ -1,0 +1,153 @@
+"""Yeni kaynaklar: Apple, Chrome, Android, CERT-FR, CISA ICS, Trickest, NVD, CNA beyanı ve sınıflandırıcı (ağ yok)."""
+import pytest
+
+from collectors import android, apple, nvd, trickest
+from collectors.cvelist import parse_record, store_parsed
+from collectors.feeds import ChromeCollector, CisaIcsCollector, certfr_table
+from core import db
+from core.textclass import classify, classify_per_cve
+
+
+@pytest.fixture
+def conn(tmp_path, monkeypatch):
+    monkeypatch.setattr(db, "DB_PATH", tmp_path / "t.db")
+    return db.connect()
+
+
+# ---------------- sınıflandırıcı ----------------
+
+@pytest.mark.parametrize("text,kind", [
+    ("Apple is aware of a report that this issue may have been exploited in an extremely sophisticated attack.", "active"),
+    ("Google is aware that an exploit for CVE-2026-1234 exists in the wild.", "active"),
+    ("Note: There are indications that CVE-2026-0001 may be under limited, targeted exploitation.", "active"),
+    ("At least one instance of malicious exploitation has been reported to the Juniper SIRT.", "active"),
+    ("Juniper SIRT is not aware of any malicious exploitation of this vulnerability.", None),
+    ("No known public exploitation specifically targeting these vulnerabilities has been reported to CISA at this time.", None),
+    ("Microsoft indique que la vulnérabilité CVE-2026-0001 est activement exploitée.", "active"),
+    ("Selon l'éditeur, la vulnérabilité fait l'objet d'une exploitation active.", "active"),
+    ("Le CERT-FR a connaissance d'une preuve de concept publique pour la vulnérabilité CVE-2026-0001.", "poc"),
+    ("Le CERT-FR n'a pas connaissance d'exploitation active.", None),
+    ("L'exploitation de cette vulnérabilité permet donc une écriture arbitraire.", None),
+])
+def test_classify_new_phrases(text, kind):
+    assert classify(text)[0] == kind
+
+
+def test_named_cve_sentence_applies_only_to_named():
+    """Az CVE'li bildirimde "CVE-A sömürülüyor" cümlesi CVE-B'yi işaretlemez; CVE adı vermeyen cümle hepsine uygulanır."""
+    text = "Multiples vulnérabilités dans FortiManager. Fortinet indique que la vulnérabilité CVE-2024-47575 est activement exploitée."
+    r = classify_per_cve(text, {"CVE-2024-47575", "CVE-2024-50566"})
+    assert r["CVE-2024-47575"][0] == "active" and r["CVE-2024-50566"][0] is None
+    r = classify_per_cve("Fixes CVE-2026-0001 and CVE-2026-0002. These have been exploited in the wild.", {"CVE-2026-0001", "CVE-2026-0002"})
+    assert r["CVE-2026-0001"][0] == r["CVE-2026-0002"][0] == "active"
+
+
+# ---------------- Apple ----------------
+
+APPLE_INDEX = """<table><tr><th>Name</th></tr>
+<tr><td><a href="https://support.apple.com/en-us/150141">iOS 27.3</a></td><td>14 Dec 2026</td></tr>
+<tr><td>Safari 27 <br>This update has no published CVE entries.</td><td>14 Dec 2026</td></tr>
+<tr><td><a href="https://support.apple.com/en-us/150142">macOS 27.3</a></td><td>14 Dec 2026</td></tr></table>"""
+
+APPLE_PAGE = """<h3>Audio</h3><p>Available for: iPhone XS</p>
+<p>Impact: An app may be able to leak sensitive user information</p><p>Description: A logic issue was addressed.</p>
+<p>CVE-2026-65339: Researcher</p>
+<h3>CoreGraphics</h3><p>Available for: iPhone XS</p>
+<p>Impact: Processing a maliciously crafted file may lead to arbitrary code execution. Apple is aware of a report that
+this issue may have been exploited in an extremely sophisticated attack.</p>
+<p>Description: An out-of-bounds write issue was addressed.</p><p>CVE-2026-86950: Meta Product Security</p>"""
+
+
+def test_apple_links_and_bulletin():
+    links = apple.bulletin_links(APPLE_INDEX)
+    assert [u for u, _ in links] == ["https://support.apple.com/en-us/150141", "https://support.apple.com/en-us/150142"]
+    assert links[0][1] == "iOS 27.3"
+    assert list(apple.parse_bulletin(APPLE_PAGE)) == ["CVE-2026-86950"]
+
+
+# ---------------- Android ----------------
+
+def test_android_links_and_bulletin():
+    idx = ('<a href="/docs/security/bulletin/2026/2026-11-01">Nov</a>'
+           '<a href="/docs/security/bulletin/2026/2026-12-01">Dec</a><a href="/docs/security/bulletin/pixel">Pixel</a>')
+    assert android.bulletin_links(idx, 1) == ["https://source.android.com/docs/security/bulletin/2026/2026-12-01"]
+    page = ("<p>The most severe of these issues is CVE-2026-1111 in System.</p>"
+            "<p>Note: There are indications that CVE-2026-2222 may be under limited, targeted exploitation.</p>")
+    assert list(android.parse_bulletin(page)) == ["CVE-2026-2222"]
+
+
+# ---------------- Chrome / CISA ICS / CERT-FR ----------------
+
+def test_chrome_marks_only_itw_cve():
+    desc = ("<p>[N/A][1] High CVE-2026-0001: Type Confusion in V8.</p><p>[N/A][2] High CVE-2026-0002: UAF in Blink.</p>"
+            "<p>[N/A][3] Medium CVE-2026-0003: Bad cast.</p><p>[N/A][4] Low CVE-2026-0004: Inappropriate implementation.</p>"
+            "<p>Google is aware that an exploit for CVE-2026-0001 exists in the wild.</p>")
+    cves, per, _, _ = ChromeCollector().process({"description": desc, "link": "https://chromereleases.googleblog.com/x"})
+    assert per["CVE-2026-0001"][0] == "active" and per["CVE-2026-0002"][0] is None
+
+
+def test_cisa_ics_negative_statement():
+    neg = {"description": "<p>CVE-2026-0001 and CVE-2026-0002.</p><p>No known public exploitation specifically targeting these "
+                          "vulnerabilities has been reported to CISA at this time.</p>", "link": "https://www.cisa.gov/a"}
+    cves, kind, _, _ = CisaIcsCollector().process(neg)
+    assert cves == {"CVE-2026-0001", "CVE-2026-0002"} and kind is None
+
+
+def test_certfr_table():
+    content = ("| Exploitation | 15 décembre 2026 | [CISA KEV](https://cisa.gov) | CVE-2026-0001 | Haute |\n"
+               "| Publication | 24 novembre 2026 | Publication d'une preuve de concept | CVE-2026-0002 | Modérée |\n"
+               "| Correctif | 1 novembre 2026 | Éditeur | CVE-2026-0003 | |")
+    t = certfr_table(content)
+    assert t["CVE-2026-0001"][0] == "active" and t["CVE-2026-0002"][0] == "poc" and "CVE-2026-0003" not in t
+
+
+# ---------------- Trickest ----------------
+
+def test_trickest_keeps_repos_named_after_cve():
+    text = ("CVE-2021-44228 - https://github.com/a/CVE-2021-44228-PoC\n"
+            "CVE-2021-44228 - https://github.com/b/awesome-security-list\n"
+            "CVE-2021-44228 - https://github.com/c/cve_2021_44228_scanner\n"
+            "CVE-0000-0000 - https://github.com/d/CVE-0000-0000\n")
+    assert list(trickest.parse(text)) == [("CVE-2021-44228", "https://github.com/a/CVE-2021-44228-PoC"),
+                                          ("CVE-2021-44228", "https://github.com/c/cve_2021_44228_scanner")]
+
+
+# ---------------- NVD ----------------
+
+def _nvd(cve, score, vector, kind="cvssMetricV31", typ="Primary"):
+    return {"cve": {"id": cve, "metrics": {kind: [{"type": typ, "cvssData": {"baseScore": score, "vectorString": vector}}]}}}
+
+
+def test_nvd_fills_only_empty_tracked(conn):
+    db.update_vuln(conn, "CVE-2026-0001", {"title": "a"})
+    db.update_vuln(conn, "CVE-2026-0002", {"cvss": 5.0, "cvss_vector": "CNA"})
+    n = nvd.fill_missing(conn, [_nvd("CVE-2026-0001", 9.8, "AV:N/PR:N"), _nvd("CVE-2026-0002", 9.9, "NVD"),
+                                _nvd("CVE-2026-0003", 7.0, "X")])
+    rows = dict(conn.execute("SELECT cve_id, cvss FROM vulns").fetchall())
+    assert n == 1 and rows == {"CVE-2026-0001": 9.8, "CVE-2026-0002": 5.0}   # izlenmeyen CVE-2026-0003 için satır açılmaz
+
+
+def test_nvd_prefers_newest_version_and_primary():
+    m = {"cvssMetricV2": [{"type": "Primary", "cvssData": {"baseScore": 5.0, "vectorString": "v2"}}],
+         "cvssMetricV31": [{"type": "Secondary", "cvssData": {"baseScore": 7.0, "vectorString": "cna"}},
+                           {"type": "Primary", "cvssData": {"baseScore": 8.0, "vectorString": "nvd"}}]}
+    assert nvd.pick_cvss(m) == (8.0, "nvd")
+
+
+# ---------------- CNA exploit beyanı ----------------
+
+def _record(cve, exploits):
+    return {"cveMetadata": {"state": "PUBLISHED", "cveId": cve},
+            "containers": {"cna": {"providerMetadata": {"shortName": "juniper"},
+                                   "descriptions": [{"lang": "en", "value": "x"}],
+                                   **({"exploits": [{"lang": "en", "value": exploits}]} if exploits else {})}}}
+
+
+def test_cna_exploits_evidence_lifecycle(conn):
+    cve = "CVE-2026-103406"
+    store_parsed(conn, parse_record(_record(cve, "At least one instance of malicious exploitation has been reported to the Juniper SIRT.")))
+    ev = conn.execute("SELECT kind, detail FROM evidence WHERE cve_id=? AND source='cna_exploits'", (cve,)).fetchone()
+    assert ev["kind"] == "active" and ev["detail"].startswith("juniper beyanı")
+    # Beyan olumsuza dönerse kanıt silinir
+    store_parsed(conn, parse_record(_record(cve, "Juniper SIRT is not aware of any malicious exploitation of this vulnerability.")))
+    assert conn.execute("SELECT 1 FROM evidence WHERE cve_id=? AND source='cna_exploits'", (cve,)).fetchone() is None

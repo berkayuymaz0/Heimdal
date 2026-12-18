@@ -15,7 +15,7 @@ from .base import Collector
 
 log = logging.getLogger("heimdal")
 API = "https://api.github.com"
-POC_SOURCES = ("poc_github", "circl")
+POC_SOURCES = ("poc_github", "trickest", "circl")
 REANALYZE_DAYS = 30
 MIN_REMAINING = 15
 
@@ -56,7 +56,7 @@ class PocTrustCollector(Collector):
             " AND url LIKE 'https://github.com/%' ORDER BY first_seen DESC, cve_id DESC", POC_SOURCES).fetchall()
         out, seen = [], set()
         for r in rows:
-            if not poctrust.is_poc_repo_url(r["url"], from_poc_list=r["source"] == "poc_github"):
+            if not poctrust.is_poc_repo_url(r["url"], from_poc_list=r["source"] in ("poc_github", "trickest")):
                 continue
             root = poctrust.repo_root(r["url"])
             if root and root not in done and root not in seen:
