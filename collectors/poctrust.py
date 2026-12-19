@@ -51,9 +51,17 @@ class PocTrustCollector(Collector):
     def queue(self, conn, limit: int) -> list[tuple[str, str]]:
         cutoff = (datetime.now(timezone.utc) - timedelta(days=REANALYZE_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
         done = {r[0] for r in conn.execute("SELECT url FROM poc_repos WHERE analyzed_at >= ?", (cutoff,))}
+        # Öncelik (yaklaşık 25 bin depo, turda ≤150): önce seviyesi yalnızca GitHub PoC listelerine dayanan CVE'ler
+        # (sahte/zararlı depo ise seviye tamamen yanlış ve kullanıcı o kodu çalıştırabilir), sonra EPSS ve CVSS
+        # yüksek olanlar, sonra en yeniler.
+        marks = ",".join("?" * len(POC_SOURCES))
         rows = conn.execute(
-            f"SELECT url, cve_id, source FROM evidence WHERE source IN ({','.join('?' * len(POC_SOURCES))})"
-            " AND url LIKE 'https://github.com/%' ORDER BY first_seen DESC, cve_id DESC", POC_SOURCES).fetchall()
+            f"SELECT e.url, e.cve_id, e.source FROM evidence e LEFT JOIN vulns v ON v.cve_id = e.cve_id"
+            f" WHERE e.source IN ({marks}) AND e.url LIKE 'https://github.com/%'"
+            f" ORDER BY NOT EXISTS (SELECT 1 FROM evidence o WHERE o.cve_id = e.cve_id AND o.confidence = 'high'"
+            f"   AND o.source NOT IN ({marks})) DESC,"
+            " COALESCE(v.epss, 0) DESC, COALESCE(v.cvss, 0) DESC, e.first_seen DESC, e.cve_id DESC",
+            POC_SOURCES + POC_SOURCES).fetchall()
         out, seen = [], set()
         for r in rows:
             if not poctrust.is_poc_repo_url(r["url"], from_poc_list=r["source"] in ("poc_github", "trickest")):

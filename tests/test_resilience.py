@@ -179,7 +179,7 @@ def _events_and_subs(conn, n_subs=3):
     conn.execute("INSERT INTO events(cve_id, old_level, new_level, at) VALUES ('CVE-2024-0001', 1, 3, 'x')")
     for i in range(n_subs):
         conn.execute("INSERT INTO push_subscriptions(endpoint, p256dh, auth, min_level, created)"
-                     " VALUES (?, 'k', 'a', 1, 'x')", (f"https://p/{i}",))
+                     " VALUES (?, 'k', 'a', 1, 'x')", (f"https://fcm.googleapis.com/p/{i}",))
     conn.commit()
 
 
@@ -200,7 +200,7 @@ def test_dispatch_marks_before_sending(tmp_path, monkeypatch):
 def test_dispatch_parallel_and_prunes_failing(tmp_path, monkeypatch):
     conn = db.connect(tmp_path / "t.db")
     _events_and_subs(conn, 3)
-    conn.execute("UPDATE push_subscriptions SET fail_count = 4 WHERE endpoint = 'https://p/0'")
+    conn.execute("UPDATE push_subscriptions SET fail_count = 4 WHERE endpoint = 'https://fcm.googleapis.com/p/0'")
     conn.commit()
     monkeypatch.setattr(notifier, "_vapid", lambda: None)
     active, peak, lock = [0], [0], threading.Lock()
@@ -212,12 +212,12 @@ def test_dispatch_parallel_and_prunes_failing(tmp_path, monkeypatch):
         time.sleep(0.05)
         with lock:
             active[0] -= 1
-        return {"https://p/0": (False, 500), "https://p/1": (False, 410)}.get(s["endpoint"], (True, None))
+        return {"https://fcm.googleapis.com/p/0": (False, 500), "https://fcm.googleapis.com/p/1": (False, 410)}.get(s["endpoint"], (True, None))
     monkeypatch.setattr(notifier, "_push", push)
     r = notifier.dispatch(conn)
     assert r["sent"] == 1 and peak[0] > 1                       # paralel gönderildi
     left = {x[0] for x in conn.execute("SELECT endpoint FROM push_subscriptions")}
-    assert left == {"https://p/2"}                              # 5. hata ve 410 silindi
+    assert left == {"https://fcm.googleapis.com/p/2"}                              # 5. hata ve 410 silindi
 
 
 # ---------------- şema / kilit ----------------

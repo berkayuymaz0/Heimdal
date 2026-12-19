@@ -6,8 +6,8 @@ bir *kanıt seviyesi* (E-level) ve bu seviyeyi doğuran kanıtlar tutulur.
 | Seviye | Anlamı | Kaynaklar |
 |---|---|---|
 | E3 | Aktif sömürü (in-the-wild) | CISA KEV, ENISA EUVD exploited, MSRC `Exploited:Yes`, Fortinet/Cisco/Palo Alto/Ivanti PSIRT resmi ifadeleri, Rapid7'nin kendi sömürü gözlemi (MDR/IR), Apple / Chrome / Android bülten notları, CVE kaydındaki CNA exploit beyanı (ör. Juniper), Google Project Zero 0-day ITW listesi, CERT/CC, JPCERT/CC, CERT-FR ve CISA ICS duyuruları, CISA SSVC `active`, Shadowserver honeypot ve CIRCL/CISA/ENISA KEV katalogları (CIRCL Vulnerability-Lookup üzerinden), VulnCheck KEV* |
-| E2 | Silahlanmış exploit | Metasploit (exploit/auxiliary), Nuclei, Exploit-DB doğrulanmış (DoS hariç) |
-| E1 | Public PoC | PoC-in-GitHub, Trickest (adında CVE geçen GitHub depoları), Exploit-DB (doğrulanmamış/DoS), SSVC `poc`, vendor "PoC mevcut" ifadeleri, CIRCL PoC bildirimleri (GitHub depo/advisory, Exploit-DB, Packet Storm), VulnCheck XDB* |
+| E2 | Silahlanmış exploit | Metasploit (exploit/auxiliary), Nuclei (toplu tarama şablonu; çoğu yalnızca tespit eder ama internet çapında hedef bulmayı sağlar) |
+| E1 | Public PoC | PoC-in-GitHub, Trickest (adında CVE geçen GitHub depoları), Exploit-DB (tümü; "doğrulanmış" yalnızca OffSec'in bir kez test ettiğini gösterir, açıklamada belirtilir), SSVC `poc`, vendor "PoC mevcut" ifadeleri, CIRCL PoC bildirimleri (GitHub depo/advisory, Exploit-DB, Packet Storm), VulnCheck XDB* |
 | E0 | Kanıt yok | — |
 
 \* `VULNCHECK_API_TOKEN` ile açılır (ücretsiz community hesabı).
@@ -43,7 +43,9 @@ Tek süreç/tek worker çalıştırın: tarama motoru API sürecinin içinde bir
 
 Arayüzde **🔑 API anahtarları** bölümünden girilir: GitHub token, VulnCheck token ve bildirim iletişim adresi.
 Her anahtar **Test et** ile ilgili servise karşı denenebilir (kaydetmeden). Anahtarlar `data/heimdal.db` içinde
-saklanır (dosya izni 600), API'den yalnızca maskeli döner ve uç noktalar yalnızca localhost'tan kabul edilir.
+saklanır (dosya izni 600), API'den yalnızca maskeli döner ve uç noktalar yalnızca localhost'tan kabul edilir: bağlantı loopback olmalı, `Host`
+başlığı `localhost`/`127.0.0.1`/`[::1]` olmalı ve tarayıcı `Origin` gönderdiyse o da yerel olmalı (DNS rebinding ve
+aynı makinedeki ters vekile karşı). Manuel tarama (`POST /api/scan`) da aynı kurala tabidir.
 Arayüzden girilen değer aynı adlı ortam değişkeninin önüne geçer.
 
 ### Ortam değişkenleri
@@ -168,6 +170,8 @@ Bu bölümdeki özellikler örnek VulnRadar projesinden uyarlandı. **Hiçbiri s
   grup). ENISA, CISA KEV verisini EUVD'ye aktardığı için CISA varken ayrı sayılmaz. CERT'lerin üretici beyanı aktarması
   ("Cisco indique que…", "According to Microsoft…") üreticinin grubundadır. VulnCheck KEV, CIRCL kataloğu ve Project Zero listesi derlemedir; yalnızca
   başka grup yoksa sayılırlar. Detayda "N bağımsız kaynak grubu (CISA, Microsoft)" yazar. Filtre: *Diğer → Tek kaynağa dayanan E3*.
+  Yalnızca derleyiciye dayanan E3'ler (`vulns.e3_basis`) listede "yalnız VulnCheck" rozetiyle işaretlenir ve 🚨 Acil
+  listesinde (`sort=urgent`) bağımsız doğrulananlardan sonra gelir.
 - **CWE**: CVE kaydındaki ilk CWE saklanır (önce CNA, sonra CISA ADP) ve detayda gösterilir. *Diğer → Zafiyet türü* filtresi
   vardır: komut/kod enjeksiyonu, deserialization, dosya yükleme, bellek bozulması, kimlik doğrulama atlatma, yetki yükseltme,
   SQLi, XSS, SSRF, dizin geçişi. Mevcut E1+ kayıtlar ilk açılışta bir kez CVE Program'dan yeniden okunur
@@ -200,6 +204,8 @@ Her PoC deposu statik sinyallerle **Güvenilir / Belirsiz / Şüpheli / Kaldır�
 
 Yalnızca PoC deposu olan URL'ler analiz edilir (projenin kendi advisory/issue sayfaları değil). Analiz depo başına
 3 GitHub API isteği kullanır: **tokensız saatte ~15 depo**, `GITHUB_TOKEN` ile tur başına 150 depo. 30 günde bir yenilenir.
+Sıra: önce seviyesi yalnızca GitHub PoC listelerine dayanan CVE'ler, sonra EPSS ve CVSS'i yüksek olanlar. Analiz edilmemiş
+depolar detayda "henüz güven analizi yapılmadı" uyarısıyla gösterilir.
 
 ## Tarayıcı bildirimleri (Web Push)
 
@@ -211,7 +217,8 @@ Bir taramada 3'ten fazla olay varsa tek özet bildirim gönderilir. Bir kaynağ�
 
 Web Push yalnızca **HTTPS veya localhost** üzerinde çalışır. Sunucuyu ağda paylaşacaksanız önüne
 TLS sonlandıran bir ters vekil (Caddy, nginx) koyun. VAPID anahtarı `data/vapid_private.pem`
-dosyasındadır; silinirse mevcut abonelikler geçersizleşir.
+dosyasındadır; silinirse mevcut abonelikler geçersizleşir. Abonelik yalnızca tarayıcıların push servislerine
+(FCM, Mozilla, Apple, Windows) kabul edilir; başka adres sunucuyu keyfi hostlara istek atan bir araca çevirirdi.
 
 ## Yapı
 

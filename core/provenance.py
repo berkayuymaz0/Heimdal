@@ -97,11 +97,21 @@ def cve_groups(conn, cve: str) -> list[str]:
     return groups(((r[0], r[1]) for r in rows), v[0] if v else None)
 
 
+def aggregator_basis(g: list[str]) -> str | None:
+    """Aktif sömürü yalnızca derleyicilere (VulnCheck, CIRCL, Project Zero) dayanıyorsa onların adları, yoksa None.
+    Derleyiciler başkasının raporunu toplar; kriterleri CISA'dan geniştir (VulnCheck: "kamuya açık olarak sömürüldüğü
+    bildirilen" her açık). Seviye E3 kalır ama arayüz bunu ayırt eder ve Acil listesinde sona alır."""
+    return ", ".join(g) if g and set(g) <= AGGREGATORS else None
+
+
 def refresh_groups(conn, cve_ids=None) -> None:
-    """vulns.e3_groups: aktif sömürü kanıtının bağımsız grup sayısı (E3 değilse NULL)."""
+    """vulns.e3_groups: aktif sömürü kanıtının bağımsız grup sayısı; vulns.e3_basis: yalnız derleyiciye dayanıyorsa
+    derleyici adları (E3 değilse ikisi de NULL)."""
     if cve_ids is None:
         cve_ids = [r[0] for r in conn.execute("SELECT cve_id FROM vulns WHERE e_level = 3")]
-        conn.execute("UPDATE vulns SET e3_groups = NULL WHERE e_level != 3 AND e3_groups IS NOT NULL")
+        conn.execute("UPDATE vulns SET e3_groups = NULL, e3_basis = NULL WHERE e_level != 3"
+                     " AND (e3_groups IS NOT NULL OR e3_basis IS NOT NULL)")
     for cve in set(cve_ids):
         g = cve_groups(conn, cve)
-        conn.execute("UPDATE vulns SET e3_groups = ? WHERE cve_id = ?", (len(g) or None, cve))
+        conn.execute("UPDATE vulns SET e3_groups = ?, e3_basis = ? WHERE cve_id = ?",
+                     (len(g) or None, aggregator_basis(g), cve))

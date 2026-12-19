@@ -20,6 +20,7 @@ import re
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import ipaddress
 
@@ -30,7 +31,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from collectors import ALL
-from core import db, exposure, heartbeat, notifier, settings, telegram, telegram_bot
+from core import db, exposure, heartbeat, notifier, poctrust, settings, telegram, telegram_bot
 from core.exploitability import CONFLICT_SQL, LEVEL_LABEL
 from core.provenance import cve_groups
 from core.scanner import Scanner
@@ -315,7 +316,7 @@ def vulns(request: Request, limit: int = Query(50, ge=1, le=500), offset: int = 
                    v.e_level, v.e_changed_at, v.kev_date, v.ransomware, v.ssvc_exploitation, v.ssvc_automatable,
                    v.seen_24h, v.seen_7d, v.trending_at, v.record_status, v.kev_due, v.first_poc_at, v.first_weapon_at, v.first_active_at,
                    {filters.LAST_CHANGE} AS last_change, {exposure.EXPOSURE_SQL} AS exposure,
-                   v.cwe, v.e3_groups, {CONFLICT_SQL} AS conflict,
+                   v.cwe, v.e3_groups, v.e3_basis, {CONFLICT_SQL} AS conflict,
                    EXISTS (SELECT 1 FROM context c WHERE c.cve_id = v.cve_id AND c.kind = 'zdi_0day') AS zdi_0day,
                    (SELECT GROUP_CONCAT(source || ':' || n || ':' || k) FROM
                        (SELECT source, COUNT(*) n,
@@ -415,10 +416,19 @@ def vuln_detail(cve_id: str):
                            " ORDER BY kind, COALESCE(source_date, substr(seen_at, 1, 10)) DESC", (cve_id,)).fetchall()
     groups = cve_groups(conn, cve_id)
     conflict = conn.execute(f"SELECT {CONFLICT_SQL} FROM vulns v WHERE v.cve_id = ?", (cve_id,)).fetchone()[0]
+    # Güven analizi henüz yapılmamış PoC depoları: kullanıcı kodu çalıştırmadan önce uyarılsın
+    roots = {e["url"]: poctrust.repo_root(e["url"]) for e in ev if e["source"] in ("poc_github", "trickest", "circl")
+             and poctrust.is_poc_repo_url(e["url"], from_poc_list=e["source"] != "circl")}
+    analyzed = {r[0] for r in conn.execute(
+        f"SELECT url FROM poc_repos WHERE analyzed_at IS NOT NULL AND url IN ({','.join('?' * len(roots))})",
+        list(set(roots.values())))} if roots else set()
     conn.close()
     d = dict(v)
     d["level_label"] = LEVEL_LABEL[d["e_level"]]
     d["evidence"] = [dict(e) for e in ev]
+    for e in d["evidence"]:
+        if e["url"] in roots:
+            e["unanalyzed"] = roots[e["url"]] not in analyzed
     d["affected"] = [dict(a) for a in aff]
     d["events"] = [dict(e) for e in events]
     d["poc_repos"] = [dict(r) | {"reasons": json.loads(r["reasons"] or "[]")} for r in repos]
@@ -544,7 +554,8 @@ def health():
     return JSONResponse(body, 200 if body["ok"] else 503)
 
 
-def scan_now():
+def scan_now(request: Request):
+    _require_local(request)
     if os.environ.get("HEIMDAL_SCANNER", "1") == "0":
         raise HTTPException(503, "Tarama motoru kapalı (HEIMDAL_SCANNER=0)")
     if not scanner.trigger():
@@ -558,15 +569,35 @@ if not PUBLIC:
 
 # ---------------- API anahtarları ----------------
 
+LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
+
+
+def _hostname(netloc: str) -> str:
+    """'localhost:8000' / '[::1]:8000' → 'localhost' / '::1'."""
+    try:
+        return (urlsplit("//" + netloc).hostname or "").lower()
+    except ValueError:
+        return ""
+
+
 def _require_local(request: Request) -> None:
-    """Anahtar uç noktaları yalnızca bu makineden kullanılabilir (sunucu ağa açılsa bile)."""
+    """Anahtar uç noktaları yalnızca bu makineden kullanılabilir (sunucu ağa açılsa bile).
+
+    Bağlantının loopback olması yetmez: DNS rebinding ile localhost'a çözülen bir saldırgan sayfası da loopback'ten
+    bağlanır ama Host başlığı kendi alan adıdır. Aynı makinedeki bir reverse proxy de dış istekleri loopback'ten getirir.
+    Bu yüzden Host yerel bir ad olmalı ve tarayıcı Origin gönderdiyse o da yerel olmalı (siteler arası istek değil).
+    """
+    msg = "Bu işlem yalnızca sunucunun çalıştığı makineden (http://localhost) yapılabilir"
     host = request.client.host if request.client else ""
     try:
-        if ipaddress.ip_address(host).is_loopback:
-            return
+        loopback = ipaddress.ip_address(host).is_loopback
     except ValueError:
-        pass
-    raise HTTPException(403, "API anahtarları yalnızca sunucunun çalıştığı makineden (localhost) yönetilebilir")
+        loopback = False
+    if not loopback or _hostname(request.headers.get("host", "")) not in LOCAL_HOSTS:
+        raise HTTPException(403, msg)
+    origin = request.headers.get("origin")
+    if origin and _hostname(urlsplit(origin).netloc) not in LOCAL_HOSTS:
+        raise HTTPException(403, msg)
 
 
 def _spec(key: str) -> dict:

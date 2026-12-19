@@ -9,6 +9,7 @@ import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from cryptography.hazmat.primitives import serialization
 from py_vapid import Vapid
@@ -25,6 +26,22 @@ SEND_WORKERS = 16
 SEND_TIMEOUT = 10
 MAX_FAILS = 5   # art arda bu kadar başarısız gönderimde abonelik silinir
 STALE_HOURS = 24  # bundan eski olaylar bildirilmez (ör. uzun kesinti veya yedekten geri yükleme sonrası)
+# Tarayıcıların push servisleri. Başka adrese abonelik kabul edilmez: yoksa /api/push/test ve dispatch sunucuyu
+# keyfi hostlara istek atan bir araca (SSRF) çevirir ve abonelik kotası sahte kayıtlarla doldurulabilir.
+PUSH_HOSTS = ("fcm.googleapis.com", "android.googleapis.com", "web.push.apple.com")
+PUSH_HOST_SUFFIXES = (".push.services.mozilla.com", ".notify.windows.com", ".push.apple.com")
+
+
+def allowed_endpoint(endpoint) -> bool:
+    try:
+        u = urlsplit(endpoint) if isinstance(endpoint, str) else None
+        port = u.port if u else None
+    except ValueError:
+        return False
+    if not u or u.scheme != "https" or port is not None or u.username or u.password:
+        return False
+    host = (u.hostname or "").lower()
+    return host in PUSH_HOSTS or host.endswith(PUSH_HOST_SUFFIXES)
 
 
 def _epoch_ms(at: str) -> int | None:
@@ -53,8 +70,10 @@ def public_key() -> str:
 
 def subscribe(conn, sub: dict, min_level: int, notify_trending: bool = False) -> None:
     keys = sub.get("keys") or {}
-    if not sub.get("endpoint", "").startswith("https://") or not keys.get("p256dh") or not keys.get("auth"):
+    if not isinstance(keys, dict) or not keys.get("p256dh") or not keys.get("auth"):
         raise ValueError("geçersiz abonelik")
+    if not allowed_endpoint(sub.get("endpoint")):
+        raise ValueError("desteklenmeyen push servisi")
     conn.execute(
         "INSERT INTO push_subscriptions(endpoint, p256dh, auth, min_level, notify_trending, created)"
         " VALUES (?,?,?,?,?,?)"
@@ -72,6 +91,8 @@ def unsubscribe(conn, endpoint: str) -> None:
 
 def _push(sub_row, payload: dict) -> tuple[bool, int | None]:
     """Yalnızca ağ isteği; veritabanına dokunmaz (paralel çalıştırılabilsin diye). (başarılı mı, HTTP durumu)"""
+    if not allowed_endpoint(sub_row["endpoint"]):
+        return False, 410   # eski sürümden kalan geçersiz kayıt: istek atmadan silinsin
     info = {"endpoint": sub_row["endpoint"], "keys": {"p256dh": sub_row["p256dh"], "auth": sub_row["auth"]}}
     try:
         webpush(info, json.dumps(payload), vapid_private_key=str(KEY_PATH),

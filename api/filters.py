@@ -48,6 +48,9 @@ LAST_CHANGE = "v.last_change"
 SORTS = {
     "level": f"v.e_level DESC, {LAST_CHANGE} DESC NULLS LAST, COALESCE(v.epss, 0) DESC",
     "changed": f"{LAST_CHANGE} DESC NULLS LAST, v.e_level DESC",
+    # Acil: aynı yenilikte önce bağımsız bir kurumun (CISA, üretici, CERT) doğruladığı E3'ler, yalnızca derleyiciye
+    # (VulnCheck vb.) dayananlar sonra
+    "urgent": f"v.e3_basis IS NOT NULL, {LAST_CHANGE} DESC NULLS LAST, v.e_level DESC",
     "published": "v.published DESC NULLS LAST, v.e_level DESC",
     "kev": "v.kev_date DESC NULLS LAST, v.e_level DESC",
     "epss": "v.epss DESC NULLS LAST",

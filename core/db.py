@@ -267,6 +267,31 @@ def _repair_text_evidence(conn) -> None:
     conn.execute("INSERT INTO feed_items(source, item_key, seen_at) VALUES ('heimdal', 'audit-repair:1', ?)", (now(),))
 
 
+def _demote_exploitdb(conn) -> None:
+    """Tek seferlik (2026-12-20 güvenlik incelemesi): Exploit-DB'nin "doğrulanmış" işareti yalnızca OffSec'in exploit'i
+    bir kez test ettiğini gösterir; bu kayıtlar artık E2 değil E1 (PoC). Toplayıcı ETag ile "değişmedi" dönebileceği ve
+    add_evidence türü düşürmediği için mevcut kayıtlar burada çevrilir. Düşüşler yalnızca iz bırakır (bildirim gitmez).
+    Nuclei kanıtlarının açıklamasına da "toplu tespit; sömürü kodu içermeyebilir" notu eklenir."""
+    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if not {"feed_items", "evidence", "events"} <= tables:
+        return
+    if conn.execute("SELECT 1 FROM feed_items WHERE source='heimdal' AND item_key='edb-poc:1'").fetchone():
+        return
+    from collectors.nuclei import NUCLEI_PREFIX
+    touched = {r[0] for r in conn.execute("SELECT DISTINCT cve_id FROM evidence WHERE source = 'exploitdb'"
+                                          " AND kind = 'weaponized'")}
+    conn.execute("UPDATE evidence SET kind = 'poc', detail = detail || ' · doğrulanmış'"
+                 " WHERE source = 'exploitdb' AND kind = 'weaponized'")
+    conn.execute("UPDATE evidence SET detail = ? || substr(detail, length('Nuclei şablonu: ') + 1)"
+                 " WHERE source = 'nuclei' AND detail LIKE 'Nuclei şablonu: %'", (NUCLEI_PREFIX,))
+    if touched:
+        from core.exploitability import recompute, refresh_speed
+        recompute(conn, touched, emit_events=True, source="exploitdb")
+        refresh_speed(conn, touched)
+        log.info("Exploit-DB doğrulanmış kayıtları E1'e çevrildi: %d CVE yeniden hesaplandı", len(touched))
+    conn.execute("INSERT INTO feed_items(source, item_key, seen_at) VALUES ('heimdal', 'edb-poc:1', ?)", (now(),))
+
+
 def _fix_promoted_circl_reports(conn) -> None:
     """Onarım: eski sürümde PoC güven analizi, güvenilir bulduğu bir depoyu "exploited" diye işaretleyen CIRCL
     bildirimlerini de yüksek güvene çekiyordu; PoC deposu böylece aktif sömürü kanıtı sayılıp yanlış E3 üretti.
@@ -328,7 +353,7 @@ MIGRATIONS = {
               # CVE kaydındaki ilk CWE (problemTypes) ve adı
               "cwe": "TEXT", "cwe_name": "TEXT",
               # Aktif sömürü kanıtının dayandığı bağımsız kurum grubu sayısı (core/provenance.py)
-              "e3_groups": "INTEGER"},
+              "e3_groups": "INTEGER", "e3_basis": "TEXT"},
     # Kaynağın verdiği gerçek tarih (KEV dateAdded, Exploit-DB yayın tarihi...). Yoksa ve kanıt ilk
     # çalıştırmadan sonra geldiyse görüldüğü an; ilk çalıştırmada (bootstrap) gelen tarihsiz kanıtta boş kalır.
     "evidence": {"source_date": "TEXT"},
@@ -366,7 +391,7 @@ def _migrate(conn: sqlite3.Connection) -> None:
         conn.execute("DELETE FROM http_cache")
         from core.exploitability import refresh_speed
         refresh_speed(conn)
-    if "vulns.e3_groups" in added and "e_level" in vcols:
+    if ("vulns.e3_groups" in added or "vulns.e3_basis" in added) and "e_level" in vcols:
         from core.provenance import refresh_groups
         refresh_groups(conn)
     if "events.source" in added and "updated" in {r[1] for r in conn.execute("PRAGMA table_info(vulns)")}:
@@ -376,6 +401,7 @@ def _migrate(conn: sqlite3.Connection) -> None:
     _start_nvd_vendor_backfill(conn)
     _start_cwe_backfill(conn)
     _repair_text_evidence(conn)
+    _demote_exploitdb(conn)
     conn.execute("CREATE INDEX IF NOT EXISTS ix_vulns_last_change ON vulns(e_level, last_change)")
     conn.execute("CREATE INDEX IF NOT EXISTS ix_vulns_last_change2 ON vulns(last_change)")
     conn.execute("CREATE INDEX IF NOT EXISTS ix_vulns_trending ON vulns(trending_at)")

@@ -213,6 +213,7 @@
   .b-weaponized { color: var(--e2); border-color: color-mix(in srgb, var(--e2) 55%, transparent); background: color-mix(in srgb, var(--e2) 10%, transparent); }
   .b-poc { color: var(--e1); border-color: color-mix(in srgb, var(--e1) 55%, transparent); background: color-mix(in srgb, var(--e1) 9%, transparent); }
   .b-low { border-style: dashed; color: var(--muted); background: none; }
+  .unanalyzed { color: var(--e2); }
   .b-ransom { background: var(--e3); color: var(--bg); border-color: var(--e3); font-weight: 600; }
   .b-warn { background: var(--e2); color: var(--bg); border-color: var(--e2); font-weight: 600; }
   .b-trend { color: var(--trend); border-color: color-mix(in srgb, var(--trend) 55%, transparent); background: color-mix(in srgb, var(--trend) 10%, transparent); }
@@ -492,6 +493,7 @@
       <select id="sort">
         <option value="level">Sırala: seviye</option>
         <option value="changed">Sırala: son seviye yükselmesi</option>
+        <option value="urgent">Sırala: acil (bağımsız doğrulanmış önce)</option>
         <option value="published">Sırala: yayın tarihi</option>
         <option value="kev">Sırala: KEV'e eklenme</option>
         <option value="epss">Sırala: EPSS</option>
@@ -521,7 +523,7 @@
 
   <div class="legend">
     <span class="item"><span class="lvl l3">E3</span> aktif sömürü (KEV, EUVD, MSRC, vendor PSIRT, Shadowserver honeypot, SSVC active)</span>
-    <span class="item"><span class="lvl l2">E2</span> silahlanmış exploit (Metasploit, Nuclei, doğrulanmış EDB)</span>
+    <span class="item"><span class="lvl l2">E2</span> silahlanmış exploit (Metasploit, Nuclei)</span>
     <span class="item"><span class="lvl l1">E1</span> public PoC (GitHub, EDB, SSVC poc)</span>
     <span class="item"><span class="lvl l0">E0</span> kanıt yok</span>
     <span class="item"><span class="badge b-low">kesikli</span> haber kaynaklı, düşük güven (seviyeyi yükseltmez)</span>
@@ -592,7 +594,7 @@ async function loadStats() {
   try { s = await getJSON("/api/stats"); } catch { return; }   // bağlantı bandı ayrıca gösterilir
   const L = s.levels, E = s.events_24h, total = s.total || 1;
   const LV = [[3, "Aktif sömürü", "KEV, EUVD, MSRC, vendor PSIRT, honeypot"],
-              [2, "Silahlanmış exploit", "Metasploit, Nuclei, doğrulanmış Exploit-DB"],
+              [2, "Silahlanmış exploit", "Metasploit, Nuclei"],
               [1, "Public PoC", "GitHub PoC, Exploit-DB, SSVC poc"]];
   const main = LV.map(([l, t, src]) => `<button class="stat lvcard v${l}" data-act="level${l}" title="${esc(src)} · tıkla: yalnızca E${l}">
       <div class="k"><span class="lvl l${l}">E${l}</span>${esc(t)}</div>
@@ -625,8 +627,8 @@ const DEFAULT_STATE = { levels: [3, 2, 1], q: "", vendor: "", sources: [], date_
   conflict: false, single_source: false, zdi_0day: false, distro_pending: false, cwe_type: "", sort: "published" };
 const PRESETS = [
   { id: "all", label: "↺ Varsayılan", tip: "Tüm exploitable (E1+) zafiyetler, seviyeye göre", set: {} },
-  { id: "urgent", label: "🚨 Acil", tip: "Son 7 günde aktif sömürüye (E3) geçenler veya KEV'e eklenenler",
-    set: { levels: [3], date_field: "any", days: "7", sort: "changed" } },
+  { id: "urgent", label: "🚨 Acil", tip: "Son 7 günde aktif sömürüye (E3) geçenler veya KEV'e eklenenler; CISA, üretici veya CERT'in doğruladıkları önce, yalnız derleyiciye (VulnCheck) dayananlar sonra",
+    set: { levels: [3], date_field: "any", days: "7", sort: "urgent" } },
   { id: "early", label: "⚡ Erken uyarı", tip: "Son 30 günde: silahlanmış exploit var ama henüz sömürü kanıtı ve KEV kaydı yok (EPSS'e göre)",
     set: { levels: [2], kev: "no", days: "30", date_field: "any", sort: "epss" } },
   { id: "new", label: "🆕 Yeni exploitable", tip: "Son 7 günde yayınlanmış ve PoC/exploit'i çıkmış",
@@ -788,6 +790,7 @@ function rowHtml(v) {
   const bad = (v.poc_trust.supheli || 0) + (v.poc_trust.kaldirilmis || 0);
   const sig = [
     expoBadge(v.exposure),
+    v.e_level === 3 && v.e3_basis && `<span class="badge b-low" title="Aktif sömürü kanıtı yalnızca derleyici kaynağa (${esc(v.e3_basis)}) dayanıyor; CISA, üretici veya CERT henüz doğrulamadı. Derleyiciler başka raporları toplar, kriterleri daha geniştir.">yalnız ${esc(v.e3_basis)}</span>`,
     v.ransomware && '<span class="badge b-ransom">Ransomware</span>',
     v.trending ? `<span class="badge b-trend" title="24 saatte ${v.seen_24h} bahsetme">🔥 Gündemde · ${v.seen_24h}</span>`
       : v.seen_24h ? `<span class="badge" title="24 saatte sosyal medya bahsetmesi">💬 ${v.seen_24h}</span>` : "",
@@ -854,7 +857,8 @@ async function openDetail(cve) {
   const v = await getJSON("/api/vulns/" + encodeURIComponent(cve));
   const evItem = e => `<li><div class="evl"><span class="badge b-${e.confidence === "high" ? esc(e.kind) : "low"}">${esc(SRC[e.source] || e.source)}${e.more?.length ? `<span class="n">×${e.more.length + 1}</span>` : ""}</span>
       <a href="${esc(safeUrl(e.url))}" target="_blank" rel="noopener noreferrer">${esc(e.detail || e.url)}</a></div>
-      <div class="sub">ilk görülme: ${esc(day(e.first_seen))}${e.confidence !== "high" ? " · düşük güven" : ""}${e.more?.length
+      <div class="sub">ilk görülme: ${esc(day(e.first_seen))}${e.confidence !== "high" ? " · düşük güven" : ""}${e.unanalyzed
+        ? ` · <span class="unanalyzed" title="Sahte PoC depoları arka kapı veya bilgi çalan zararlı içerebilir">⚠ henüz güven analizi yapılmadı — kodu incelemeden çalıştırmayın</span>` : ""}${e.more?.length
         ? ` · diğer bağlantılar: ${e.more.map((u, i) => `<a href="${esc(safeUrl(u))}" target="_blank" rel="noopener noreferrer">${i + 2}</a>`).join(" ")}` : ""}</div></li>`;
   // Aynı kaynak + aynı açıklama (ör. aynı Apple notu iOS/macOS/tvOS bültenlerinde) tek satırda, diğer linkler numaralı
   const grouped = [];
@@ -873,7 +877,8 @@ async function openDetail(cve) {
   const singleNote = v.e_level === 3 && groups.length === 1
     ? `<div class="warnbox">Aktif sömürü kanıtı tek bir bağımsız kaynağa dayanıyor: <b>${esc(groups[0])}</b>${activeSrc.length > 1
         ? ` (${activeSrc.map(x => esc(SRC[x] || x)).join(", ")} aynı kurumun kayıtları veya derlemeleri)` : ""}. Başka bir kurum henüz doğrulamadı.${
-        activeSrc.length === 1 && TEXT_SOURCES.has(activeSrc[0]) ? " Bu kanıt bülten metninin otomatik sınıflandırılmasına dayanır; aşağıdaki kaynak cümlesini kontrol edin." : ""}</div>`
+        activeSrc.length === 1 && TEXT_SOURCES.has(activeSrc[0]) ? " Bu kanıt bülten metninin otomatik sınıflandırılmasına dayanır; aşağıdaki kaynak cümlesini kontrol edin." : ""}${
+        v.e3_basis ? ` <b>${esc(v.e3_basis)}</b> bir derleyicidir: kamuya açık sömürü raporlarını toplar ve CISA'dan daha geniş bir kriterle listeler. Atıf yaptığı kaynağı aşağıdaki bağlantıdan kontrol edin.` : ""}</div>`
     : "";
   const ctx = v.context || [];
   const denials = ctx.filter(c => c.kind === "denial" || c.kind === "correction");

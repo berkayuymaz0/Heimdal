@@ -209,9 +209,9 @@
         <div class="rung r3"><span class="lvl l3">E3</span><div><b>Aktif sömürü</b><div class="sub"><span class="n" data-n="3"></span></div></div>
           <div class="sub">Gerçek saldırılarda kullanıldığı doğrulanmış: CISA KEV, VulnCheck KEV, ENISA EUVD, Microsoft "Exploited: Yes", vendor PSIRT'in "aktif sömürü" ifadesi, Shadowserver honeypot gözlemi, CISA SSVC <code>active</code>.</div></div>
         <div class="rung r2"><span class="lvl l2">E2</span><div><b>Silahlanmış exploit</b><div class="sub"><span class="n" data-n="2"></span></div></div>
-          <div class="sub">Herkesin tek komutla çalıştırabileceği, bakımı yapılan araçlarda hazır: Metasploit modülü, Nuclei şablonu, Exploit-DB'de doğrulanmış (DoS olmayan) exploit.</div></div>
+          <div class="sub">Herkesin tek komutla çalıştırabileceği, bakımı yapılan araçlarda hazır: Metasploit modülü veya Nuclei şablonu. Nuclei şablonlarının çoğu açığı sömürmez, yalnızca tespit eder; ama saldırganın internet çapında tarayıp savunmasız sistemleri saniyeler içinde bulmasını sağladığı için toplu sömürünün ilk adımıdır.</div></div>
         <div class="rung r1"><span class="lvl l1">E1</span><div><b>Public PoC</b><div class="sub"><span class="n" data-n="1"></span></div></div>
-          <div class="sub">Kamuya açık kavram kanıtı kodu var ama olgun bir araçta değil: GitHub PoC depoları, doğrulanmamış Exploit-DB kayıtları, CISA SSVC <code>poc</code>, VulnCheck XDB.</div></div>
+          <div class="sub">Kamuya açık kavram kanıtı kodu var ama olgun bir araçta değil: GitHub PoC depoları, Exploit-DB kayıtları ("doğrulanmış" olanlar dahil: bu işaret OffSec'in exploit'i bir kez test ettiğini gösterir, bakımı yapılan bir araç olduğunu değil; çoğu 2015 öncesidir), CISA SSVC <code>poc</code>, VulnCheck XDB.</div></div>
         <div class="rung r0"><span class="lvl l0">E0</span><div><b>Kanıt yok</b><div class="sub"><span class="n" data-n="0"></span></div></div>
           <div class="sub">İzleniyor (ör. gündemde olduğu için) ama güvenilir bir sömürü kanıtı henüz yok. Bu "güvenli" demek değildir, sadece "kanıt görülmedi" demektir.</div></div>
       </div>
@@ -306,7 +306,9 @@
           CISA KEV kopyası tek bir "CISA" grubudur. CNA beyanı üreticinin kendi PSIRT'idir; ENISA, CISA KEV'i aktardığı için CISA
           varken ayrı sayılmaz; CERT'lerin üretici beyanı aktarması üreticinin grubundadır. VulnCheck KEV, CIRCL kataloğu ve Project Zero listesi başka kurumların beyanlarını
           derler; yalnızca başka grup yoksa sayılırlar. Tek gruba dayanan E3'ler detayda uyarı alır ve "Tek kaynağa dayanan E3"
-          filtresiyle listelenebilir.</li>
+          filtresiyle listelenebilir. Aktif sömürü yalnızca bir derleyiciye dayanıyorsa listede <span class="badge b-low">yalnız VulnCheck</span>
+          gibi bir rozet çıkar: VulnCheck "kamuya açık olarak sömürüldüğü bildirilen" her açığı alır, kriteri CISA'dan geniştir.
+          Seviye yine E3'tür ama 🚨 Acil listesinde CISA, üretici veya CERT'in doğruladıklarından sonra sıralanır.</li>
         <li><b>Bağlam.</b> Detay panelinde şunlar gösterilir:
           <ul>
             <li>CWE zafiyet türü</li>
@@ -367,6 +369,9 @@
       <p style="margin-top:14px">Sonuç: <span class="badge b-ok">✓ güvenilir</span> (≥20 yıldız, 1+ yıllık hesap, işaret yok) ·
         <span class="badge">? belirsiz</span> · <span class="badge b-warn">⚠ şüpheli</span> · <span class="badge b-low">✕ kaldırılmış</span>.
         Şüpheli veya kaldırılmış depoya dayanan kanıt <b>düşük güvene indirilir</b> ve seviyeyi yükseltmez.</p>
+      <p>Analiz GitHub API sınırı yüzünden kademelidir. Sıra: önce seviyesi yalnızca GitHub PoC depolarına dayanan CVE'ler,
+        sonra EPSS ve CVSS'i yüksek olanlar. Henüz analiz edilmemiş depoların kanıt satırında
+        "henüz güven analizi yapılmadı — kodu incelemeden çalıştırmayın" uyarısı görünür.</p>
       <p class="note">Bu analiz bir ön elemedir, güvence değildir. "Güvenilir" işaretli bir PoC'yi bile kodunu okumadan ve izole bir ortam dışında çalıştırmayın.</p>
     </section>
 
@@ -454,8 +459,8 @@ const ROLE = {
   helpnetsecurity: [B("active", "aktif") + B("poc", "PoC"), "düşük", "Haber metninden sınıflandırma"],
   nvd: [B("info", "CVSS"), "–", "CVE kaydında olmayan CVSS puanını tamamlar; seviyeyi etkilemez"],
   metasploit: [B("weaponized", "silahlanmış"), "yüksek", "Modül referanslarındaki CVE'ler"],
-  nuclei: [B("weaponized", "silahlanmış"), "yüksek", "CVE şablonları"],
-  exploitdb: [B("weaponized", "silahlanmış") + B("poc", "PoC"), "yüksek", "Doğrulanmış ve DoS değilse silah, değilse PoC"],
+  nuclei: [B("weaponized", "silahlanmış"), "yüksek", "CVE tarama şablonları (çoğu yalnızca tespit eder; toplu hedef bulmayı sağlar)"],
+  exploitdb: [B("poc", "PoC"), "yüksek", "Tüm girdiler PoC; \"doğrulanmış\" (OffSec bir kez test etmiş) açıklamada belirtilir"],
   poc_github: [B("poc", "PoC"), "yüksek*", "GitHub PoC depoları (*şüpheli depolar düşük)"],
   thehackernews: [B("active", "aktif") + B("poc", "PoC"), "düşük", "Haber metninden sınıflandırma"],
   bleepingcomputer: [B("active", "aktif") + B("poc", "PoC"), "düşük", "Haber metninden sınıflandırma"],

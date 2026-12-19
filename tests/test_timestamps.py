@@ -78,7 +78,7 @@ def test_push_carries_event_time_and_skips_stale(conn, monkeypatch):
         db.ensure_vuln(conn, cve)
         conn.execute("INSERT INTO events(cve_id, old_level, new_level, at) VALUES (?, 1, 3, ?)", (cve, at))
     conn.execute("INSERT INTO push_subscriptions(endpoint, p256dh, auth, min_level, created)"
-                 " VALUES ('https://push.example/1', 'k', 'a', 1, 'x')")
+                 " VALUES ('https://fcm.googleapis.com/fcm/send/1', 'k', 'a', 1, 'x')")
     sent = []
     monkeypatch.setattr(notifier, "_vapid", lambda: None)
     monkeypatch.setattr(notifier, "_push", lambda s, p: (sent.append(p), (True, None))[1])
