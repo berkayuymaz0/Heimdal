@@ -52,7 +52,7 @@
   .brand p { margin: 0; color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .toolbar { margin-left: auto; display: flex; gap: 6px; align-items: center; }
   .toolbar button { height: 32px; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
-  .navlink { display: inline-flex; align-items: center; height: 32px; padding: 0 10px; border: 1px solid transparent; border-radius: 8px; color: var(--muted); font-size: 13px; white-space: nowrap; }
+  .navlink { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px; border: 1px solid transparent; border-radius: 8px; color: var(--muted); font-size: 13px; white-space: nowrap; }
   .navlink:hover { text-decoration: none; color: var(--text); background: var(--panel); border-color: var(--line); }
   .toolbar .sep { width: 1px; height: 20px; background: var(--line); margin: 0 4px; }
   .cnt { font-size: 11px; color: var(--muted); background: var(--bg); border: 1px solid var(--line); border-radius: 999px; padding: 0 6px; line-height: 16px; }
@@ -232,6 +232,8 @@
   .dhead { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 12px; padding: 14px 22px;
     background: color-mix(in srgb, var(--panel) 92%, transparent); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line); }
   .dhead .lvl { height: 26px; min-width: 38px; font-size: 13px; }
+  a.cvelink { color: inherit; }
+  a.cvelink:hover { color: var(--accent); }
   .dhead h2 { margin: 0; font-size: 17px; font-family: ui-monospace, "SF Mono", Menlo, monospace; }
   .dhead .close { margin-left: auto; }
   .dbody { padding: 18px 22px 36px; }
@@ -338,6 +340,20 @@
     .dbody { padding: 14px 14px 32px; }
     dl { grid-template-columns: 1fr; gap: 0 0; } dd { margin-bottom: 8px; }
     #toast { left: 10px; right: 10px; bottom: 10px; max-width: none; }
+    /* Liste ilk ekrana yaklaşsın: üst menü tek satır simge, mini sayaçlar yatay kaydırılan şerit */
+    .toolbar { flex-wrap: nowrap; justify-content: space-between; }
+    .toolbar .lbl { display: none; }
+    .toolbar .navlink, .toolbar button { padding: 0 10px; font-size: 16px; }
+    .stats-main { gap: 8px; }
+    .lvcard .d { font-size: 11.5px; }
+    .stat:not(.mini) { padding: 10px 12px; }
+    .stat:not(.mini) b { font-size: 22px; margin: 4px 0 2px; }
+    .dist { margin: 8px 0 6px; }
+    .stats-sub { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none;
+      padding-bottom: 2px; margin-right: -10px; padding-right: 10px; }
+    .stats-sub::-webkit-scrollbar { display: none; }
+    .stats-sub > .stat { flex: 0 0 68%; scroll-snap-align: start; }
+    .stat.mini .t, .stat.mini .d { white-space: nowrap; }
   }
 </style>
 </head>
@@ -357,11 +373,11 @@
     <div id="scanStatus"><span>Tarama durumu alınıyor…</span></div>
     <button id="scanBtn" class="primary" hidden title="Tüm kaynakları şimdi tara">⟳ Şimdi tara</button>
     <span class="sep"></span>
-    <a class="navlink" href="/istatistik.html" title="Grafikler: yükselmeler, vendor'lar, kaynaklar, exploit hızı">📊 İstatistik</a>
-    <a class="navlink" href="/nasil.html" title="Karar mekanizması ve kaynaklar">❓ Nasıl çalışır</a>
-    <button id="srcBtn" class="ghost" data-panel="srcPanel" title="Kaynak durumu">📡 Kaynaklar <span class="cnt" id="srcBadge"></span></button>
-    <button id="pushBtn" class="ghost" data-panel="pushPanel" title="Tarayıcı bildirimleri">🔔 Bildirimler</button>
-    <button id="keysBtn" class="ghost" hidden data-panel="keysPanel" title="API anahtarlarını yönet">🔑 API anahtarları <span class="cnt" id="keysBadge"></span></button>
+    <a class="navlink" href="/istatistik.html" title="Grafikler: yükselmeler, vendor'lar, kaynaklar, exploit hızı" aria-label="İstatistik">📊 <span class="lbl">İstatistik</span></a>
+    <a class="navlink" href="/nasil.html" title="Karar mekanizması ve kaynaklar" aria-label="Nasıl çalışır">❓ <span class="lbl">Nasıl çalışır</span></a>
+    <button id="srcBtn" class="ghost" data-panel="srcPanel" title="Kaynak durumu" aria-label="Kaynaklar">📡 <span class="lbl">Kaynaklar</span> <span class="cnt" id="srcBadge"></span></button>
+    <button id="pushBtn" class="ghost" data-panel="pushPanel" title="Tarayıcı bildirimleri" aria-label="Bildirimler">🔔 <span class="lbl">Bildirimler</span></button>
+    <button id="keysBtn" class="ghost" hidden data-panel="keysPanel" title="API anahtarlarını yönet" aria-label="API anahtarları">🔑 <span class="lbl">API anahtarları</span> <span class="cnt" id="keysBadge"></span></button>
   </div>
 </header>
 <div id="netbar" role="alert" hidden></div>
@@ -512,7 +528,7 @@
   </div>
 </main>
 <div id="backdrop"></div>
-<aside id="drawer" aria-hidden="true"></aside>
+<aside id="drawer" role="dialog" aria-modal="true" aria-labelledby="dcve" aria-hidden="true" inert></aside>
 <div id="toast" role="status"></div>
 
 <script>
@@ -723,6 +739,17 @@ function renderActive(d) {
 }
 
 const KIND_ORDER = { active: 0, weaponized: 1, poc: 2, low: 3 };
+// Detayda aynı türün kanıtları: önce resmî kataloglar, sonra üretici (PSIRT/CNA), CERT'ler, honeypot, exploit
+// depoları, derleyiciler (VulnCheck, CIRCL, Project Zero) ve en son haber/blog. Aynı sıradakiler tarihe göre kalır.
+const SRC_TIER = [
+  ["cisa_kev", "msrc", "euvd", "cisa_ssvc"],
+  ["fortinet", "cisco", "paloalto", "ivanti", "chrome", "android", "apple", "cna_exploits"],
+  ["certfr", "certcc", "jpcert", "cisa_ics"],
+  ["shadowserver"],
+  ["metasploit", "nuclei", "exploitdb", "poc_github", "trickest"],
+  ["vulncheck_kev", "circl", "zeroday_itw"],
+];
+const srcRank = s => { const i = SRC_TIER.findIndex(t => t.includes(s)); return i < 0 ? SRC_TIER.length : i; };
 // Tarih farkı (gün): b - a; 'YYYY-MM-DD' veya ISO
 const dayDiff = (a, b) => Math.round((Date.parse(String(b).slice(0, 10)) - Date.parse(String(a).slice(0, 10))) / 864e5);
 const todayIso = () => new Date().toISOString().slice(0, 10);
@@ -753,9 +780,11 @@ const EXPO = {
 };
 const expoBadge = t => EXPO[t] ? `<span class="badge b-net" title="${esc(EXPO[t].tip)}">${EXPO[t].badge}</span>` : "";
 function rowHtml(v) {
+  // Rozet rengi kaynağın bu CVE'deki gerçek kanıt türüdür (ör. SSVC "poc" ise sarı); eski API yanıtında kaynak varsayılanı
+  const kindOf = s => (v.evidence_kind || {})[s] || KIND[s] || "poc";
   const ev = Object.entries(v.evidence)
-    .sort((a, b) => (KIND_ORDER[KIND[a[0]]] ?? 2) - (KIND_ORDER[KIND[b[0]]] ?? 2) || b[1] - a[1])
-    .map(([s, n]) => `<span class="badge b-${KIND[s] || "poc"}">${esc(SRC[s] || s)}${n > 1 ? `<span class="n">×${n}</span>` : ""}</span>`).join("");
+    .sort((a, b) => (KIND_ORDER[kindOf(a[0])] ?? 2) - (KIND_ORDER[kindOf(b[0])] ?? 2) || b[1] - a[1])
+    .map(([s, n]) => `<span class="badge b-${esc(kindOf(s))}">${esc(SRC[s] || s)}${n > 1 ? `<span class="n">×${n}</span>` : ""}</span>`).join("");
   const bad = (v.poc_trust.supheli || 0) + (v.poc_trust.kaldirilmis || 0);
   const sig = [
     expoBadge(v.exposure),
@@ -773,7 +802,7 @@ function rowHtml(v) {
   const [pd, pt] = day(v.published).split(" ");
   return `<tr class="r${v.e_level}" data-cve="${esc(v.cve_id)}">
     <td><span class="lvl l${v.e_level}" title="${esc(v.level_label)}">E${v.e_level}</span></td>
-    <td class="cve">${esc(v.cve_id)}</td>
+    <td class="cve"><a class="cvelink" href="/?cve=${encodeURIComponent(v.cve_id)}">${esc(v.cve_id)}</a></td>
     <td class="title"><div class="t" title="${esc(v.title || "")}">${v.record_status === "missing"
       ? '<span class="badge b-low" title="CVE Program\'da bu ID için kayıt yok: yayınlanmamış veya hatalı bir ID olabilir">👻 CVE kaydı yok</span>'
       : esc(v.title || "(metadata bekleniyor)")}</div>
@@ -805,8 +834,18 @@ async function loadList() {
   }
 }
 
+// Çekmece açıkken arka plan klavye ve ekran okuyucu için devre dışı (inert); kapanınca odak açan öğeye döner
+let detailOpener = null;
+function setBackgroundInert(on) {
+  for (const el of document.body.children) {
+    if (!["drawer", "backdrop", "toast"].includes(el.id) && el.tagName !== "SCRIPT") el.inert = on;
+  }
+}
 async function openDetail(cve) {
   const dr = document.getElementById("drawer");
+  if (!dr.contains(document.activeElement) && document.activeElement !== document.body) detailOpener = document.activeElement;
+  dr.inert = false;
+  setBackgroundInert(true);
   dr.innerHTML = '<div class="dbody sub">Yükleniyor…</div>';
   dr.classList.add("open");
   dr.setAttribute("aria-hidden", "false");
@@ -882,7 +921,8 @@ async function openDetail(cve) {
         ${esc(c.value)} <a href="${esc(safeUrl(c.url))}" target="_blank" rel="noopener noreferrer">kaynak ↗</a></li>`).join("")}</ul>
         <div class="sub">Üreticinin yayımladığı geçici önlem; kalıcı çözüm yamadır.</div>`
     : "";
-  const ev = hi.sort((a, b) => (KIND_ORDER[a.kind] ?? 2) - (KIND_ORDER[b.kind] ?? 2)).map(evItem).join("")
+  const ev = hi.sort((a, b) => (KIND_ORDER[a.kind] ?? 2) - (KIND_ORDER[b.kind] ?? 2)
+      || srcRank(a.source) - srcRank(b.source)).map(evItem).join("")
     + (lo.length ? `<li><details class="more"><summary>${fmt(lo.reduce((n, e) => n + 1 + e.more.length, 0))} düşük güvenli kanıt (haber, topluluk bildirimi · seviyeyi yükseltmez)</summary>
         <ul class="lst">${lo.map(evItem).join("")}</ul></details></li>` : "");
   const aff = v.affected.map(a => {
@@ -907,7 +947,7 @@ async function openDetail(cve) {
   ].filter(Boolean).sort((a, b) => a[1].localeCompare(b[1]));
   dr.innerHTML = `<div class="dhead">
       <span class="lvl l${v.e_level}">E${v.e_level}</span>
-      <div><h2>${esc(v.cve_id)}</h2><div class="sub">${esc(v.level_label)}</div></div>
+      <div><h2 id="dcve">${esc(v.cve_id)}</h2><div class="sub">${esc(v.level_label)}</div></div>
       <button class="close" id="close" title="Kapat (Esc)">✕</button>
     </div>
     <div class="dbody">
@@ -946,6 +986,7 @@ async function openDetail(cve) {
       </div>
     </div>`;
   document.getElementById("close").onclick = closeDetail;
+  document.getElementById("close").focus({ preventScroll: true });
 }
 function markRow(cve) {
   document.querySelectorAll("#rows tr.sel").forEach(t => t.classList.remove("sel"));
@@ -988,8 +1029,13 @@ function signalSection(v) {
 
 function closeDetail() {
   const dr = document.getElementById("drawer");
+  if (!dr.classList.contains("open")) return;
   dr.classList.remove("open");
   dr.setAttribute("aria-hidden", "true");
+  dr.inert = true;
+  setBackgroundInert(false);
+  if (detailOpener?.isConnected) detailOpener.focus({ preventScroll: true });
+  detailOpener = null;
   document.getElementById("backdrop").classList.remove("show");
   markRow(null);
 }
@@ -1058,7 +1104,13 @@ document.getElementById("backdrop").onclick = closeDetail;
 document.getElementById("rows").addEventListener("click", e => {
   if (e.target.closest("[data-reset]")) return applyState(structuredClone(DEFAULT_STATE));
   const tr = e.target.closest("tr[data-cve]");
-  if (tr) openDetail(tr.dataset.cve);
+  if (!tr) return;
+  const a = e.target.closest("a.cvelink");
+  // Ctrl/⌘/orta tıklama bağlantıyı yeni sekmede açar; normal tıklama (veya Enter) çekmeceyi açar
+  if (a && (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0)) return;
+  e.preventDefault();
+  if (!a) tr.querySelector("a.cvelink")?.focus({ preventScroll: true });
+  openDetail(tr.dataset.cve);
 });
 document.addEventListener("keydown", e => { if (e.key === "Escape") closeDetail(); });
 
@@ -1281,7 +1333,9 @@ async function renderPush() {
   document.getElementById("pushLevel").value = lvl;
   if (Notification.permission === "denied") st.textContent = "tarayıcı izni reddedilmiş (site ayarlarından açın)";
   else st.textContent = sub ? `açık (E${lvl} ve üstü${trendOn ? " + gündem" : ""})` : "kapalı";
-  bell.textContent = sub ? "🔔 Bildirimler açık" : "🔕 Bildirimler kapalı";
+  const bellText = sub ? "Bildirimler açık" : "Bildirimler kapalı";
+  bell.innerHTML = `${sub ? "🔔" : "🔕"} <span class="lbl">${bellText}</span>`;
+  bell.setAttribute("aria-label", bellText);
   bell.classList.toggle("on", !!sub || document.getElementById("pushPanel").open);
   en.textContent = sub ? "Eşiği kaydet" : "Bildirimleri aç";
   te.disabled = di.disabled = !sub;

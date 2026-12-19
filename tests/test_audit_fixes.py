@@ -204,3 +204,19 @@ def test_paloalto_transient_error_retries_item():
         cves, *_ = PaloAltoCollector().process({"link": "https://security.paloaltonetworks.com/CVE-2026-0001",
                                                 "title": "CVE-2026-0001 PAN-OS"})
     assert cves == {"CVE-2026-0001"}
+
+
+# --- arayüz: liste rozetinin rengi gerçek kanıt türünden ---
+
+def test_list_badge_kind_is_actual_evidence_kind(conn):
+    from fastapi.testclient import TestClient
+    import api.app as appmod
+    db.add_evidence(conn, "CVE-2026-0960", "cisa_ssvc", "poc", "u", "SSVC Exploitation: poc")
+    db.add_evidence(conn, "CVE-2026-0960", "circl", "active", "c1", "Sömürü bildirimi", "low")
+    db.add_evidence(conn, "CVE-2026-0960", "vulncheck_kev", "active", "v1", "VulnCheck KEV")
+    db.add_evidence(conn, "CVE-2026-0960", "vulncheck_kev", "poc", "v2", "XDB")
+    recompute(conn, {"CVE-2026-0960"}, emit_events=False)
+    conn.commit()
+    item = TestClient(appmod.app).get("/api/vulns?levels=3,2,1,0").json()["items"][0]
+    assert item["evidence_kind"] == {"cisa_ssvc": "poc", "circl": "low", "vulncheck_kev": "active"}
+    assert item["evidence"] == {"cisa_ssvc": 1, "circl": 1, "vulncheck_kev": 2}

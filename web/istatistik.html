@@ -45,6 +45,7 @@
   svg.chart { display: block; width: 100%; height: auto; overflow: visible; }
   svg text { fill: var(--muted); font-size: 11px; font-family: inherit; }
   svg text.v { fill: var(--text); }
+  svg text.scale { paint-order: stroke; stroke: var(--panel); stroke-width: 4px; stroke-linejoin: round; pointer-events: none; }
   svg .hit { fill: transparent; cursor: default; }
   svg .hit.link { cursor: pointer; }
   svg .hit:hover + .mark, svg g.row:hover .mark { opacity: .8; }
@@ -226,7 +227,6 @@ function timeBars(host, days, rows, opts = {}) {
     const total = days.reduce((s, d) => s + r.get(d), 0);
     const lab = el("text", { x: 0, y: y0 + rowH / 2 - 2, class: "v", "font-weight": 600 }, svg); lab.textContent = r.label;
     const tot = el("text", { x: 0, y: y0 + rowH / 2 + 13 }, svg); tot.textContent = `${fmt(total)} toplam`;
-    const sc = el("text", { x: W - padR, y: y0 + 11, "text-anchor": "end" }, svg); sc.textContent = `ölçek üst: ${fmt(max)}/gün`;
     days.forEach((d, j) => {
       const v = r.get(d), x = labelW + j * step + 1, h = v / max * rowH;
       const g = el("g", { class: "row" }, svg);
@@ -235,6 +235,9 @@ function timeBars(host, days, rows, opts = {}) {
       hit.addEventListener("mousemove", e => showTip(e, `${dayTr(d)}<br>${esc(r.label)}: <b>${fmt(v)}</b>`));
       hit.addEventListener("mouseleave", hideTip);
     });
+    // Ölçek etiketi çubuklardan sonra çizilir: son günlerin yüksek çubukları yazının üstüne binmesin
+    const sc = el("text", { x: W - padR, y: y0 + 11, "text-anchor": "end", class: "scale" }, svg);
+    sc.textContent = `ölçek üst: ${fmt(max)}/gün`;
   });
   // tarih ekseni: ~6 etiket
   const yA = rows.length * (rowH + gapY) - gapY + 15, every = Math.ceil(days.length / 6);

@@ -281,6 +281,16 @@ def stats_series(days: int = Query(90, ge=7, le=365)):
     }
 
 
+def _evidence(s: str | None) -> tuple[dict[str, int], dict[str, str]]:
+    """'kaynak:sayı:3active,…' -> ({kaynak: sayı}, {kaynak: tür}); tür active | weaponized | poc | low."""
+    counts, kinds = {}, {}
+    for p in (s or "").split(","):
+        if p.count(":") >= 2:
+            src, n, k = p.rsplit(":", 2)
+            counts[src], kinds[src] = int(n), k[1:]
+    return counts, kinds
+
+
 def _pairs(s: str | None) -> dict[str, int]:
     return {k: int(n) for k, n in (p.rsplit(":", 1) for p in (s or "").split(",") if p)}
 
@@ -307,8 +317,13 @@ def vulns(request: Request, limit: int = Query(50, ge=1, le=500), offset: int = 
                    {filters.LAST_CHANGE} AS last_change, {exposure.EXPOSURE_SQL} AS exposure,
                    v.cwe, v.e3_groups, {CONFLICT_SQL} AS conflict,
                    EXISTS (SELECT 1 FROM context c WHERE c.cve_id = v.cve_id AND c.kind = 'zdi_0day') AS zdi_0day,
-                   (SELECT GROUP_CONCAT(source || ':' || n) FROM
-                       (SELECT source, COUNT(*) n FROM evidence e WHERE e.cve_id = v.cve_id GROUP BY source)) AS ev,
+                   (SELECT GROUP_CONCAT(source || ':' || n || ':' || k) FROM
+                       (SELECT source, COUNT(*) n,
+                               -- Rozet rengi: kaynağın bu CVE'deki en güçlü yüksek güvenli kanıt türü; yalnız düşük güvenliyse 'low'
+                               COALESCE(MAX(CASE WHEN confidence = 'high' THEN
+                                   CASE kind WHEN 'active' THEN '3active' WHEN 'weaponized' THEN '2weaponized'
+                                             ELSE '1poc' END END), '0low') k
+                        FROM evidence e WHERE e.cve_id = v.cve_id GROUP BY source)) AS ev,
                    (SELECT GROUP_CONCAT(verdict || ':' || n) FROM
                        (SELECT verdict, COUNT(*) n FROM poc_repos p WHERE p.cve_id = v.cve_id GROUP BY verdict)) AS pt
             FROM vulns v WHERE {w} ORDER BY {filters.SORTS[f.sort]} LIMIT ? OFFSET ?""",
@@ -318,7 +333,7 @@ def vulns(request: Request, limit: int = Query(50, ge=1, le=500), offset: int = 
     items = []
     for r in rows:
         d = dict(r)
-        d["evidence"] = _pairs(d.pop("ev"))
+        d["evidence"], d["evidence_kind"] = _evidence(d.pop("ev"))
         d["poc_trust"] = _pairs(d.pop("pt"))
         d["trending"] = bool(d["trending_at"] and d["trending_at"] >= _since(filters.TRENDING_HOURS))
         d["level_label"] = LEVEL_LABEL[d["e_level"]]
