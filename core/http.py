@@ -24,6 +24,37 @@ class NotModified(Exception):
     """Kaynak son başarılı çalıştırmadan beri değişmedi."""
 
 
+class ResponseTooLarge(Exception):
+    """Yanıt boyut sınırını aştı: indirme kesildi (bellek taşmasını önler; tur hata sayılır)."""
+
+
+# Yanıt boyutu üst sınırı (açılmış/gzip çözülmüş veri). Toplu listelerin en büyüğü (cvelist deltaLog, Trickest)
+# ~30 MB; beklenmedik derecede büyük veya sonsuz bir yanıt Railway'de belleği doldurmasın.
+DEFAULT_MAX_BYTES = 64 * 1024 * 1024
+# Tek bir advisory, bülten sayfası veya CSAF belgesi için
+ITEM_MAX_BYTES = 20 * 1024 * 1024
+
+
+def _read_limited(r: requests.Response, max_bytes: int | None) -> requests.Response:
+    """Gövdeyi en fazla max_bytes okuyup yanıta yerleştirir; .json()/.text/.content normal çalışır."""
+    if not max_bytes:
+        return r
+    declared = r.headers.get("Content-Length")
+    # Content-Length sıkıştırılmış boyuttur; yalnızca açıkça sınırı aşıyorsa erken kesilir
+    if declared and declared.isdigit() and int(declared) > max_bytes:
+        r.close()
+        raise ResponseTooLarge(f"{r.url}: {int(declared)} bayt > {max_bytes} sınırı")
+    buf = bytearray()
+    for chunk in r.iter_content(1 << 16):
+        buf += chunk
+        if len(buf) > max_bytes:
+            r.close()
+            raise ResponseTooLarge(f"{r.url}: {max_bytes} bayt sınırı aşıldı")
+    r._content = bytes(buf)
+    r._content_consumed = True
+    return r
+
+
 def _headers(url: str, extra: dict | None) -> dict:
     h = dict(extra or {})
     if url.startswith("https://api.github.com/") and "Authorization" not in h:
@@ -34,14 +65,15 @@ def _headers(url: str, extra: dict | None) -> dict:
     return h
 
 
-def get(url: str, headers: dict | None = None, **kw) -> requests.Response:
+def get(url: str, headers: dict | None = None, max_bytes: int | None = DEFAULT_MAX_BYTES, **kw) -> requests.Response:
     kw.setdefault("timeout", 60)
-    r = _session.get(url, headers=_headers(url, headers), **kw)
+    r = _session.get(url, headers=_headers(url, headers), stream=True, **kw)
     r.raise_for_status()
-    return r
+    return _read_limited(r, max_bytes)
 
 
-def get_conditional(conn, url: str, pending: dict, headers: dict | None = None, **kw) -> requests.Response:
+def get_conditional(conn, url: str, pending: dict, headers: dict | None = None,
+                    max_bytes: int | None = DEFAULT_MAX_BYTES, **kw) -> requests.Response:
     """Kaydedilmiş ETag ile ister. 304 ise NotModified fırlatır.
 
     Yeni doğrulayıcılar `pending` sözlüğüne konur; collector başarılı biterse kaydedilir.
@@ -55,10 +87,12 @@ def get_conditional(conn, url: str, pending: dict, headers: dict | None = None, 
         if row["last_modified"]:
             h["If-Modified-Since"] = row["last_modified"]
     kw.setdefault("timeout", 60)
-    r = _session.get(url, headers=h, **kw)
+    r = _session.get(url, headers=h, stream=True, **kw)
     if r.status_code == 304:
+        r.close()
         raise NotModified(url)
     r.raise_for_status()
+    _read_limited(r, max_bytes)
     pending[url] = (r.headers.get("ETag"), r.headers.get("Last-Modified"))
     return r
 

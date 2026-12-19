@@ -166,6 +166,7 @@
     <a href="#inceleyici">Bir kararı incele</a>
     <a href="#kaynaklar">Kaynaklar</a>
     <a href="#metin">Metinden kanıt çıkarma</a>
+    <a href="#celiski">Çelişki ve bağımsızlık</a>
     <a href="#tarama">Tarama döngüsü</a>
     <a href="#gundem">Gündem sinyali</a>
     <a href="#poc">PoC güven analizi</a>
@@ -273,11 +274,45 @@
       <ul class="plain">
         <li>"actively exploited", "exploited in the wild", "aware of … attacks", "zero-day attacks" gibi ifadeler → <span class="badge b-active">aktif sömürü</span></li>
         <li>"proof-of-concept", "exploit code is publicly available" gibi ifadeler → <span class="badge b-poc">PoC</span></li>
-        <li><b>Olumsuz cümleler atlanır.</b> "We are not aware of any malicious use" veya "no known exploitation" içeren cümle kanıt sayılmaz.</li>
+        <li><b>Olumsuz cümleler atlanır.</b> "We are not aware of any malicious use" veya "no known exploitation" içeren cümle kanıt sayılmaz.
+          Resmî kaynaktaki bu tür cümleler <a href="#celiski">çelişki kontrolü</a> için ayrıca saklanır.</li>
+        <li><b>Düzeltmeler atlanır.</b> "Reports of active exploitation were incorrect" cümlesi sömürü kanıtı değil, düzeltmedir.</li>
+        <li><b>Haberlerde belirsiz cümleler atlanır.</b> "reportedly", "could be exploited", "suspected", "according to" içeren haber
+          cümlesi iddia sayılmaz. Vendor bültenlerinde bu kural yoktur: Android'in "may be under limited, targeted exploitation"
+          notu resmî bir sömürü beyanıdır.</li>
+        <li><b>Rapid7</b> yalnızca kendi gözlemini ("Rapid7 MDR detected exploitation of …") yüksek güvenle verir; başkasından
+          aktardığı sömürü veya PoC bilgisi düşük güvenlidir.</li>
       </ul>
       <div class="formula">"A proof-of-concept is publicly available. Fortinet is not aware of exploitation in the wild."<br>
         <span class="sub">→ 1. cümle: PoC ✓ · 2. cümle: olumsuz, atlandı · sonuç: <span class="badge b-poc">PoC</span></span></div>
       <p>Bulunan cümle kanıtın açıklaması olarak saklanır; detay panelinde "neden" sorusunun cevabı olarak görünür. Cisco'da yalnızca CSAF belgesindeki "Exploitation" notu, Palo Alto'da yalnızca bültenin <code>exploit</code> alanları okunur; böylece genel açıklama metnindeki tesadüfi kelimeler yanlış sınıflandırma yapmaz.</p>
+    </section>
+
+    <section id="celiski">
+      <h2>Çelişki, bağımsızlık ve bağlam</h2>
+      <p class="lead">Bu kontroller seviyeyi değiştirmez; kanıtın ne kadar sağlam olduğunu görmenizi sağlar.</p>
+      <ul class="plain">
+        <li><b>⚖ Çelişkili kanıt.</b> Aşağıdaki iki durumda CVE çelişkili sayılır:
+          <ul>
+            <li>CVE E3'tür ve resmî bir kaynak (vendor PSIRT, CERT, CVE kaydındaki CNA beyanı) ilk sömürü kanıtından <i>sonra</i>
+              "sömürüden haberdar değiliz" demiştir.</li>
+            <li>Resmî kaynak "sömürü raporları yanlıştı" diye düzeltme yayımlamıştır.</li>
+          </ul>
+          Sömürü başlamadan önceki "henüz sömürü yok" beyanı çelişki değildir; detayda "Resmî beyan" olarak görünür.
+          Vendor yalnızca kendi ürünleri için konuşur: başka üreticinin CVE'si hakkındaki etki bülteni sayılmaz.</li>
+        <li><b>Bağımsız kaynak grupları.</b> Aynı kurumun kayıtları tek grup sayılır. CISA KEV, CISA SSVC, CISA ICS ve CIRCL'deki
+          CISA KEV kopyası tek bir "CISA" grubudur. VulnCheck KEV, CIRCL kataloğu ve Project Zero listesi başka kurumların beyanlarını
+          derler; yalnızca başka grup yoksa sayılırlar. Tek gruba dayanan E3'ler detayda uyarı alır ve "Tek kaynağa dayanan E3"
+          filtresiyle listelenebilir.</li>
+        <li><b>Bağlam.</b> Detay panelinde şunlar gösterilir:
+          <ul>
+            <li>CWE zafiyet türü</li>
+            <li>Düzeltildiği sürüm (CVE kaydının sürüm aralıklarından)</li>
+            <li>Üreticinin geçici çözümü (CSAF)</li>
+            <li>Zero Day Initiative advisory'si ("⏳ yamasız açıklandı")</li>
+            <li>Red Hat, Ubuntu ve Debian yama durumu</li>
+          </ul></li>
+      </ul>
     </section>
 
     <section id="tarama">
@@ -388,7 +423,8 @@ const SRC = { cisa_kev: "CISA KEV", cisa_ssvc: "CISA SSVC", metasploit: "Metaspl
   circl: "CIRCL", shadowserver: "Shadowserver", zeroday_itw: "Project Zero 0-day ITW", certcc: "CERT/CC", jpcert: "JPCERT/CC",
   ivanti: "Ivanti", apple: "Apple", chrome: "Google Chrome", android: "Android", certfr: "CERT-FR", cisa_ics: "CISA ICS",
   trickest: "Trickest", cna_exploits: "CNA beyanı", securityweek: "SecurityWeek", therecord: "The Record",
-  helpnetsecurity: "Help Net Security", nvd: "NVD" };
+  helpnetsecurity: "Help Net Security", nvd: "NVD", rapid7: "Rapid7 Labs", zdi: "Zero Day Initiative",
+  patchstatus: "Linux yama durumu" };
 
 // Kaynak -> ürettiği kanıt (koddaki toplayıcılarla aynı)
 const B = (k, t) => `<span class="badge b-${k}">${t}</span>`;
@@ -424,6 +460,9 @@ const ROLE = {
   poc_trust: [B("info", "güven analizi"), "–", "Şüpheli PoC kanıtlarını düşük güvene indirir"],
   cvelist: [B("info", "metadata") + B("active", "SSVC / CNA"), "yüksek", "Başlık, ürün, CVSS, CISA SSVC kararları ve CNA'nın kayıttaki exploit beyanı (ör. Juniper)"],
   epss: [B("info", "skor"), "–", "Sömürülme olasılığı; seviyeyi etkilemez"],
+  rapid7: [B("active", "aktif") + B("poc", "PoC"), "karışık", "Kendi MDR/IR sömürü gözlemi yüksek; aktardığı haber ve PoC bilgisi düşük"],
+  zdi: [B("info", "bağlam"), "–", "Yayımlanmış advisory'ler; yamasız (0Day) açıklananlar işaretlenir; seviyeyi etkilemez"],
+  patchstatus: [B("info", "yama durumu"), "–", "Red Hat CSAF/VEX, Ubuntu ve Debian (OSV); yalnızca E2/E3, 7 günde bir; seviyeyi etkilemez"],
 };
 
 async function loadSources() {

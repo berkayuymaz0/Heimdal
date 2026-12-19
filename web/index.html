@@ -218,6 +218,7 @@
   .b-trend { color: var(--trend); border-color: color-mix(in srgb, var(--trend) 55%, transparent); background: color-mix(in srgb, var(--trend) 10%, transparent); }
   .b-net { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 55%, transparent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
   .b-ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 55%, transparent); background: color-mix(in srgb, var(--ok) 9%, transparent); }
+  .b-conflict { color: var(--e2); border-color: var(--e2); border-style: double; border-width: 3px; line-height: 14px; font-weight: 600; }
 
   .legend { display: flex; flex-wrap: wrap; gap: 8px 20px; margin-top: 16px; padding: 0 4px; color: var(--muted); font-size: 12px; }
   .legend span.item { display: inline-flex; align-items: center; gap: 7px; }
@@ -455,6 +456,20 @@
           <label>PoC güveni
             <select id="poc"><option value="">hepsi</option><option value="trusted">✓ güvenilir PoC var</option>
               <option value="suspicious">⚠ şüpheli PoC var</option></select></label>
+          <label title="CVE kaydındaki CWE'ye göre zafiyet türü">Zafiyet türü (CWE)
+            <select id="cwe_type"><option value="">hepsi</option><option value="cmd">Komut / kod enjeksiyonu</option>
+              <option value="deser">Güvensiz deserialization</option><option value="upload">Tehlikeli dosya yükleme</option>
+              <option value="memory">Bellek bozulması</option><option value="auth">Kimlik doğrulama / yetki atlatma</option>
+              <option value="privesc">Yetki yükseltme</option><option value="sqli">SQL enjeksiyonu</option>
+              <option value="xss">XSS</option><option value="ssrf">SSRF</option><option value="path">Dizin geçişi</option></select></label>
+          <label title="Aktif sömürü kanıtı varken resmî bir kaynak (vendor PSIRT, CERT, CNA) sonradan sömürüden haberdar olmadığını söylemiş veya sömürü raporlarını düzeltmiş">
+            <input type="checkbox" id="conflict"> ⚖ Çelişkili kanıt</label>
+          <label title="Aktif sömürü kanıtı tek bir bağımsız kuruma dayanan E3'ler (ör. yalnızca CISA: KEV ve SSVC aynı kurum sayılır)">
+            <input type="checkbox" id="single_source"> ☝ Tek kaynağa dayanan E3</label>
+          <label title="Zero Day Initiative'in üretici yama yayımlamadan açıkladığı (0Day) zafiyetler. Üretici sonradan yamalamış olabilir.">
+            <input type="checkbox" id="zdi_0day"> ⏳ Yamasız açıklanmış <span class="sub">(ZDI 0-day)</span></label>
+          <label title="Red Hat, Ubuntu veya Debian'dan en az birinin etkilendiğini kabul edip henüz düzeltme yayımlamadığı aktif sömürüler">
+            <input type="checkbox" id="distro_pending"> 🐧 Linux dağıtımında yaması bekleyen E3</label>
         </div></details>
     </div>
     <div class="resultbar"><div class="activebar" id="activebar"></div>
@@ -506,13 +521,13 @@ const SRC = { cisa_kev: "KEV", cisa_ssvc: "SSVC", metasploit: "MSF", nuclei: "Nu
   thehackernews: "THN", bleepingcomputer: "Bleeping", circl: "CIRCL", shadowserver: "Shadowserver",
   zeroday_itw: "P0-ITW", certcc: "CERT/CC", jpcert: "JPCERT", ivanti: "Ivanti", apple: "Apple", chrome: "Chrome",
   android: "Android", certfr: "CERT-FR", cisa_ics: "CISA ICS", trickest: "Trickest", cna_exploits: "CNA",
-  securityweek: "SecWeek", therecord: "Record", helpnetsecurity: "HelpNet" };
+  securityweek: "SecWeek", therecord: "Record", helpnetsecurity: "HelpNet", rapid7: "Rapid7" };
 const KIND = { cisa_kev: "active", cisa_ssvc: "active", euvd: "active", msrc: "active", vulncheck_kev: "active",
   fortinet: "active", cisco: "active", paloalto: "active", metasploit: "weaponized", nuclei: "weaponized",
   exploitdb: "poc", poc_github: "poc", thehackernews: "low", bleepingcomputer: "low", circl: "poc", shadowserver: "active",
   zeroday_itw: "active", certcc: "active", jpcert: "active", ivanti: "active", apple: "active", chrome: "active",
   android: "active", certfr: "active", cisa_ics: "active", trickest: "poc", cna_exploits: "active",
-  securityweek: "low", therecord: "low", helpnetsecurity: "low" };
+  securityweek: "low", therecord: "low", helpnetsecurity: "low", rapid7: "active" };
 // Kanıtı metin sınıflandırmasıyla (kural tabanlı cümle eşleşmesi) üreten kaynaklar
 const TEXT_SOURCES = new Set(["fortinet", "cisco", "paloalto", "ivanti", "apple", "chrome", "android", "certcc",
   "jpcert", "certfr", "cisa_ics", "cna_exploits"]);
@@ -585,11 +600,13 @@ async function loadStats() {
 }
 
 // ---- Filtre durumu ----
-const BOOL_KEYS = ["ransomware", "trending", "automatable", "include_missing"];
-const STR_KEYS = ["q", "vendor", "date_field", "days", "kev", "poc", "kev_due", "fast", "exposure", "sort"];
+const BOOL_KEYS = ["ransomware", "trending", "automatable", "include_missing", "conflict", "single_source", "zdi_0day",
+  "distro_pending"];
+const STR_KEYS = ["q", "vendor", "date_field", "days", "kev", "poc", "kev_due", "fast", "exposure", "cwe_type", "sort"];
 // Tek doğruluk kaynağı: state. Kontroller, URL, aktif filtre çipleri ve preset vurgusu buradan türetilir.
 const DEFAULT_STATE = { levels: [3, 2, 1], q: "", vendor: "", sources: [], date_field: "change", days: "", kev: "",
-  ransomware: false, trending: false, automatable: false, include_missing: false, poc: "", kev_due: "", fast: "", exposure: "", sort: "published" };
+  ransomware: false, trending: false, automatable: false, include_missing: false, poc: "", kev_due: "", fast: "", exposure: "",
+  conflict: false, single_source: false, zdi_0day: false, distro_pending: false, cwe_type: "", sort: "published" };
 const PRESETS = [
   { id: "all", label: "↺ Varsayılan", tip: "Tüm exploitable (E1+) zafiyetler, seviyeye göre", set: {} },
   { id: "urgent", label: "🚨 Acil", tip: "Son 7 günde aktif sömürüye (E3) geçenler veya KEV'e eklenenler",
@@ -655,7 +672,7 @@ function syncControls() {
   document.querySelectorAll("#srcBoxes input").forEach(c => (c.checked = state.sources.includes(c.value)));
   document.getElementById("srcCount").textContent = state.sources.length ? `(${state.sources.length})` : "";
   document.getElementById("srcDD").classList.toggle("has", state.sources.length > 0);
-  const more = BOOL_KEYS.filter(k => state[k]).length + ["poc", "kev_due", "fast", "exposure"].filter(k => state[k]).length;
+  const more = BOOL_KEYS.filter(k => state[k]).length + ["poc", "kev_due", "fast", "exposure", "cwe_type"].filter(k => state[k]).length;
   document.getElementById("moreCount").textContent = more ? `(${more})` : "";
   document.getElementById("moreDD").classList.toggle("has", more > 0);
   document.getElementById("date_field").disabled = !state.days;
@@ -749,6 +766,8 @@ function rowHtml(v) {
     v.poc_trust.guvenilir && `<span class="badge b-ok">✓ güvenilir PoC ×${v.poc_trust.guvenilir}</span>`,
     v.ssvc_automatable === "yes" && '<span class="badge" title="SSVC: otomatize edilebilir">🤖 otomatize</span>',
     dueBadge(v),
+    v.conflict && '<span class="badge b-conflict" title="Resmî bir kaynak, aktif sömürü kanıtından sonra sömürüyü reddetmiş veya raporları düzeltmiş (ayrıntı için tıklayın)">⚖ çelişkili</span>',
+    v.zdi_0day && '<span class="badge" title="Zero Day Initiative bu zafiyeti üretici yamasından önce (0Day) açıkladı; üretici sonradan yamalamış olabilir">⏳ ZDI 0-day</span>',
   ].filter(Boolean).join("");
   const prod = [v.vendor, v.product].filter(Boolean).join(" · ");
   const [pd, pt] = day(v.published).split(" ");
@@ -808,11 +827,60 @@ async function openDetail(cve) {
     else { const x = { ...e, more: [] }; byKey.set(k, x); grouped.push(x); }
   }
   const hi = grouped.filter(e => e.confidence === "high"), lo = grouped.filter(e => e.confidence !== "high");
-  // Aktif sömürü tek kaynağa dayanıyorsa söyle; kaynak bir metin sınıflandırmasıysa (vendor/CERT metni) cümleyi kontrol ettir
+  // Aktif sömürünün kaç bağımsız kuruma dayandığı (aynı kurumun kayıtları, ör. CISA KEV + SSVC, tek grup);
+  // tek gruba dayanıyorsa uyar, kaynak bir metin sınıflandırmasıysa (vendor/CERT metni) cümleyi kontrol ettir
   const activeSrc = [...new Set(hi.filter(e => e.kind === "active").map(e => e.source))];
-  const singleNote = activeSrc.length === 1
-    ? `<div class="warnbox">Aktif sömürü kanıtı yalnızca tek kaynaktan geliyor: <b>${esc(SRC[activeSrc[0]] || activeSrc[0])}</b>. Başka kaynaklar henüz doğrulamadı.${
-        TEXT_SOURCES.has(activeSrc[0]) ? " Bu kanıt bülten metninin otomatik sınıflandırılmasına dayanır; aşağıdaki kaynak cümlesini kontrol edin." : ""}</div>`
+  const groups = v.independent_groups || [];
+  const singleNote = v.e_level === 3 && groups.length === 1
+    ? `<div class="warnbox">Aktif sömürü kanıtı tek bir bağımsız kaynağa dayanıyor: <b>${esc(groups[0])}</b>${activeSrc.length > 1
+        ? ` (${activeSrc.map(x => esc(SRC[x] || x)).join(", ")} aynı kurumun kayıtları veya derlemeleri)` : ""}. Başka bir kurum henüz doğrulamadı.${
+        activeSrc.length === 1 && TEXT_SOURCES.has(activeSrc[0]) ? " Bu kanıt bülten metninin otomatik sınıflandırılmasına dayanır; aşağıdaki kaynak cümlesini kontrol edin." : ""}</div>`
+    : "";
+  const ctx = v.context || [];
+  const denials = ctx.filter(c => c.kind === "denial" || c.kind === "correction");
+  const conflictNote = v.conflict
+    ? `<div class="warnbox">⚖ <b>Çelişkili kanıt.</b> Aktif sömürü kanıtı varken resmî bir kaynak ${denials.some(c => c.kind === "correction")
+        ? "sömürü raporlarının yanlış olduğunu açıkladı" : "sonradan sömürüden haberdar olmadığını bildirdi"}:
+        <ul class="lst">${denials.map(c => `<li><span class="badge b-conflict">${esc(SRC[c.source] || c.source)}</span>
+          <a href="${esc(safeUrl(c.url))}" target="_blank" rel="noopener noreferrer">${esc(c.value)}</a>
+          <div class="sub">${c.kind === "correction" ? "düzeltme" : "yalanlama"} · ${esc(day(c.source_date || c.seen_at))}</div></li>`).join("")}</ul>
+        Seviye değişmedi; iki tarafın kaynağını karşılaştırın.</div>`
+    : "";
+  // Çelişki oluşturmayan eski beyanlar (sömürü başlamadan önceki "henüz sömürü yok")
+  const priorDenials = !v.conflict && denials.length
+    ? `<dt>Resmî beyan</dt><dd>${denials.map(c => `<div><a href="${esc(safeUrl(c.url))}" target="_blank" rel="noopener noreferrer">${esc(SRC[c.source] || c.source)}</a>: <span class="sub">${esc(c.value)} · ${esc(day(c.source_date || c.seen_at))}</span></div>`).join("")}</dd>`
+    : "";
+  const groupsRow = v.e_level === 3 && groups.length
+    ? `<dt>Bağımsız kaynak</dt><dd><b>${groups.length}</b> bağımsız kaynak grubu: ${groups.map(esc).join(", ")}
+        <div class="sub">Aynı kurumun kayıtları (ör. CISA KEV ve SSVC) tek grup; VulnCheck ve CIRCL gibi derlemeler başka grup yoksa sayılır.</div></dd>`
+    : "";
+  const cweRow = v.cwe
+    ? `<dt>Zafiyet türü</dt><dd><a href="https://cwe.mitre.org/data/definitions/${esc(v.cwe.slice(4))}.html" target="_blank" rel="noopener">${esc(v.cwe)}</a>${v.cwe_name ? ` · ${esc(v.cwe_name)}` : ""}${v.cwe_type_label ? ` <span class="badge">${esc(v.cwe_type_label)}</span>` : ""}</dd>`
+    : "";
+  const fixedRow = (v.fixed_versions || []).length
+    ? `<dt>Düzeltildiği sürüm</dt><dd>${v.fixed_versions.map(f => `<div>${esc([f.vendor, f.product].filter(x => x && x !== "n/a").join(" · ") || "–")}: <b>${f.versions.map(esc).join(", ")}</b></div>`).join("")}
+        <div class="sub">CVE kaydındaki sürüm aralıklarından (bu sürüm ve sonrası etkilenmiyor)</div></dd>`
+    : "";
+  const PATCH = { fixed: ["düzeltildi", "b-ok"], pending: ["yama bekliyor", "b-warn"], not_affected: ["etkilenmiyor", ""], no_record: ["kayıt yok", "b-low"] };
+  const DISTRO = { redhat: "Red Hat", ubuntu: "Ubuntu", debian: "Debian" };
+  // Üç dağıtımda da kaydı olmayan (Linux dışı ürünler) CVE'lerde satır gösterilmez
+  const patches = ctx.filter(c => c.kind === "patch_status");
+  if (patches.every(c => (c.value || "").startsWith("no_record"))) patches.length = 0;
+  const patchRow = patches.length
+    ? `<dt>Linux yama durumu</dt><dd>${["redhat", "ubuntu", "debian"].map(d => patches.find(c => c.source === d)).filter(Boolean).map(c => {
+        const [st, extra] = (c.value || "").split(" · "), [label, cls] = PATCH[st] || [st, ""];
+        return `<a href="${esc(safeUrl(c.url))}" target="_blank" rel="noopener noreferrer">${DISTRO[c.source]}</a> <span class="badge ${cls}">${esc(label)}${extra ? " · " + esc(extra) : ""}</span>`;
+      }).join(" ")}<div class="sub">son kontrol: ${esc(day(patches.map(c => c.seen_at).sort().pop()))}</div></dd>`
+    : "";
+  const zdi = ctx.filter(c => c.kind === "zdi" || c.kind === "zdi_0day");
+  const zdiRow = zdi.length
+    ? `<dt>ZDI</dt><dd>${zdi.map(c => `<div>${c.kind === "zdi_0day" ? '<span class="badge b-warn" title="Üretici yama yayımlamadan açıklandı; sonradan yamalanmış olabilir">⏳ yamasız açıklandı</span> ' : ""}<a href="${esc(safeUrl(c.url))}" target="_blank" rel="noopener noreferrer">${esc(c.value)}</a> <span class="sub">· ${esc(day(c.source_date || c.seen_at))}</span></div>`).join("")}</dd>`
+    : "";
+  const workarounds = ctx.filter(c => c.kind === "workaround");
+  const workaroundSection = workarounds.length
+    ? `<h3>Geçici çözüm / azaltım</h3><ul class="lst">${workarounds.map(c => `<li><span class="badge">${esc(SRC[c.source] || DISTRO[c.source] || c.source)}</span>
+        ${esc(c.value)} <a href="${esc(safeUrl(c.url))}" target="_blank" rel="noopener noreferrer">kaynak ↗</a></li>`).join("")}</ul>
+        <div class="sub">Üreticinin yayımladığı geçici önlem; kalıcı çözüm yamadır.</div>`
     : "";
   const ev = hi.sort((a, b) => (KIND_ORDER[a.kind] ?? 2) - (KIND_ORDER[b.kind] ?? 2)).map(evItem).join("")
     + (lo.length ? `<li><details class="more"><summary>${fmt(lo.reduce((n, e) => n + 1 + e.more.length, 0))} düşük güvenli kanıt (haber, topluluk bildirimi · seviyeyi yükseltmez)</summary>
@@ -825,9 +893,12 @@ async function openDetail(cve) {
   const timeline = [
     v.published && ["Yayınlandı", v.published, ""],
     v.kev_date && ["KEV'e eklendi", v.kev_date, "up"],
+    ...denials.map(c => [`${c.kind === "correction" ? "Resmî düzeltme" : "Resmî beyan: sömürüden haberdar değil"} · ${SRC[c.source] || c.source}`,
+      c.source_date || c.seen_at, ""]),
     ...v.events.map(e => {
       const by = e.source ? ` · ${SRC[e.source] || e.source}` : "";
       if (e.kind === "trend") return ["🔥 Gündeme girdi", e.at, "up"];
+      if (e.kind === "conflict") return [`⚖ Çelişki: resmî kaynak sömürüyü reddetti veya düzeltti${by}`, e.at, "down"];
       if (e.kind === "drop") return [`Seviye düştü: E${e.old_level} → E${e.new_level}${by} (kanıt kaldırıldı veya güveni düşürüldü)`, e.at, "down"];
       if (e.kind === "late") return [`Seviye E${e.old_level} → E${e.new_level}${by} (tetikleyen kanıt 30 günden eski tarihli; yeni bir gelişme olmadığı için bildirilmedi)`, e.at, "up"];
       if (e.kind === "restore") return [`Seviye geri yükseldi: E${e.old_level} → E${e.new_level}${by} (son 14 günde zaten bildirildiği için tekrar bildirilmedi)`, e.at, "up"];
@@ -857,11 +928,13 @@ async function openDetail(cve) {
         <dt>Erişim</dt><dd>${v.exposure ? `${expoBadge(v.exposure)} <b>${EXPO[v.exposure].label}</b><div class="sub">${esc(v.exposure_reason || "")}</div>`
           : '<span class="sub">İnternetten doğrudan sömürülebilir görünmüyor veya bilinmiyor (iç ağ, yerel, kullanıcı etkileşimi ya da yüksek yetki gerekir; CVSS vektörü yoksa bilinmez)</span>'}</dd>
         <dt>CVSS vektörü</dt><dd class="mono sub">${esc(v.cvss_vector || "–")}</dd>
+        ${cweRow}${groupsRow}${priorDenials}${fixedRow}${patchRow}${zdiRow}
         <dt>Exploit hızı</dt><dd>${speedText(v) || '<span class="sub">tarih bilgisi yok (ilk taramada gelen kanıtların gerçek tarihi bilinmeyebilir)</span>'}</dd>
         <dt>SSVC</dt><dd>Exploitation: ${esc(v.ssvc_exploitation || "–")} · Automatable: ${esc(v.ssvc_automatable || "–")} · Impact: ${esc(v.ssvc_impact || "–")}</dd>
       </dl>
-      ${singleNote}
+      ${conflictNote}${singleNote}
       <h3>Neden exploitable? (kanıtlar) · <a href="/nasil.html?cve=${encodeURIComponent(v.cve_id)}#inceleyici" style="text-transform:none;letter-spacing:0">Bu karar nasıl verildi? →</a></h3><ul class="lst">${ev || "<li class='sub'>Kanıt yok</li>"}</ul>
+      ${workaroundSection}
       ${pocSection(v)}
       ${signalSection(v)}
       <h3>Zaman çizelgesi</h3><ul class="timeline">${timeline.map(([t, d, c]) => `<li class="${c}">${esc(t)} <span class="sub">· ${esc(day(d))}</span></li>`).join("")}</ul>
@@ -938,7 +1011,7 @@ document.getElementById("vendor").addEventListener("input", e => {
   }, 250);
 });
 document.getElementById("vendor").addEventListener("change", e => patch({ vendor: e.target.value.trim() }));
-for (const k of ["date_field", "days", "kev", "poc", "kev_due", "fast", "exposure", "sort"]) {
+for (const k of ["date_field", "days", "kev", "poc", "kev_due", "fast", "exposure", "cwe_type", "sort"]) {
   document.getElementById(k).addEventListener("change", e => patch({ [k]: e.target.value }));
 }
 for (const k of BOOL_KEYS) {

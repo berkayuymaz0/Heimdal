@@ -144,6 +144,14 @@
     </section>
 
     <section class="card wide">
+      <h2>⚖ Çelişkili kanıt <span class="sub" id="conflictN"></span></h2>
+      <p class="sub lead">Aktif sömürü kanıtı varken resmî bir kaynağın (vendor PSIRT, CERT, CNA) sonradan sömürüden haberdar
+        olmadığını bildirdiği veya sömürü raporlarını düzelttiği CVE'ler. Seviye değişmez; kaynakları karşılaştırmak için açın.
+        <a href="/?conflict=1&levels=3,2,1,0">Radarda tümü →</a></p>
+      <div id="conflicts"></div>
+    </section>
+
+    <section class="card wide">
       <h2>Gündemdekiler</h2>
       <p class="sub lead">Son 7 günde en çok bahsedilen CVE'ler (CIRCL Vulnerability-Lookup bildirimleri).</p>
       <div id="trending"></div>
@@ -159,7 +167,7 @@ const SRC = { cisa_kev: "CISA KEV", cisa_ssvc: "CISA SSVC", euvd: "ENISA EUVD", 
   thehackernews: "The Hacker News", bleepingcomputer: "BleepingComputer", circl: "CIRCL", shadowserver: "Shadowserver",
   ivanti: "Ivanti PSIRT", apple: "Apple", chrome: "Google Chrome", android: "Android bülteni", certfr: "CERT-FR",
   cisa_ics: "CISA ICS", trickest: "Trickest", cna_exploits: "CNA beyanı", securityweek: "SecurityWeek",
-  therecord: "The Record", helpnetsecurity: "Help Net Security" };
+  therecord: "The Record", helpnetsecurity: "Help Net Security", rapid7: "Rapid7 Labs", cvelist: "CVE Program" };
 const NS = "http://www.w3.org/2000/svg";
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fmt = n => Number(n || 0).toLocaleString("tr-TR");
@@ -369,6 +377,15 @@ function render() {
       <span class="t sub">${esc(prodName(t) || t.title || "")}</span>
       <span class="sub num" title="son 24 saat / 7 gün">${fmt(t.seen_24h)} / ${fmt(t.seen_7d)} bahis</span></li>`).join("")}</ol>`
     : '<div class="empty">Son 7 günde bildirim yok</div>';
+
+  const C = data.conflicts || { count: 0, items: [] };
+  $("conflictN").textContent = C.count ? `· ${fmt(C.count)}` : "";
+  $("conflicts").innerHTML = C.items.length ? `<ol class="trend">${C.items.map((t, i) => `<li>
+      <span class="sub num">${i + 1}</span><span class="lvl l${t.e_level}">E${t.e_level}</span>
+      <a class="mono" href="/?cve=${encodeURIComponent(t.cve_id)}&q=${encodeURIComponent(t.cve_id)}&levels=3,2,1,0">${esc(t.cve_id)}</a>
+      <span class="t sub">${esc(prodName(t) || t.title || "")}</span>
+      <span class="sub" title="${t.denial_kind === "correction" ? "sömürü raporlarını düzeltti" : "sömürüden haberdar olmadığını bildirdi"}">${esc(SRC[t.denied_by] || t.denied_by || "")} ${t.denial_kind === "correction" ? "düzeltti" : "reddetti"}</span></li>`).join("")}</ol>`
+    : '<div class="empty">Çelişkili kanıt yok</div>';
 }
 
 async function load() {

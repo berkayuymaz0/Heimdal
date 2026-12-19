@@ -7,7 +7,8 @@ Ayarlar (API anahtarları paneli veya ortam değişkeni):
   TELEGRAM_TRENDING    gündem (sosyal medyada ani artış) olaylarını da gönder (1/0); varsayılan 1
   TELEGRAM_HEARTBEAT_MINUTES  durum mesajı aralığı (core/heartbeat.py); varsayılan 15, 0 kapalı
 Web Push ile aynı taze olaylar gider (notifier.dispatch çağırır): seviye yükselmesi ve gündem; düşüş, geri
-yükselme ve eski kanıtla yükselme gitmez. Gönderim hatası taramayı durdurmaz, yalnızca günlüğe yazılır.
+yükselme ve eski kanıtla yükselme gitmez. Ayrıca yalnız Telegram'a: E3 bir CVE'nin sömürüsünü resmî bir kaynağın
+sonradan reddetmesi veya düzeltmesi (⚖ çelişki). Gönderim hatası taramayı durdurmaz, yalnızca günlüğe yazılır.
 """
 import html
 import logging
@@ -276,6 +277,37 @@ def trend_messages(events: list, base: str | None = None) -> list[str]:
     return ["\n".join(lines)]
 
 
+def conflict_messages(events: list, base: str | None = None) -> list[str]:
+    """⚖ Çelişki: aktif sömürü kanıtı olan CVE'yi resmî kaynak sonradan reddetti veya düzeltti."""
+    out = []
+    for e in events[:MAX_SINGLE]:
+        d = e.get("denial") or {}
+        verb = "sömürü raporlarını düzeltti" if d.get("kind") == "correction" else "sömürüden haberdar olmadığını bildiriyor"
+        lines = [f"⚖ <b>ÇELİŞKİLİ KANIT</b> · E{e['new_level']}",
+                 *([_product_line(e)] if _product_line(e) else []), _cve_head(e["cve_id"], base)]
+        if _title(e):
+            lines.append(f"<i>{_esc(_title(e))}</i>")
+        lines += ["", f"<b>{_esc(d.get('label') or '?')}</b> {verb}:"]
+        if d.get("value"):
+            lines.append(f"<blockquote>{_esc(_short(d['value'], 220))}</blockquote>")
+        if e.get("why"):
+            lines += ["Öte yandan aktif sömürü kanıtı:", f"<blockquote>{_esc(e['why'])}</blockquote>"]
+        link = _open_link(e["cve_id"], base)
+        if link:
+            lines += ["", link]
+        out.append("\n".join(lines))
+    if len(events) > MAX_SINGLE:
+        rest = ", ".join(_cve_link(e["cve_id"], base) for e in events[MAX_SINGLE:SUMMARY_IDS])
+        out.append(f"⚖ <b>{len(events) - MAX_SINGLE} çelişkili kanıt daha</b>\n{rest}"
+                   + (f'\n\n🔗 <a href="{_esc(base)}/?conflict=1">Heimdal\'da gör</a>' if base else ""))
+    return out
+
+
+def _short(s: str, limit: int) -> str:
+    s = " ".join(str(s).split())
+    return s if len(s) <= limit else s[:limit - 1].rsplit(" ", 1)[0] + "…"
+
+
 def send_text(text: str, token: str | None = None, chat_id: str | None = None,
               silent: bool = False, reply_to: int | None = None) -> tuple[bool, str]:
     """silent: bildirim sesi/titreşim olmadan (durum mesajları için). reply_to: yanıtlanan mesaj (bot komutları)."""
@@ -323,8 +355,13 @@ def notify(events: list, conn) -> int:
             by_cve[e["cve_id"]]["seen_24h"] = e.get("seen_24h") or by_cve[e["cve_id"]].get("seen_24h")
         elif e["new_level"] >= 1 or e.get("exposure"):
             trending.append(e)
+    conflicts, seen_c = [], set()
+    for e in events:
+        if e["kind"] == "conflict" and e["cve_id"] not in seen_c:
+            seen_c.add(e["cve_id"])
+            conflicts.append(e)
     base = site_url()
-    for text in messages(mine, base) + trend_messages(trending, base):
+    for text in messages(mine, base) + trend_messages(trending, base) + conflict_messages(conflicts, base):
         enqueue(conn, text)
     return flush(conn)
 

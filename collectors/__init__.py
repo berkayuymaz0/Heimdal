@@ -13,21 +13,25 @@ from .metasploit import MetasploitCollector
 from .msrc import MsrcCollector
 from .nuclei import NucleiCollector
 from .nvd import NvdCollector
+from .patchstatus import PatchStatusCollector
 from .pocgithub import PocGithubCollector
 from .poctrust import PocTrustCollector
+from .rapid7 import Rapid7Collector
 from .trickest import TrickestCollector
 from .vulncheck import VulnCheckKevCollector
+from .zdi import ZdiCollector
 from .zeroday_itw import ZeroDayItwCollector
 
-# Sıra önemli: önce evidence kaynakları, sonra zenginleştirme, en son EPSS
+# Sıra önemli: önce evidence kaynakları, sonra zenginleştirme (yama durumu güncel seviyeye göre seçer), en son EPSS
 ALL = [
     KevCollector(), EuvdCollector(), MsrcCollector(), VulnCheckKevCollector(),
     FortinetCollector(), CiscoCollector(), PaloAltoCollector(), IvantiCollector(),
     AppleCollector(), ChromeCollector(), AndroidCollector(),
     ZeroDayItwCollector(), CertCcCollector(), JpcertCollector(), CertFrCollector(), CisaIcsCollector(),
+    Rapid7Collector(),
     MetasploitCollector(), NucleiCollector(), ExploitDbCollector(), PocGithubCollector(), TrickestCollector(),
     HackerNewsCollector(), BleepingComputerCollector(), SecurityWeekCollector(), TheRecordCollector(),
-    HelpNetCollector(), CirclCollector(), PocTrustCollector(),
-    CveListCollector(), NvdCollector(), EpssCollector(),
+    HelpNetCollector(), CirclCollector(), PocTrustCollector(), ZdiCollector(),
+    CveListCollector(), NvdCollector(), PatchStatusCollector(), EpssCollector(),
 ]
 BY_NAME = {c.name: c for c in ALL}

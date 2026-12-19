@@ -11,6 +11,8 @@ Herkese açık mod (HEIMDAL_PUBLIC=1; Railway'de varsayılan olarak açık):
   - /docs, /redoc ve /openapi.json kapalıdır,
   - push aboneliği sayısı sınırlanır, test bildirimi abonelik başına dakikada bire düşürülür.
 """
+import base64
+import hashlib
 import json
 import logging
 import os
@@ -29,7 +31,8 @@ from fastapi.staticfiles import StaticFiles
 
 from collectors import ALL
 from core import db, exposure, heartbeat, notifier, settings, telegram, telegram_bot
-from core.exploitability import LEVEL_LABEL
+from core.exploitability import CONFLICT_SQL, LEVEL_LABEL
+from core.provenance import cve_groups
 from core.scanner import Scanner
 
 from . import filters
@@ -103,11 +106,52 @@ async def guard(request: Request, call_next):
     return resp
 
 
+# ---------------- Güvenlik başlıkları ----------------
+# CSP: yalnızca kendi kaynaklarımız. Sayfalardaki inline <script> blokları sha256 hash'leriyle izinlidir (dosya
+# değişirse hash yeniden hesaplanır); inline style öznitelikleri kullanıldığı için style-src 'unsafe-inline'.
+_INLINE_SCRIPT = re.compile(r"<script>(.*?)</script>", re.S)
+_csp_cache: dict = {"key": None, "value": ""}
+
+
+def _script_hashes() -> list[str]:
+    hashes = []
+    for f in sorted(WEB.glob("*.html")):
+        for body in _INLINE_SCRIPT.findall(f.read_text("utf-8")):
+            digest = base64.b64encode(hashlib.sha256(body.encode("utf-8")).digest()).decode()
+            hashes.append(f"'sha256-{digest}'")
+    return sorted(set(hashes))
+
+
+def content_security_policy() -> str:
+    key = tuple((f.name, f.stat().st_mtime_ns) for f in sorted(WEB.glob("*.html")))
+    if _csp_cache["key"] != key:
+        _csp_cache["value"] = "; ".join([
+            "default-src 'self'", f"script-src 'self' {' '.join(_script_hashes())}".strip(),
+            "style-src 'self' 'unsafe-inline'", "img-src 'self' data:", "connect-src 'self'", "worker-src 'self'",
+            "manifest-src 'self'", "object-src 'none'", "base-uri 'none'", "form-action 'self'", "frame-ancestors 'none'",
+        ])
+        _csp_cache["key"] = key
+    return _csp_cache["value"]
+
+
+SECURITY_HEADERS = {"X-Content-Type-Options": "nosniff", "Referrer-Policy": "same-origin", "X-Frame-Options": "DENY"}
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    resp = await call_next(request)
+    for k, v in SECURITY_HEADERS.items():
+        resp.headers.setdefault(k, v)
+    if not request.url.path.startswith("/api/"):
+        resp.headers.setdefault("Content-Security-Policy", content_security_policy())
+    return resp
+
+
 @app.get("/api/config")
 def config():
     """Arayüzün hangi özellikleri göstereceğini belirler."""
     return {"public": PUBLIC, "manual_scan": not PUBLIC and os.environ.get("HEIMDAL_SCANNER", "1") != "0",
-            "settings": not PUBLIC}
+            "settings": not PUBLIC, "cwe_types": {k: label for k, (label, _) in filters.CWE_TYPES.items()}}
 
 
 def _since(hours: float) -> str:
@@ -204,6 +248,14 @@ def stats_series(days: int = Query(90, ge=7, le=365)):
             f"SELECT cve_id, e_level, title, vendor, product, seen_24h, seen_7d FROM vulns WHERE seen_7d > 0 AND {db.NOT_REJECTED}"
             " ORDER BY seen_7d DESC, seen_24h DESC LIMIT 10").fetchall()
         speed = {"poc": _speed_buckets(conn, "first_poc_at"), "active": _speed_buckets(conn, "first_active_at")}
+        conflicts = conn.execute(
+            f"SELECT v.cve_id, v.e_level, v.title, v.vendor, v.product,"
+            f" (SELECT c.source FROM context c WHERE c.cve_id = v.cve_id AND c.kind IN ('denial', 'correction')"
+            f"  ORDER BY c.kind = 'correction' DESC, COALESCE(c.source_date, c.seen_at) DESC LIMIT 1) AS denied_by,"
+            f" (SELECT c.kind FROM context c WHERE c.cve_id = v.cve_id AND c.kind IN ('denial', 'correction')"
+            f"  ORDER BY c.kind = 'correction' DESC, COALESCE(c.source_date, c.seen_at) DESC LIMIT 1) AS denial_kind"
+            f" FROM vulns v WHERE {db.NOT_REJECTED} AND {CONFLICT_SQL}"
+            f" ORDER BY v.last_change DESC NULLS LAST, v.published DESC LIMIT 200").fetchall()
     finally:
         conn.close()
     sources: dict[str, dict] = {}
@@ -225,6 +277,7 @@ def stats_series(days: int = Query(90, ge=7, le=365)):
         "sources": sorted(sources.values(), key=lambda x: -(x["active"] + x["weaponized"] + x["poc"])),
         "speed": speed,
         "trending": [dict(r) for r in trending],
+        "conflicts": {"count": len(conflicts), "items": [dict(r) for r in conflicts[:20]]},
     }
 
 
@@ -252,6 +305,8 @@ def vulns(request: Request, limit: int = Query(50, ge=1, le=500), offset: int = 
                    v.e_level, v.e_changed_at, v.kev_date, v.ransomware, v.ssvc_exploitation, v.ssvc_automatable,
                    v.seen_24h, v.seen_7d, v.trending_at, v.record_status, v.kev_due, v.first_poc_at, v.first_weapon_at, v.first_active_at,
                    {filters.LAST_CHANGE} AS last_change, {exposure.EXPOSURE_SQL} AS exposure,
+                   v.cwe, v.e3_groups, {CONFLICT_SQL} AS conflict,
+                   EXISTS (SELECT 1 FROM context c WHERE c.cve_id = v.cve_id AND c.kind = 'zdi_0day') AS zdi_0day,
                    (SELECT GROUP_CONCAT(source || ':' || n) FROM
                        (SELECT source, COUNT(*) n FROM evidence e WHERE e.cve_id = v.cve_id GROUP BY source)) AS ev,
                    (SELECT GROUP_CONCAT(verdict || ':' || n) FROM
@@ -267,6 +322,8 @@ def vulns(request: Request, limit: int = Query(50, ge=1, le=500), offset: int = 
         d["poc_trust"] = _pairs(d.pop("pt"))
         d["trending"] = bool(d["trending_at"] and d["trending_at"] >= _since(filters.TRENDING_HOURS))
         d["level_label"] = LEVEL_LABEL[d["e_level"]]
+        d["conflict"], d["zdi_0day"] = bool(d["conflict"]), bool(d["zdi_0day"])
+        d["cwe_type"] = filters.cwe_type(d["cwe"])
         items.append(d)
     return {"total": total, "items": items, "facets": {"levels": facets}, "applied": applied,
             "levels": list(f.levels), "sort": f.sort}
@@ -282,6 +339,36 @@ def vendor_facets(q: str = "", limit: int = Query(20, ge=1, le=100)):
         " AND vendor LIKE ? GROUP BY lower(vendor) ORDER BY n DESC LIMIT ?", (f"%{q.strip()}%", limit)).fetchall()
     conn.close()
     return [{"vendor": r["vendor"], "count": r["n"]} for r in rows]
+
+
+_COMMIT = re.compile(r"^[0-9a-f]{12,40}$", re.I)
+
+
+def fixed_versions(affected: list[dict]) -> list[dict]:
+    """CVE kaydındaki sürüm aralıklarından düzeltildiği sürümler: affected + lessThan -> lessThan,
+    unaffected + version (0 değil) -> version, changes[].at (unaffected). Git commit kimlikleri atlanır."""
+    out = []
+    for a in affected:
+        try:
+            versions = json.loads(a.get("versions") or "[]")
+        except ValueError:
+            continue
+        fixed: list[str] = []
+        for v in versions if isinstance(versions, list) else []:
+            if not isinstance(v, dict) or v.get("versionType") == "git":
+                continue
+            cands = []
+            if v.get("status") == "affected" and v.get("lessThan") not in (None, "", "*"):
+                cands.append(str(v["lessThan"]))
+            if v.get("status") == "unaffected" and v.get("version") not in (None, "", "0", "*") and not v.get("lessThan"):
+                cands.append(str(v["version"]))
+            cands += [str(c["at"]) for c in v.get("changes") or [] if isinstance(c, dict)
+                      and c.get("status") == "unaffected" and c.get("at")]
+            fixed += [c for c in cands if len(c) <= 40 and not _COMMIT.match(c)]
+        fixed = list(dict.fromkeys(fixed))[:8]
+        if fixed:
+            out.append({"vendor": a.get("vendor"), "product": a.get("product"), "versions": fixed})
+    return out[:6]
 
 
 @app.get("/api/vulns/{cve_id}")
@@ -307,6 +394,10 @@ def vuln_detail(cve_id: str):
     recent_seen = conn.execute(
         "SELECT source, ts FROM sightings WHERE cve_id = ? AND type = 'seen' AND source LIKE 'http%'"
         " ORDER BY ts DESC LIMIT 10", (cve_id,)).fetchall()
+    context = conn.execute("SELECT source, kind, value, url, source_date, seen_at FROM context WHERE cve_id = ?"
+                           " ORDER BY kind, COALESCE(source_date, substr(seen_at, 1, 10)) DESC", (cve_id,)).fetchall()
+    groups = cve_groups(conn, cve_id)
+    conflict = conn.execute(f"SELECT {CONFLICT_SQL} FROM vulns v WHERE v.cve_id = ?", (cve_id,)).fetchone()[0]
     conn.close()
     d = dict(v)
     d["level_label"] = LEVEL_LABEL[d["e_level"]]
@@ -315,6 +406,12 @@ def vuln_detail(cve_id: str):
     d["events"] = [dict(e) for e in events]
     d["poc_repos"] = [dict(r) | {"reasons": json.loads(r["reasons"] or "[]")} for r in repos]
     d["sightings"] = {"counts": sightings, "recent_seen": [dict(r) for r in recent_seen]}
+    d["context"] = [dict(c) for c in context]
+    d["independent_groups"] = groups if d["e_level"] == 3 else []
+    d["conflict"] = bool(conflict)
+    d["cwe_type"] = filters.cwe_type(d.get("cwe"))
+    d["cwe_type_label"] = filters.CWE_TYPES[d["cwe_type"]][0] if d["cwe_type"] else None
+    d["fixed_versions"] = fixed_versions(d["affected"])
     d["exposure"], d["exposure_reason"] = exposure.classify(
         d.get("cvss_vector"), d.get("ssvc_automatable"), any(e["source"] == "shadowserver" for e in d["evidence"]))
     return d

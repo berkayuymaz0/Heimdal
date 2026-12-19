@@ -43,3 +43,12 @@ assert.strictEqual(stx.exposure, "any");
 assert.strictEqual(new URLSearchParams(stateToParams(stx).toString()).get("exposure"), "any");
 assert.strictEqual(paramsToState(new URLSearchParams("remote_noauth=1")).exposure, "open");
 assert.strictEqual(cur(paramsToState(new URLSearchParams("levels=3,2&remote_noauth=1"))), "remote");
+// VulnRadar'dan uyarlanan filtreler: çelişki, tek kaynak, ZDI 0-day, dağıtım yaması, CWE türü
+const sv = paramsToState(new URLSearchParams("conflict=1&single_source=1&zdi_0day=1&distro_pending=1&cwe_type=cmd"));
+assert.ok(sv.conflict && sv.single_source && sv.zdi_0day && sv.distro_pending);
+assert.strictEqual(sv.cwe_type, "cmd");
+const back = new URLSearchParams(stateToParams(sv).toString());
+for (const k of ["conflict", "single_source", "zdi_0day", "distro_pending"]) assert.strictEqual(back.get(k), "1", k);
+assert.strictEqual(back.get("cwe_type"), "cmd");
+assert.strictEqual(cur(sv), null);
+console.log("JS yeni filtre testleri geçti");

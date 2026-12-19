@@ -131,6 +131,25 @@ CREATE TABLE IF NOT EXISTS settings (
     updated_at TEXT NOT NULL
 );
 
+-- Seviyeyi etkilemeyen bağlam bilgisi (VulnRadar'dan uyarlandı):
+--   denial      resmî kaynağın "sömürü yok / bilmiyoruz" beyanı (value: kanıt cümlesi)
+--   correction  resmî kaynağın "sömürü raporları yanlıştı" düzeltmesi
+--   workaround  CSAF'taki geçici çözüm / azaltım metni
+--   zdi         Zero Day Initiative advisory'si (value: 'unpatched' | 'patched')
+--   patch_status Linux dağıtımı yama durumu (source: redhat | ubuntu | debian; value: fixed | pending | not_affected)
+CREATE TABLE IF NOT EXISTS context (
+    cve_id TEXT NOT NULL,
+    source TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    value TEXT,
+    url TEXT NOT NULL DEFAULT '',
+    source_date TEXT,
+    seen_at TEXT NOT NULL,
+    PRIMARY KEY (cve_id, source, kind, url)
+);
+CREATE INDEX IF NOT EXISTS ix_context_cve ON context(cve_id, kind);
+CREATE INDEX IF NOT EXISTS ix_context_kind ON context(kind, cve_id);
+
 CREATE TABLE IF NOT EXISTS source_state (
     source TEXT PRIMARY KEY,
     last_run TEXT,
@@ -171,6 +190,22 @@ def _start_nvd_vendor_backfill(conn) -> None:
         conn.execute("INSERT INTO feed_items(source, item_key, seen_at) VALUES ('nvd', 'cursor:0', ?)", (now(),))
         log.info("NVD: vendor/ürün tamamlama için tam geri tarama başlatıldı")
     conn.execute("INSERT INTO feed_items(source, item_key, seen_at) VALUES ('nvd', 'vendor-backfill:1', ?)", (now(),))
+
+
+def _start_cwe_backfill(conn) -> None:
+    """Tek seferlik: CWE alanı eklendi. E1+ kayıtlar CVE Program'dan yeniden okunur (cvelist birikim kuyruğu, turda
+    1.500 kayıt; olay ve bildirim üretmez). İşaret feed_items'ta tutulur, böylece her veritabanında bir kez çalışır."""
+    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    vcols = {r[1] for r in conn.execute("PRAGMA table_info(vulns)")}
+    if "feed_items" not in tables or not {"enriched_at", "e_level", "record_status", "cwe"} <= vcols:
+        return
+    if conn.execute("SELECT 1 FROM feed_items WHERE source='cvelist' AND item_key='cwe-backfill:1'").fetchone():
+        return
+    n = conn.execute("UPDATE vulns SET enriched_at = NULL WHERE e_level >= 1 AND record_status = 'ok'"
+                     " AND cwe IS NULL").rowcount
+    conn.execute("INSERT INTO feed_items(source, item_key, seen_at) VALUES ('cvelist', 'cwe-backfill:1', ?)", (now(),))
+    if n:
+        log.info("CWE için %d kayıt yeniden okunacak (cvelist birikim kuyruğu)", n)
 
 
 def _fix_promoted_circl_reports(conn) -> None:
@@ -230,7 +265,11 @@ MIGRATIONS = {
               # CISA KEV yama son tarihi (dueDate)
               "kev_due": "TEXT",
               # Exploit hızı: türüne göre en erken gerçek kanıt tarihi (evidence.source_date'ten)
-              "first_poc_at": "TEXT", "first_weapon_at": "TEXT", "first_active_at": "TEXT"},
+              "first_poc_at": "TEXT", "first_weapon_at": "TEXT", "first_active_at": "TEXT",
+              # CVE kaydındaki ilk CWE (problemTypes) ve adı
+              "cwe": "TEXT", "cwe_name": "TEXT",
+              # Aktif sömürü kanıtının dayandığı bağımsız kurum grubu sayısı (core/provenance.py)
+              "e3_groups": "INTEGER"},
     # Kaynağın verdiği gerçek tarih (KEV dateAdded, Exploit-DB yayın tarihi...). Yoksa ve kanıt ilk
     # çalıştırmadan sonra geldiyse görüldüğü an; ilk çalıştırmada (bootstrap) gelen tarihsiz kanıtta boş kalır.
     "evidence": {"source_date": "TEXT"},
@@ -268,17 +307,22 @@ def _migrate(conn: sqlite3.Connection) -> None:
         conn.execute("DELETE FROM http_cache")
         from core.exploitability import refresh_speed
         refresh_speed(conn)
+    if "vulns.e3_groups" in added and "e_level" in vcols:
+        from core.provenance import refresh_groups
+        refresh_groups(conn)
     if "events.source" in added and "updated" in {r[1] for r in conn.execute("PRAGMA table_info(vulns)")}:
         _drop_backlog_events(conn)
     _fix_promoted_circl_reports(conn)
     _fix_cut_titles(conn)
     _start_nvd_vendor_backfill(conn)
+    _start_cwe_backfill(conn)
     conn.execute("CREATE INDEX IF NOT EXISTS ix_vulns_last_change ON vulns(e_level, last_change)")
     conn.execute("CREATE INDEX IF NOT EXISTS ix_vulns_last_change2 ON vulns(last_change)")
     conn.execute("CREATE INDEX IF NOT EXISTS ix_vulns_trending ON vulns(trending_at)")
     conn.execute("CREATE INDEX IF NOT EXISTS ix_events_cve ON events(cve_id, kind, at)")
     conn.execute("CREATE INDEX IF NOT EXISTS ix_vulns_kev ON vulns(kev_date)")
     conn.execute("CREATE INDEX IF NOT EXISTS ix_vulns_vendor ON vulns(vendor COLLATE NOCASE)")
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_vulns_cwe ON vulns(cwe)")
     conn.commit()
 
 
@@ -322,7 +366,7 @@ def ensure_vuln(conn: sqlite3.Connection, cve_id: str) -> None:
 VULN_FIELDS = {
     "title", "description", "vendor", "product", "cvss", "cvss_vector", "epss",
     "epss_pct", "published", "updated", "kev_date", "ransomware", "ssvc_exploitation",
-    "ssvc_automatable", "ssvc_impact", "enriched_at", "record_status", "kev_due",
+    "ssvc_automatable", "ssvc_impact", "enriched_at", "record_status", "kev_due", "cwe", "cwe_name",
 }
 
 
@@ -358,6 +402,20 @@ def add_evidence(conn, cve_id: str, source: str, kind: str, url: str = "", detai
         conn.execute("UPDATE evidence SET source_date = ? WHERE cve_id = ? AND source = ? AND url = ?"
                      " AND source_date IS NULL", (sd, cve_id, source, url or ""))
     return cur.rowcount > 0
+
+
+def add_context(conn, cve_id: str, source: str, kind: str, value: str | None, url: str = "",
+                source_date: str | None = None) -> bool:
+    """Bağlam kaydı ekler veya değerini günceller; yeni eklendiyse True döner (seviyeye etkisi yoktur)."""
+    ensure_vuln(conn, cve_id)
+    existed = conn.execute("SELECT 1 FROM context WHERE cve_id = ? AND source = ? AND kind = ? AND url = ?",
+                           (cve_id, source, kind, url or "")).fetchone()
+    conn.execute(
+        "INSERT INTO context(cve_id, source, kind, value, url, source_date, seen_at) VALUES (?,?,?,?,?,?,?)"
+        " ON CONFLICT(cve_id, source, kind, url) DO UPDATE SET value = excluded.value,"
+        " source_date = COALESCE(excluded.source_date, context.source_date)",
+        (cve_id, source, kind, value, url or "", norm_date(source_date), now()))
+    return existed is None
 
 
 def norm_date(s: str | None) -> str | None:

@@ -25,7 +25,9 @@ def _load(monkeypatch, tmp_path, **env):
 def test_public_hides_admin(monkeypatch, tmp_path, env):
     m = _load(monkeypatch, tmp_path, **env)
     c = TestClient(m.app)
-    assert c.get("/api/config").json() == {"public": True, "manual_scan": False, "settings": False}
+    cfg = c.get("/api/config").json()
+    assert {k: cfg[k] for k in ("public", "manual_scan", "settings")} == {"public": True, "manual_scan": False,
+                                                                          "settings": False}
     for method, path in [("get", "/api/settings"), ("put", "/api/settings/GITHUB_TOKEN"),
                          ("delete", "/api/settings/GITHUB_TOKEN"), ("post", "/api/settings/GITHUB_TOKEN/test"),
                          ("post", "/api/scan")]:

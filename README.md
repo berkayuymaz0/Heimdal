@@ -5,7 +5,7 @@ bir *kanıt seviyesi* (E-level) ve bu seviyeyi doğuran kanıtlar tutulur.
 
 | Seviye | Anlamı | Kaynaklar |
 |---|---|---|
-| E3 | Aktif sömürü (in-the-wild) | CISA KEV, ENISA EUVD exploited, MSRC `Exploited:Yes`, Fortinet/Cisco/Palo Alto/Ivanti PSIRT resmi ifadeleri, Apple / Chrome / Android bülten notları, CVE kaydındaki CNA exploit beyanı (ör. Juniper), Google Project Zero 0-day ITW listesi, CERT/CC, JPCERT/CC, CERT-FR ve CISA ICS duyuruları, CISA SSVC `active`, Shadowserver honeypot ve CIRCL/CISA/ENISA KEV katalogları (CIRCL Vulnerability-Lookup üzerinden), VulnCheck KEV* |
+| E3 | Aktif sömürü (in-the-wild) | CISA KEV, ENISA EUVD exploited, MSRC `Exploited:Yes`, Fortinet/Cisco/Palo Alto/Ivanti PSIRT resmi ifadeleri, Rapid7'nin kendi sömürü gözlemi (MDR/IR), Apple / Chrome / Android bülten notları, CVE kaydındaki CNA exploit beyanı (ör. Juniper), Google Project Zero 0-day ITW listesi, CERT/CC, JPCERT/CC, CERT-FR ve CISA ICS duyuruları, CISA SSVC `active`, Shadowserver honeypot ve CIRCL/CISA/ENISA KEV katalogları (CIRCL Vulnerability-Lookup üzerinden), VulnCheck KEV* |
 | E2 | Silahlanmış exploit | Metasploit (exploit/auxiliary), Nuclei, Exploit-DB doğrulanmış (DoS hariç) |
 | E1 | Public PoC | PoC-in-GitHub, Trickest (adında CVE geçen GitHub depoları), Exploit-DB (doğrulanmamış/DoS), SSVC `poc`, vendor "PoC mevcut" ifadeleri, CIRCL PoC bildirimleri (GitHub depo/advisory, Exploit-DB, Packet Storm), VulnCheck XDB* |
 | E0 | Kanıt yok | — |
@@ -13,7 +13,7 @@ bir *kanıt seviyesi* (E-level) ve bu seviyeyi doğuran kanıtlar tutulur.
 \* `VULNCHECK_API_TOKEN` ile açılır (ücretsiz community hesabı).
 
 **Düşük güvenli** kanıtlar detayda gösterilir ama seviyeyi yükseltmez: The Hacker News ve BleepingComputer
-haber çıkarımları, CIRCL'deki ticari/topluluk KEV katalogları (Previdian, SiberKapan), Telegram/blog sömürü
+haber çıkarımları (belirsiz cümleler — "reportedly", "could be", "according to" — iddia sayılmaz), Rapid7'nin başkasından aktardığı sömürü/PoC bilgisi, CIRCL'deki ticari/topluluk KEV katalogları (Previdian, SiberKapan), Telegram/blog sömürü
 bildirimleri ve **şüpheli veya kaldırılmış PoC depoları**. EPSS, CVSS, SSVC Automatable ve ransomware bilgisi
 yalnızca sıralama/bağlam içindir.
 
@@ -25,7 +25,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 ```
 
 Sunucu açılır açılmaz tarama motoru başlar ve **5 dakikada bir** tarar (`HEIMDAL_SCAN_INTERVAL`, saniye).
-Her kaynak kendi en kısa periyoduna uyar (EUVD/MSRC 30 dk; EPSS, VulnCheck, CERT'ler ve vendor blogları 60 dk;
+Her kaynak kendi en kısa periyoduna uyar (EUVD/MSRC 30 dk; EPSS, VulnCheck, CERT'ler, vendor blogları, Rapid7, ZDI ve Linux yama durumu 60 dk;
 NVD 2 sa; Apple 3 sa; Android 6 sa; Trickest 12 sa; diğerleri 5 dk).
 Haber kaynakları (The Hacker News, BleepingComputer, SecurityWeek, The Record, Help Net Security) yalnızca düşük güvenli kanıt üretir.
 NVD kanıt üretmez; CVE kaydında eksik olan CVSS puanını/vektörünü ve "n/a" olan vendor/ürün bilgisini (NVD'nin CPE eşleşmesinden) tamamlar. CNA'nın verdiği değerin üzerine yazmaz.
@@ -80,6 +80,12 @@ Arayüzden girilen değer aynı adlı ortam değişkeninin önüne geçer.
 - CVE Program'da kaydı olmayan ID'ler (👻) varsayılan listede gizlidir ("Diğer → Kaydı olmayan CVE'leri göster"),
   haftada bir yeniden kontrol edilir. 90 günden eski sosyal medya bahsetmeleri silinir.
 - Arayüz sunucuya ulaşamazsa uyarı bandı gösterir ve bağlantı gelince kendiliğinden yenilenir.
+- **Yanıt boyutu sınırı**: Toplu listeler en fazla 64 MB, tek advisory veya sayfa en fazla 20 MB indirilir (açılmış veri).
+  Aşan yanıt kesilir ve o kaynağın turu hata sayılır; böylece bozuk veya sonsuz bir yanıt Railway'de belleği dolduramaz.
+- **Güvenlik başlıkları**: Sayfalar `Content-Security-Policy` ile sunulur. Yalnızca kendi kaynaklarımıza izin verilir;
+  inline script'ler sunucunun açılışta hesapladığı sha256 hash'leriyle izinlidir; `frame-ancestors 'none'` ve
+  `object-src 'none'` uygulanır. Tüm yanıtlarda `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin` ve
+  `X-Frame-Options: DENY` başlıkları bulunur.
 - **Hız sınırı ve önbellek**: IP başına dakikada 120 `/api` isteği (aşılırsa 429 + `Retry-After`; `/api/health` muaf).
   Liste, sayaç, kaynak ve istatistik yanıtları 60 sn önbellekte tutulur; tarama bitince önbellek geçersizleşir.
   Railway'de istemci adresi olarak kenar sunucunun yazdığı `X-Real-IP` kullanılır.
@@ -143,6 +149,36 @@ Varsayılan sıralama **yayın tarihi** (en yeni CVE üstte). Filtreler VE ile b
 
 Sayaç kartlarına tıklamak da ilgili görünümü açar.
 
+## Çelişkili kanıt, bağımsız kaynaklar ve bağlam
+
+Bu bölümdeki özellikler örnek VulnRadar projesinden uyarlandı. **Hiçbiri seviyeyi değiştirmez.**
+
+- **⚖ Çelişkili kanıt**: Resmî kaynakların (vendor PSIRT, CERT, CVE kaydındaki CNA beyanı) "sömürüden haberdar değiliz" ve
+  "sömürü raporları yanlıştı" cümleleri `context` tablosuna kaydedilir. Aşağıdaki iki durumda CVE çelişkili sayılır:
+  - CVE E3'tür ve yalanlama ilk aktif sömürü kanıtından **sonra** tarihlidir. Sömürü başlamadan önceki "henüz sömürü yok"
+    beyanı yalnızca detayda görünür.
+  - Resmî bir düzeltme yayımlanmıştır.
+
+  Vendor PSIRT'leri yalnızca kendi ürünleri için konuşur: başka üreticinin CVE'si hakkındaki etki bülteni yalanlama sayılmaz.
+  Haber kaynakları, MSRC `Exploited:No` (varsayılan değer) ve CISA ICS'in her bildirimde tekrarlanan kalıp cümlesi
+  çelişki üretmez. Liste ve detayda rozet, *Diğer → Çelişkili kanıt* filtresi ve istatistik kartı vardır. Daha önce E3
+  olarak bildirilmiş bir CVE çelişkiye düşerse Telegram'a "⚖ Çelişkili kanıt" mesajı gider; Web Push'a gitmez.
+- **Bağımsız kaynak grupları**: Aynı kurumun kayıtları tek grup sayılır. Örneğin CISA KEV, CISA SSVC, CISA ICS ve CIRCL'deki
+  CISA KEV kopyası tek bir "CISA" grubudur. VulnCheck KEV, CIRCL kataloğu ve Project Zero listesi derlemedir; yalnızca
+  başka grup yoksa sayılırlar. Detayda "N bağımsız kaynak grubu (CISA, Microsoft)" yazar. Filtre: *Diğer → Tek kaynağa dayanan E3*.
+- **CWE**: CVE kaydındaki ilk CWE saklanır (önce CNA, sonra CISA ADP) ve detayda gösterilir. *Diğer → Zafiyet türü* filtresi
+  vardır: komut/kod enjeksiyonu, deserialization, dosya yükleme, bellek bozulması, kimlik doğrulama atlatma, yetki yükseltme,
+  SQLi, XSS, SSRF, dizin geçişi. Mevcut E1+ kayıtlar ilk açılışta bir kez CVE Program'dan yeniden okunur
+  (cvelist kuyruğu, turda 1.500 kayıt; olay üretmez).
+- **Düzeltildiği sürüm**: CVE kaydındaki sürüm aralıklarından (`lessThan`, `changes`) hesaplanır ve detayda gösterilir.
+- **Geçici çözüm**: Fortinet, Cisco, CISA ICS ve Red Hat CSAF belgelerindeki workaround/mitigation metni detayda gösterilir.
+  CISA'nın genel savunma önerileri atlanır.
+- **Zero Day Initiative** (yayımlanmış advisory'ler, 60 dk): Advisory bağlantısı detayda gösterilir. "(0Day)" etiketli,
+  yani yamasız açıklananlar için "⏳ ZDI 0-day" rozeti ve *Diğer → Yamasız açıklanmış* filtresi vardır.
+- **Linux yama durumu** (Red Hat CSAF/VEX; Ubuntu ve Debian için OSV; 60 dk): Yalnızca E2/E3 CVE'ler için çalışır. Turda en
+  fazla 400 CVE işlenir, her CVE 7 günde bir yeniden kontrol edilir; önce E3'ler ve son değişenler gelir. Durumlar: düzeltildi,
+  yama bekliyor, etkilenmiyor, kayıt yok. Filtre: *Diğer → Linux dağıtımında yaması bekleyen E3*.
+
 ## Gündem (sosyal medya sinyali)
 
 CIRCL Vulnerability-Lookup'taki `seen` kayıtları (Bluesky, Mastodon, infosec.exchange…) CVE başına sayılır.
@@ -179,7 +215,8 @@ dosyasındadır; silinirse mevcut abonelikler geçersizleşir.
 
 - `collectors/` kaynak başına modül; `feeds.py` RSS tabanlı vendor PSIRT ve haber kaynakları.
 - `core/exploitability.py` E-level hesabı ve seviye yükselme olayları.
-- `core/textclass.py` vendor/haber metninden exploitation sınıflandırması (olumsuz cümleleri ayıklar).
+- `core/textclass.py` vendor/haber metninden exploitation sınıflandırması (olumsuz cümleleri ayıklar; resmî yalanlama/düzeltme ve haber belirsizliği).
+- `core/provenance.py` bağımsız kaynak grupları; `collectors/rapid7.py`, `collectors/zdi.py`, `collectors/patchstatus.py` yeni kaynaklar.
 - `core/scanner.py` 5 dakikalık tarama motoru, `core/notifier.py` Web Push.
 - `core/backup.py` günlük yedek; `api/guard.py` hız sınırı ve önbellek.
 - `api/app.py` FastAPI: `/api/stats`, `/api/stats/series`, `/api/health`, `/api/vulns`, `/api/vulns/{cve}`, `/api/events`, `/api/sources`,

@@ -9,14 +9,38 @@ import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
+from core.exploitability import CONFLICT_SQL
 from core.exposure import EXPOSURE_SQL
 
 CVE_EXACT = re.compile(r"^CVE-\d{4}-\d{4,}$", re.I)
 DEFAULT_LEVELS = (3, 2, 1)
 DATE_FIELDS = ("change", "published", "kev", "any")
 DATE_LABELS = {"change": "seviye değişimi", "published": "yayın", "kev": "KEV'e eklenme", "any": "herhangi bir aktivite"}
-# Yalnızca düşük güvenli kanıt üreten kaynaklar: seçilirlerse düşük güvenli kanıt da sayılır
-LOW_ONLY_SOURCES = {"thehackernews", "bleepingcomputer", "securityweek", "therecord", "helpnetsecurity"}
+# Düşük güvenli kanıt üreten kaynaklar: seçilirlerse düşük güvenli kanıt da sayılır
+# (Rapid7 yalnızca kendi gözlemini yüksek güvenle verir; aktardığı haberler düşük güvenlidir)
+LOW_ONLY_SOURCES = {"thehackernews", "bleepingcomputer", "securityweek", "therecord", "helpnetsecurity", "rapid7"}
+
+# CWE kökenli zafiyet türleri (CVE kaydındaki ilk CWE'ye göre)
+CWE_TYPES = {
+    "cmd": ("Komut / kod enjeksiyonu", (77, 78, 88, 94, 95, 96, 98, 917, 1336)),
+    "deser": ("Güvensiz deserialization", (502,)),
+    "upload": ("Tehlikeli dosya yükleme", (434,)),
+    "memory": ("Bellek bozulması", (119, 120, 121, 122, 125, 415, 416, 787, 788, 822, 823, 824, 843, 190, 908)),
+    "auth": ("Kimlik doğrulama / yetki atlatma", (287, 288, 290, 294, 302, 304, 306, 425, 639, 798, 862, 863, 1390)),
+    "privesc": ("Yetki yükseltme", (250, 266, 268, 269, 274, 276, 732)),
+    "sqli": ("SQL enjeksiyonu", (89, 564)),
+    "xss": ("XSS", (79, 80)),
+    "ssrf": ("SSRF", (918,)),
+    "path": ("Dizin geçişi", (22, 23, 35, 36, 59, 73)),
+}
+
+
+def cwe_type(cwe: str | None) -> str | None:
+    """'CWE-78' -> 'cmd' (bilinmeyen CWE'de None)."""
+    if not cwe or not cwe.upper().startswith("CWE-") or not cwe[4:].isdigit():
+        return None
+    n = int(cwe[4:])
+    return next((k for k, (_, ids) in CWE_TYPES.items() if n in ids), None)
 TRENDING_HOURS = 48
 
 # Son seviye yükselmesi: recompute olay yazarken vulns.last_change kolonunu günceller (indeksli)
@@ -66,6 +90,11 @@ class Filters:
     include_missing: bool = False      # CVE Program'da kaydı olmayan (hatalı/yayınlanmamış) ID'ler
     kev_due: str | None = None         # "N" (N gün içinde dolan) | "overdue" | None
     fast: int | None = None            # yayından sonraki N gün içinde sömürü kanıtı
+    conflict: bool = False             # ⚖ resmî yalanlama/düzeltme ile çelişen sömürü kanıtı
+    single_source: bool = False        # yalnızca tek bağımsız kaynak grubuna dayanan E3
+    zdi_0day: bool = False             # ZDI'ın yamasız (0Day) açıkladıkları
+    distro_pending: bool = False       # Linux dağıtımlarından en az birinde yaması bekleyen E3
+    cwe_type: str | None = None        # CWE_TYPES anahtarı
     sort: str = "published"
     applied: list[dict] = field(default_factory=list)
 
@@ -127,6 +156,14 @@ def parse(params: dict) -> Filters:
         if not fa.isdigit() or not 0 <= int(fa) <= 365:
             raise ValueError("fast 0-365 arası gün sayısı olmalı")
         f.fast = int(fa)
+    f.conflict = _flag(params.get("conflict"))
+    f.single_source = _flag(params.get("single_source"))
+    f.zdi_0day = _flag(params.get("zdi_0day"))
+    f.distro_pending = _flag(params.get("distro_pending"))
+    ct = (params.get("cwe_type") or "").strip() or None
+    if ct is not None and ct not in CWE_TYPES:
+        raise ValueError(f"cwe_type şunlardan biri olmalı: {', '.join(CWE_TYPES)}")
+    f.cwe_type = ct
     sort = params.get("sort") or "published"   # varsayılan: en yeni yayınlanan üstte
     if sort == "newest":                                     # eski ad
         sort = "published"
@@ -230,4 +267,22 @@ def build(f: Filters, include_levels: bool = True, now: datetime | None = None) 
         where.append("EXISTS (SELECT 1 FROM poc_repos p WHERE p.cve_id = v.cve_id"
                      " AND p.verdict IN ('supheli', 'kaldirilmis'))")
         applied.append({"key": "poc", "label": "Şüpheli PoC var"})
+    if f.conflict:
+        where.append(CONFLICT_SQL)
+        applied.append({"key": "conflict", "label": "⚖ Çelişkili kanıt"})
+    if f.single_source:
+        where.append("v.e_level = 3 AND v.e3_groups = 1")
+        applied.append({"key": "single_source", "label": "Tek kaynağa dayanan E3"})
+    if f.zdi_0day:
+        where.append("EXISTS (SELECT 1 FROM context c WHERE c.cve_id = v.cve_id AND c.kind = 'zdi_0day')")
+        applied.append({"key": "zdi_0day", "label": "⏳ Yamasız açıklanmış (ZDI 0-day)"})
+    if f.distro_pending:
+        where.append("v.e_level = 3 AND EXISTS (SELECT 1 FROM context c WHERE c.cve_id = v.cve_id"
+                     " AND c.kind = 'patch_status' AND c.value LIKE 'pending%')")
+        applied.append({"key": "distro_pending", "label": "🐧 Linux dağıtımında yaması bekleyen E3"})
+    if f.cwe_type:
+        label, ids = CWE_TYPES[f.cwe_type]
+        where.append(f"v.cwe IN ({','.join('?' * len(ids))})")
+        args += [f"CWE-{i}" for i in ids]
+        applied.append({"key": "cwe_type", "label": f"Tür: {label}"})
     return where, args, applied

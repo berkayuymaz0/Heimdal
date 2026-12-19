@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 
 from core import db
 from core.exploitability import recompute
-from core.textclass import classify
+from core.textclass import classify, denial
 from .base import Collector, http_get, norm_cve
 
 log = logging.getLogger("heimdal")
@@ -36,6 +36,21 @@ def _cvss(metrics: list) -> tuple[float | None, str | None]:
 
 
 TITLE_MAX = 140
+
+
+def _cwe(containers: list) -> tuple[str | None, str | None]:
+    """İlk CWE kimliği ve adı (önce CNA, sonra ADP/Vulnrichment). "CWE-78 Improper Neutralization…" -> ad kısmı."""
+    for c in containers:
+        for pt in c.get("problemTypes") or []:
+            for d in pt.get("descriptions") or []:
+                cwe = (d.get("cweId") or "").strip().upper()
+                text = " ".join((d.get("description") or "").split())
+                if not cwe and text.upper().startswith("CWE-"):
+                    cwe = text.split()[0].rstrip(":").upper()
+                if cwe.startswith("CWE-") and cwe[4:].isdigit():
+                    name = text[len(cwe):].lstrip(" :-") if text.upper().startswith(cwe) else text
+                    return cwe, (name[:200] or None)
+    return None, None
 
 
 def short_title(desc: str | None, limit: int = TITLE_MAX) -> str | None:
@@ -78,11 +93,12 @@ def parse_record(rec: dict) -> dict | None:
     ]
     first = affected[0] if affected else {}
     title = cna.get("title") or short_title(desc)
+    cwe, cwe_name = _cwe([cna, *adps])
     return {
         "cve_id": norm_cve(meta["cveId"]),
         "title": title, "description": desc,
         "vendor": first.get("vendor"), "product": first.get("product"),
-        "cvss": cvss, "cvss_vector": vector,
+        "cvss": cvss, "cvss_vector": vector, "cwe": cwe, "cwe_name": cwe_name,
         "published": meta.get("datePublished"), "updated": meta.get("dateUpdated"),
         "ssvc_exploitation": (ssvc.get("Exploitation") or "").lower() or None,
         "ssvc_automatable": (ssvc.get("Automatable") or "").lower() or None,
@@ -127,6 +143,15 @@ def store_parsed(conn, p: dict, fresh: bool = False) -> None:
     elif existing["kind"] != kind:
         conn.execute("UPDATE evidence SET kind=?, detail=? WHERE cve_id=? AND source='cna_exploits'",
                      (kind, detail, cve))
+    # CNA'nın sömürü yalanlaması ("Juniper SIRT is not aware of any malicious exploitation"): bağlam kaydı
+    dk, dsnip = (None, None) if kind else denial(p.get("cna_exploits") or "")
+    conn.execute("DELETE FROM context WHERE cve_id=? AND source='cna_exploits' AND kind IN ('denial', 'correction')"
+                 + (" AND kind != ?" if dk else ""), (cve, dk) if dk else (cve,))
+    if dk:
+        if db.add_context(conn, cve, "cna_exploits", dk, f"{p.get('cna_name') or 'CNA'} beyanı — “{dsnip}”", url,
+                          (p.get("updated") or "")[:10] or None) and fresh:
+            from core.exploitability import conflict_events
+            conflict_events(conn, {cve}, "cvelist")
 
 
 def _fetch(cve: str) -> tuple[str, dict | None, str | None]:

@@ -213,6 +213,16 @@ def dispatch(conn, now: datetime | None = None) -> dict:
                 e["why_parts"] = reason_parts(conn, e["cve_id"], e["new_level"], e["source"], e["at"])
             except Exception:
                 e["why"] = e["why_parts"] = None
+        elif e["kind"] == "conflict":
+            # Yalnız Telegram'a gider; push aboneleri seviye/gündem olayı alır
+            row = conn.execute("SELECT source, kind, value FROM context WHERE cve_id = ? AND kind IN"
+                               " ('denial', 'correction') ORDER BY kind = 'correction' DESC,"
+                               " COALESCE(source_date, seen_at) DESC LIMIT 1", (e["cve_id"],)).fetchone()
+            e["denial"] = dict(row) | {"label": source_label(row["source"])} if row else None
+            try:
+                e["why"] = reason(conn, e["cve_id"], 3)
+            except Exception:
+                e["why"] = None
     subs = conn.execute("SELECT * FROM push_subscriptions").fetchall()
     # Önce "bildirildi" işaretlenir: gönderim yarıda kesilirse aynı bildirim ikinci kez gitmez (en fazla bir kez)
     if events:
@@ -230,7 +240,7 @@ def dispatch(conn, now: datetime | None = None) -> dict:
                     if s["notify_trending"] and e["cve_id"] not in seen_t:
                         seen_t.add(e["cve_id"])
                         trending.append(e)
-                elif e["new_level"] >= s["min_level"] and e["cve_id"] not in seen:
+                elif e["kind"] == "level" and e["new_level"] >= s["min_level"] and e["cve_id"] not in seen:
                     seen.add(e["cve_id"])
                     mine.append(e)
             jobs += [(s, p) for p in _payloads(mine) + _trend_payloads(trending)]

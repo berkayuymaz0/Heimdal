@@ -9,7 +9,8 @@ import xml.etree.ElementTree as ET
 
 from core import db, http
 from core.http import NotModified
-from core.textclass import NEGATION, classify, classify_per_cve, strip_html
+from core.exploitability import conflict_events
+from core.textclass import NEGATION, classify, classify_per_cve, denial, strip_html
 from .base import CVE_RE, Collector, norm_cve
 
 
@@ -49,10 +50,54 @@ def rss_items(xml_bytes: bytes) -> list[dict]:
     return out
 
 
+def _rss_date(s: str | None) -> str | None:
+    """RSS/Atom tarihini 'YYYY-MM-DD'ye çevirir (RFC 822 veya ISO 8601)."""
+    if not s:
+        return None
+    if db.norm_date(s):
+        return db.norm_date(s)
+    try:
+        from email.utils import parsedate_to_datetime
+        return parsedate_to_datetime(s).strftime("%Y-%m-%d")
+    except (TypeError, ValueError):
+        return None
+
+
+# CISA'nın her bildirimde tekrarlanan genel savunma önerileri geçici çözüm sayılmaz
+_GENERIC_MITIGATION = re.compile(
+    r"^(?:CISA (?:recommends|reminds)|Minimize network exposure|Locate control system networks|When remote access is required"
+    r"|Organizations observing suspected malicious activity"
+    # İçi boş yönlendirmeler ("Follow general mitigation factors/workarounds", "See the security bulletin …")
+    r"|Follow general|See the (?:security )?(?:bulletin|advisory)|Refer to the (?:security )?(?:bulletin|advisory))", re.I)
+
+
+def csaf_workarounds(doc: dict) -> dict[str, str]:
+    """CSAF belgesindeki CVE başına geçici çözüm/azaltım metni (VulnRadar verification_formats.py'den uyarlandı).
+
+    Önce 'workaround', yoksa 'mitigation' kategorisi; CISA'nın genel savunma önerileri atlanır."""
+    out: dict[str, str] = {}
+    for v in doc.get("vulnerabilities") or []:
+        cve = (v.get("cve") or "").upper()
+        if not CVE_RE.fullmatch(cve):
+            continue
+        rems = v.get("remediations") or []
+        for cat in ("workaround", "mitigation"):
+            texts = [" ".join(strip_html(r.get("details") or "").split()) for r in rems if r.get("category") == cat]
+            texts = [t for t in texts if t and not _GENERIC_MITIGATION.search(t)]
+            if texts:
+                text = texts[0]
+                out[cve] = text if len(text) <= 600 else text[:599].rsplit(" ", 1)[0] + "…"
+                break
+    return out
+
+
 class FeedCollector(Collector):
     snapshot = False
     feed_url = ""
     vendor: str | None = None
+    # Resmî metindeki "sömürüden haberdar değiliz" / "raporlar yanlıştı" beyanları bağlam olarak kaydedilsin mi
+    # (yüksek güvenli vendor ve CERT kaynakları). process() sınıflanan metni self._text'e yazar.
+    records_denials = True
 
     def item_key(self, item: dict) -> str:
         return f"{item.get('guid') or item.get('link')}|{item.get('pubVersion') or item.get('pubDate') or ''}"
@@ -61,16 +106,35 @@ class FeedCollector(Collector):
         """(cve'ler, kind, kanıt cümlesi, url) döner."""
         raise NotImplementedError
 
+    def _speaks_for(self, cve: str) -> bool:
+        """Vendor PSIRT'inin "sömürüden haberdar değiliz" beyanı yalnızca kendi ürünleri için geçerlidir: başka bir
+        üreticinin CVE'si hakkındaki etki bülteni (ör. Palo Alto'nun "PAN-OS'ta OSS CVE'leri" bildirimi) o açığın
+        genel olarak sömürülmediğini söylemez. CERT'ler (vendor=None) tüm CVE'ler için konuşur."""
+        if not self.vendor:
+            return True
+        row = self._conn.execute("SELECT vendor FROM vulns WHERE cve_id = ?", (cve,)).fetchone()
+        theirs = (row[0] if row else "") or ""
+        if not theirs or theirs.lower() in ("n/a", "unknown"):
+            return True
+        a, b = theirs.lower(), self.vendor.lower()
+        return a in b or b in a or a.split()[0] == b.split()[0]
+
+    def _add_workarounds(self, csaf: dict, url: str, date: str | None) -> None:
+        self._context = getattr(self, "_context", [])
+        self._context += [(cve, "workaround", text, url, date) for cve, text in csaf_workarounds(csaf).items()]
+
     def collect(self):
         items = rss_items(self.fetch(self.feed_url).content)
         if not items:  # beslemeler her zaman öğe içerir; boşsa adres/biçim değişmiştir
             raise RuntimeError(f"beslemede öğe yok, biçim değişmiş olabilir: {self.feed_url}")
         self._done, self._mentions = [], {}
+        self._context = getattr(self, "_context", [])
         for item in items:
             key = self.item_key(item)
             if self._conn.execute("SELECT 1 FROM feed_items WHERE source=? AND item_key=?",
                                   (self.name, key)).fetchone():
                 continue
+            self._text = None
             try:
                 cves, kind, snippet, url = self.process(item)
             except Exception as e:  # tek bozuk advisory tüm kaynağı kilitlemesin
@@ -79,13 +143,22 @@ class FeedCollector(Collector):
                 continue
             self._done.append(key)
             # process() CVE başına sonuç da döndürebilir: kind = {cve: (kind, snippet)}
+            # Değerler (kind, cümle) ya da (kind, cümle, güven) olabilir (ör. Rapid7: kendi gözlemi yüksek güven)
             per = kind if isinstance(kind, dict) else {c: (kind, snippet) for c in cves}
             for cve in cves:
                 self._mentions.setdefault(cve, item.get("title"))
-                k, snip = per.get(cve, (None, None))
+                k, snip, *conf = per.get(cve, (None, None))
                 if k:
-                    yield {"cve": cve, "kind": k, "url": url,
-                           "detail": f"{item.get('title', '')[:160]} — “{snip}”"}
+                    r = {"cve": cve, "kind": k, "url": url, "detail": f"{item.get('title', '')[:160]} — “{snip}”"}
+                    if conf:
+                        r["confidence"] = conf[0]
+                    yield r
+            if self.records_denials and self.confidence == "high" and self._text and cves:
+                denied = classify_per_cve(self._text, cves, fn=denial)
+                for cve, (dk, dsnip) in denied.items():
+                    if dk and per.get(cve, (None,))[0] != "active" and self._speaks_for(cve):
+                        self._context.append((cve, dk, f"{item.get('title', '')[:160]} — “{dsnip}”", url,
+                                              item.get("pubDate")))
 
     def after_sync(self, conn, records):
         ts = db.now()
@@ -95,6 +168,12 @@ class FeedCollector(Collector):
             db.ensure_vuln(conn, cve)
             if self.vendor:
                 db.update_vuln(conn, cve, {"vendor": self.vendor}, only_if_empty=True)
+        new = set()
+        for cve, kind, value, url, date in getattr(self, "_context", []):
+            if db.add_context(conn, cve, self.name, kind, value, url, _rss_date(date)) and kind in ("denial", "correction"):
+                new.add(cve)
+        self._context = []
+        conflict_events(conn, new, self.name, emit=db.source_has_run(conn, self.name))
         return set()
 
 
@@ -111,7 +190,8 @@ class FortinetCollector(FeedCollector):
         csaf_url = next((v for k, v in item.items() if k.endswith("csaf|link")), None)
         text, cves = strip_html(item.get("description", "")), set(CVE_RE.findall(item.get("description", "")))
         if csaf_url:
-            d = http.get(csaf_url).json()
+            d = http.get(csaf_url, max_bytes=http.ITEM_MAX_BYTES).json()
+            self._add_workarounds(d, url, item.get("pubDate"))
             notes = [n.get("text", "") for n in d.get("document", {}).get("notes", [])]
             for v in d.get("vulnerabilities", []):
                 if v.get("cve"):
@@ -119,6 +199,7 @@ class FortinetCollector(FeedCollector):
                 notes += [n.get("text", "") for n in v.get("notes", [])]
                 notes += [t.get("details", "") for t in v.get("threats", [])]
             text += " " + " ".join(notes)
+        self._text = text
         kind, snippet = classify(text)
         return {norm_cve(c) for c in cves}, kind, snippet, url
 
@@ -136,7 +217,8 @@ class CiscoCollector(FeedCollector):
         cves = set(CVE_RE.findall(item.get("description", "")))
         text = ""
         try:
-            d = http.get(self.csaf.format(id=adv_id)).json()
+            d = http.get(self.csaf.format(id=adv_id), max_bytes=http.ITEM_MAX_BYTES).json()
+            self._add_workarounds(d, guid, item.get("pubDate"))
             for n in d.get("document", {}).get("notes", []):
                 # Yalnızca resmi exploitation bölümü; "Details" gibi bölümler "could exploit" içerir
                 if (n.get("title") or "").lower().startswith("exploitation"):
@@ -144,6 +226,7 @@ class CiscoCollector(FeedCollector):
             cves |= {v["cve"] for v in d.get("vulnerabilities", []) if v.get("cve")}
         except Exception:
             text = strip_html(item.get("description", ""))
+        self._text = text
         kind, snippet = classify(text)
         return {norm_cve(c) for c in cves}, kind, snippet, guid
 
@@ -160,7 +243,7 @@ class PaloAltoCollector(FeedCollector):
         cves = set(CVE_RE.findall(item.get("title", "")))
         texts: list[str] = []
         try:
-            d = http.get(f"https://security.paloaltonetworks.com/json/{adv_id}").json()
+            d = http.get(f"https://security.paloaltonetworks.com/json/{adv_id}", max_bytes=http.ITEM_MAX_BYTES).json()
             cves |= set(CVE_RE.findall(str(d)[:200000]))
 
             def walk(o, under_exploit=False):
@@ -175,7 +258,8 @@ class PaloAltoCollector(FeedCollector):
             walk(d)
         except Exception:
             pass
-        kind, snippet = classify(" ".join(dict.fromkeys(texts)))
+        self._text = " ".join(dict.fromkeys(texts))
+        kind, snippet = classify(self._text)
         return {norm_cve(c) for c in cves}, kind, snippet, url
 
 
@@ -183,11 +267,13 @@ class PaloAltoCollector(FeedCollector):
 
 class NewsCollector(FeedCollector):
     confidence = "low"
+    records_denials = False
 
     def process(self, item):
         text = strip_html(f"{item.get('title', '')}. {item.get('description', '')}")
         cves = {norm_cve(c) for c in CVE_RE.findall(text)}
-        kind, snippet = classify(text) if cves else (None, None)
+        # Belirsiz cümleler ("reportedly exploited", "could be exploited", "according to …") iddia sayılmaz
+        kind, snippet = classify(text, hedge=True) if cves else (None, None)
         return cves, kind, snippet, item.get("link", "")
 
     def collect(self):
@@ -219,7 +305,7 @@ class CertCcCollector(FeedCollector):
 
     def process(self, item):
         raw = f"{item.get('title', '')}. {item.get('summary', '')} {item.get('content', '')}"
-        text = strip_html(raw)
+        text = self._text = strip_html(raw)
         cves = {norm_cve(c) for c in CVE_RE.findall(text)}
         return cves, classify_per_cve(text, cves), None, item.get("link", "")
 
@@ -235,11 +321,11 @@ class JpcertCollector(FeedCollector):
         url = item.get("link", "")
         if not url.startswith("https://www.jpcert.or.jp/"):
             return set(), None, None, url
-        page = http.get(url, timeout=60).content.decode("utf-8", "replace")
+        page = http.get(url, timeout=60, max_bytes=http.ITEM_MAX_BYTES).content.decode("utf-8", "replace")
         text = strip_html(page)
         # Sayfa altındaki menü ve diğer uyarı başlıkları sınıflamaya karışmasın
         m = re.search(r"(?:&lt;&lt;|<<)\s*Previous", text)
-        text = text[:m.start()] if m else text
+        text = self._text = text[:m.start()] if m else text
         cves = {norm_cve(c) for c in CVE_RE.findall(f"{item.get('title', '')} {text}")}
         return cves, classify_per_cve(text, cves), None, url
 
@@ -256,7 +342,7 @@ class ChromeCollector(FeedCollector):
     feed_url = "https://chromereleases.googleblog.com/feeds/posts/default"
 
     def process(self, item):
-        text = strip_html(item.get("description", ""))
+        text = self._text = strip_html(item.get("description", ""))
         cves = {norm_cve(c) for c in CVE_RE.findall(text)}
         return cves, classify_per_cve(text, cves), None, item.get("link", "")
 
@@ -273,10 +359,10 @@ class IvantiCollector(FeedCollector):
         url = item.get("link", "")
         body = item.get("description", "")
         if url.startswith("https://www.ivanti.com/"):
-            page = http.get(url, timeout=60).content.decode("utf-8", "replace")
+            page = http.get(url, timeout=60, max_bytes=http.ITEM_MAX_BYTES).content.decode("utf-8", "replace")
             m = re.search(r"<article\b.*?</article>", page, re.S)
             body = m.group(0) if m else body
-        text = strip_html(body)
+        text = self._text = strip_html(body)
         cves = {norm_cve(c) for c in CVE_RE.findall(f"{item.get('title', '')} {text}")}
         return cves, classify_per_cve(text, cves), None, url
 
@@ -331,7 +417,7 @@ class CisaIcsCollector(Collector):
         if not any(".json" in r for r in rows[:50]):
             raise RuntimeError("changes.csv'de bildirim yok, biçim değişmiş olabilir")
         first = not db.source_has_run(self._conn, self.name)
-        self._done = []
+        self._done, self._context = [], []
         todo = []
         # Sonraki turlarda da yalnız en yeni satırlar: yoksa ilk turda okunmayan ~4.000 eski bildirim
         # saatte 200'er indirilirdi (istenmeyen geçmiş taraması)
@@ -347,12 +433,15 @@ class CisaIcsCollector(Collector):
                 break
         for path, key in todo:
             try:
-                doc = http.get(f"{ICS_CSAF}/{path}", timeout=60).json()
+                doc = http.get(f"{ICS_CSAF}/{path}", timeout=60, max_bytes=http.ITEM_MAX_BYTES).json()
             except Exception as e:
                 if self.item_failed(path, e):
                     self._done.append(key)
                 continue
             self._done.append(key)
+            adv_url = f"https://www.cisa.gov/news-events/ics-advisories/{path.rsplit('/', 1)[-1].removesuffix('.json')}"
+            date = ((doc.get("document") or {}).get("tracking") or {}).get("current_release_date")
+            self._context += [(c, "workaround", t, adv_url, date) for c, t in csaf_workarounds(doc).items()]
             cves, kind, snippet = ics_statement(doc)
             if not kind or not cves:
                 continue
@@ -365,6 +454,9 @@ class CisaIcsCollector(Collector):
     def after_sync(self, conn, records):
         conn.executemany("INSERT OR IGNORE INTO feed_items(source, item_key, seen_at) VALUES (?,?,?)",
                          [(self.name, k, db.now()) for k in self._done])
+        for cve, kind, value, url, date in self._context:
+            db.add_context(conn, cve, self.name, kind, value, url, date)
+        self._context = []
         return set()
 
 
@@ -403,6 +495,7 @@ class CertFrCollector(FeedCollector):
     def collect(self):
         # İki besleme: biri değişmemişse (NotModified) diğeri yine işlenir
         done, mentions = [], {}
+        self._context = []
         for self.feed_url in self.feeds:
             self._done, self._mentions = [], {}
             try:
@@ -417,9 +510,9 @@ class CertFrCollector(FeedCollector):
         url = item.get("link", "")
         if not re.match(r"^https://www\.cert\.(?:cyber|ssi)\.gouv\.fr/(?:avis|alerte)/CERTFR-[\w-]+/?$", url):
             return set(), None, None, url
-        d = http.get(url.rstrip("/") + "/json/", timeout=60).json()
+        d = http.get(url.rstrip("/") + "/json/", timeout=60, max_bytes=http.ITEM_MAX_BYTES).json()
         content = d.get("content") or ""
-        text = strip_html(f"{d.get('summary') or ''}\n{content}")
+        text = self._text = strip_html(f"{d.get('summary') or ''}\n{content}")
         cves = {norm_cve(c["name"]) for c in d.get("cves") or [] if CVE_RE.fullmatch(c.get("name") or "")}
         cves |= {norm_cve(c) for c in CVE_RE.findall(text)}
         per = classify_per_cve(text, cves)
