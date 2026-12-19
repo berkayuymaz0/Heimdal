@@ -208,6 +208,65 @@ def _start_cwe_backfill(conn) -> None:
         log.info("CWE için %d kayıt yeniden okunacak (cvelist birikim kuyruğu)", n)
 
 
+_TEXT_SOURCES = ("certfr", "jpcert", "certcc", "fortinet", "cisco", "paloalto", "ivanti", "chrome", "rapid7",
+                 "thehackernews", "bleepingcomputer", "securityweek", "therecord", "helpnetsecurity")
+_NEWS_SOURCES = {"rapid7", "thehackernews", "bleepingcomputer", "securityweek", "therecord", "helpnetsecurity"}
+
+
+def recheck_text_evidence(source: str, cve: str, kind: str, detail: str | None) -> str | None:
+    """Metinden çıkarılmış bir kanıtı saklanan cümlesiyle yeniden değerlendirir: 'delete', daha düşük tür ya da None.
+
+    Cümle başka CVE'leri adıyla anıp bu CVE'yi anmıyorsa (CERT-FR tablosunun tek cümleye düşmesi) ya da yeni
+    sınıflandırıcı cümlede sömürü/PoC beyanı bulmuyorsa (varsayım, önleme, olumsuz cümle) kanıt silinir.
+    CERT-FR zaman çizelgesi satırları tablo ayrıştırıcısının kararıdır, dokunulmaz."""
+    from core.textclass import _CVE, classify
+    if "“" not in (detail or ""):
+        return None
+    snip = detail.split("“", 1)[1].rstrip("”")
+    named = {m.upper() for m in _CVE.findall(snip)}
+    if named and cve.upper() not in named:
+        return "delete"
+    if " | " in snip or snip.lstrip("…").startswith("|"):
+        return None
+    new = classify(snip, hedge=source in _NEWS_SOURCES)[0]
+    if new is None:
+        return "delete"
+    rank = {"active": 3, "poc": 1}
+    return new if rank.get(new, 0) < rank.get(kind, 0) else None
+
+
+def _repair_text_evidence(conn) -> None:
+    """Tek seferlik onarım (2026-12-19 denetimi): sınıflandırıcı varsayım/önleme cümlelerini ("to prevent active
+    exploitation", "sans faire mention de son exploitation active") sömürü sayıyor, CERT-FR tablosu tek cümleye
+    düşüp bir CVE'nin PoC satırını diğerlerine yazıyordu. Bu kaynaklar eski öğeleri yeniden okumadığı için
+    mevcut yanlış kanıtlar saklanan cümleleriyle yeniden değerlendirilir. Düşüşler yalnızca iz bırakır (bildirim gitmez).
+    Ayrıca bağımsız kaynak grupları yeni kurallarla (CNA = üretici, ENISA ⊂ CISA, CERT aktarımları) yeniden hesaplanır."""
+    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if not {"feed_items", "evidence", "events"} <= tables or "e3_groups" not in {r[1] for r in conn.execute("PRAGMA table_info(vulns)")}:
+        return
+    if conn.execute("SELECT 1 FROM feed_items WHERE source='heimdal' AND item_key='audit-repair:1'").fetchone():
+        return
+    rows = conn.execute(f"SELECT cve_id, source, url, kind, detail FROM evidence WHERE source IN"
+                        f" ({','.join('?' * len(_TEXT_SOURCES))})", _TEXT_SOURCES).fetchall()
+    touched = set()
+    for cve, source, url, kind, detail in rows:
+        v = recheck_text_evidence(source, cve, kind, detail)
+        if v == "delete":
+            conn.execute("DELETE FROM evidence WHERE cve_id = ? AND source = ? AND url = ?", (cve, source, url))
+        elif v:
+            conn.execute("UPDATE evidence SET kind = ? WHERE cve_id = ? AND source = ? AND url = ?", (v, cve, source, url))
+        if v:
+            touched.add(cve)
+            log.info("onarım: %s %s kanıtı (%s) -> %s", cve, source, kind, v)
+    from core.exploitability import recompute, refresh_speed
+    from core.provenance import refresh_groups
+    if touched:
+        recompute(conn, touched, emit_events=True, source="onarım")
+        refresh_speed(conn, touched)
+    refresh_groups(conn)
+    conn.execute("INSERT INTO feed_items(source, item_key, seen_at) VALUES ('heimdal', 'audit-repair:1', ?)", (now(),))
+
+
 def _fix_promoted_circl_reports(conn) -> None:
     """Onarım: eski sürümde PoC güven analizi, güvenilir bulduğu bir depoyu "exploited" diye işaretleyen CIRCL
     bildirimlerini de yüksek güvene çekiyordu; PoC deposu böylece aktif sömürü kanıtı sayılıp yanlış E3 üretti.
@@ -316,6 +375,7 @@ def _migrate(conn: sqlite3.Connection) -> None:
     _fix_cut_titles(conn)
     _start_nvd_vendor_backfill(conn)
     _start_cwe_backfill(conn)
+    _repair_text_evidence(conn)
     conn.execute("CREATE INDEX IF NOT EXISTS ix_vulns_last_change ON vulns(e_level, last_change)")
     conn.execute("CREATE INDEX IF NOT EXISTS ix_vulns_last_change2 ON vulns(last_change)")
     conn.execute("CREATE INDEX IF NOT EXISTS ix_vulns_trending ON vulns(trending_at)")
@@ -398,10 +458,24 @@ def add_evidence(conn, cve_id: str, source: str, kind: str, url: str = "", detai
         " VALUES (?,?,?,?,?,?,?,?)",
         (cve_id, source, kind, url or "", detail, confidence, ts, sd or (ts[:10] if seen_is_date else None)),
     )
-    if cur.rowcount == 0 and sd:
+    if cur.rowcount > 0:
+        return True
+    # Aynı kayıt daha yüksek bir türle yeniden geldi (ör. vendor advisory'si "PoC var"dan "sömürülüyor"a güncellendi,
+    # URL aynı): tür yükseltilir ve değişiklik yeni kanıt sayılır; tarih eski türün değil yükselmenin tarihidir. Düşürme yapılmaz; yalnızca yüksek güvenli tür yükseltir.
+    old = conn.execute("SELECT kind FROM evidence WHERE cve_id = ? AND source = ? AND url = ?",
+                       (cve_id, source, url or "")).fetchone()
+    if old and confidence == "high" and _KIND_RANK.get(kind, 0) > _KIND_RANK.get(old[0], 0):
+        conn.execute("UPDATE evidence SET kind = ?, detail = ?, confidence = 'high', first_seen = ?,"
+                     " source_date = ? WHERE cve_id = ? AND source = ? AND url = ?",
+                     (kind, detail, ts, sd or (ts[:10] if seen_is_date else None), cve_id, source, url or ""))
+        return True
+    if sd:
         conn.execute("UPDATE evidence SET source_date = ? WHERE cve_id = ? AND source = ? AND url = ?"
                      " AND source_date IS NULL", (sd, cve_id, source, url or ""))
-    return cur.rowcount > 0
+    return False
+
+
+_KIND_RANK = {"active": 3, "weaponized": 2, "poc": 1}
 
 
 def add_context(conn, cve_id: str, source: str, kind: str, value: str | None, url: str = "",

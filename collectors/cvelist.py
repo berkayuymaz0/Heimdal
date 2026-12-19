@@ -167,18 +167,31 @@ class CveListCollector(Collector):
     label = "CVE Program (cvelistV5)"
     enrich_limit = 1500
     first_run_days = 3
-    missing_recheck_days = 7   # kaydı bulunamayan (rezerve/hatalı) CVE'ler bu sıklıkla yeniden denenir
+    missing_recheck_days = 7
+    delta_overlap_minutes = 30   # deltaLog yayın/önbellek gecikmesine karşı örtüşme   # kaydı bulunamayan (rezerve/hatalı) CVE'ler bu sıklıkla yeniden denenir
 
     def _delta_cves(self, conn) -> set[str]:
+        """deltaLog'da imleçten sonraki değişiklikler. İmleç, son okunan girdinin fetchTime'ıdır (turun bittiği an
+        değil): tur dakikalarca sürer ve deltaLog GitHub'a fetchTime'dan sonra, raw önbelleği 5 dk gecikmeyle düşer;
+        bitiş anını kullanmak bu arada gelen değişiklikleri kalıcı olarak atlatıyordu. Örtüşme payı zararsızdır."""
+        cur = conn.execute("SELECT MAX(substr(item_key, 7)) FROM feed_items WHERE source = 'cvelist'"
+                           " AND item_key LIKE 'delta:%'").fetchone()[0]
         state = conn.execute("SELECT last_ok FROM source_state WHERE source=?", (self.name,)).fetchone()
-        since = (state["last_ok"] if state and state["last_ok"]
-                 else (datetime.now(timezone.utc) - timedelta(days=self.first_run_days)).strftime("%Y-%m-%dT%H:%M:%SZ"))
-        out = set()
+        base = cur or (state["last_ok"] if state and state["last_ok"] else None)
+        if base:
+            since = (datetime.strptime(base[:19], "%Y-%m-%dT%H:%M:%S")
+                     - timedelta(minutes=self.delta_overlap_minutes)).strftime("%Y-%m-%dT%H:%M:%S")
+        else:
+            since = (datetime.now(timezone.utc) - timedelta(days=self.first_run_days)).strftime("%Y-%m-%dT%H:%M:%S")
+        out, newest = set(), cur
         for entry in http_get(DELTA_LOG, timeout=120).json():
-            if entry.get("fetchTime", "") < since:
+            ft = entry.get("fetchTime", "")
+            if ft < since:
                 continue
+            newest = max(newest or "", ft)
             for item in (entry.get("new") or []) + (entry.get("updated") or []):
                 out.add(norm_cve(item["cveId"]))
+        self._delta_cursor = newest
         return out
 
     def run(self, conn):
@@ -222,6 +235,10 @@ class CveListCollector(Collector):
         # eski bir kayıttaki SSVC "poc" değeri yeni bir gelişme değildir (aylar önce eklenmiş olabilir).
         events = recompute(conn, delta, emit_events=not first_run, source=self.name)
         recompute(conn, set(todo) - delta, emit_events=False)
+        if getattr(self, "_delta_cursor", None):
+            conn.execute("DELETE FROM feed_items WHERE source = 'cvelist' AND item_key LIKE 'delta:%'")
+            conn.execute("INSERT INTO feed_items(source, item_key, seen_at) VALUES ('cvelist', ?, ?)",
+                         (f"delta:{self._delta_cursor}", db.now()))
         msg = f"{len(delta)} delta, {ok} zenginleştirildi, {failed} hata"
         db.set_source_state(conn, self.name, "ok", count=ok, message=msg)
         conn.commit()

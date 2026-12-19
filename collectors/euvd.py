@@ -1,8 +1,21 @@
 """ENISA EUVD: exploited olarak işaretlenmiş zafiyetler -> E3."""
+from datetime import datetime
+
 from core import http
 from .base import CVE_RE, Collector, norm_cve
 
 SEARCH = "https://euvdservices.enisa.europa.eu/api/search?exploited=true&size=100&page={page}"
+
+
+def euvd_date(s: str | None) -> str | None:
+    """EUVD'nin "Dec 16, 2026, 12:00:00 AM" biçimli tarihini 'YYYY-MM-DD'ye çevirir (ISO da kabul edilir)."""
+    s = (s or "").strip()
+    for fmt in ("%b %d, %Y, %I:%M:%S %p", "%b %d, %Y"):
+        try:
+            return datetime.strptime(s, fmt).strftime("%Y-%m-%d")
+        except ValueError:
+            pass
+    return s[:10] if len(s) >= 10 and s[4:5] == "-" else None
 
 
 class EuvdCollector(Collector):
@@ -23,7 +36,7 @@ class EuvdCollector(Collector):
                         "cve": norm_cve(cve), "kind": "active",
                         "url": f"https://euvd.enisa.europa.eu/vulnerability/{it['id']}",
                         "detail": f"{it['id']} exploited since {it.get('exploitedSince') or '?'}",
-                        "source_date": it.get("exploitedSince"),
+                        "source_date": euvd_date(it.get("exploitedSince")),
                     }
             seen += len(items)
             page += 1

@@ -278,7 +278,7 @@ def build(f: Filters, include_levels: bool = True, now: datetime | None = None) 
         applied.append({"key": "zdi_0day", "label": "⏳ Yamasız açıklanmış (ZDI 0-day)"})
     if f.distro_pending:
         where.append("v.e_level = 3 AND EXISTS (SELECT 1 FROM context c WHERE c.cve_id = v.cve_id"
-                     " AND c.kind = 'patch_status' AND c.value LIKE 'pending%')")
+                     " AND c.kind = 'patch_status' AND (c.value LIKE 'pending%' OR c.value LIKE 'partial%'))")
         applied.append({"key": "distro_pending", "label": "🐧 Linux dağıtımında yaması bekleyen E3"})
     if f.cwe_type:
         label, ids = CWE_TYPES[f.cwe_type]

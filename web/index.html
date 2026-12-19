@@ -861,7 +861,7 @@ async function openDetail(cve) {
     ? `<dt>Düzeltildiği sürüm</dt><dd>${v.fixed_versions.map(f => `<div>${esc([f.vendor, f.product].filter(x => x && x !== "n/a").join(" · ") || "–")}: <b>${f.versions.map(esc).join(", ")}</b></div>`).join("")}
         <div class="sub">CVE kaydındaki sürüm aralıklarından (bu sürüm ve sonrası etkilenmiyor)</div></dd>`
     : "";
-  const PATCH = { fixed: ["düzeltildi", "b-ok"], pending: ["yama bekliyor", "b-warn"], not_affected: ["etkilenmiyor", ""], no_record: ["kayıt yok", "b-low"] };
+  const PATCH = { fixed: ["düzeltildi", "b-ok"], partial: ["kısmen düzeltildi", "b-warn"], pending: ["yama bekliyor", "b-warn"], not_affected: ["etkilenmiyor", ""], no_record: ["kayıt yok", "b-low"] };
   const DISTRO = { redhat: "Red Hat", ubuntu: "Ubuntu", debian: "Debian" };
   // Üç dağıtımda da kaydı olmayan (Linux dışı ürünler) CVE'lerde satır gösterilmez
   const patches = ctx.filter(c => c.kind === "patch_status");

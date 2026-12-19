@@ -48,7 +48,7 @@ def test_denial(text, kind):
 
 
 def test_news_hedge_only_for_news():
-    hedged = "The flaw could be actively exploited, according to researchers. CVE-2026-0001"
+    hedged = "The flaw is actively exploited, according to researchers. CVE-2026-0001"
     assert classify(hedged)[0] == "active"                      # vendor/CERT metninde aynı
     assert classify(hedged, hedge=True)[0] is None              # haberde iddia sayılmaz
     assert classify("CVE-2026-0001 is actively exploited.", hedge=True)[0] == "active"
@@ -77,7 +77,7 @@ def _vendor_feed(items):
 def _active(conn, cve, date):
     db.add_evidence(conn, cve, "cisa_kev", "active", "kev", "KEV", source_date=date)
     recompute(conn, {cve}, emit_events=False)
-    conn.execute("UPDATE vulns SET first_active_at = ? WHERE cve_id = ?", (date, cve))
+    conn.execute("UPDATE vulns SET first_active_at = ?, vendor = 'Fortinet' WHERE cve_id = ?", (date, cve))
 
 
 def test_old_denial_is_not_conflict(conn):
@@ -263,11 +263,14 @@ def test_patch_status_parsers():
     assert redhat_status({"vulnerabilities": [{"product_status": {"fixed": ["a"], "known_affected": ["b"]},
                                                "remediations": [{"category": "vendor_fix", "url": "https://access.redhat.com/errata/RHSA-1"},
                                                                 {"category": "workaround", "details": "Disable  module."}]}]}) \
-        == ("fixed", ["https://access.redhat.com/errata/RHSA-1"], "Disable module.")
+        == ("partial", ["https://access.redhat.com/errata/RHSA-1"], "Disable module.")
+    assert redhat_status({"vulnerabilities": [{"product_status": {"fixed": ["a"]}}]})[0] == "fixed"
     assert redhat_status({"vulnerabilities": [{"product_status": {"known_affected": ["b"]}}]})[0] == "pending"
     assert redhat_status({"vulnerabilities": [{"product_status": {"known_not_affected": ["b"]}}]})[0] == "not_affected"
     assert osv_status({"affected": [{"ranges": [{"events": [{"introduced": "0"}, {"fixed": "1.2"}]}]}]}) == "fixed"
     assert osv_status({"affected": [{"ranges": [{"events": [{"introduced": "0"}]}]}]}) == "pending"
+    assert osv_status({"affected": [{"ranges": [{"events": [{"introduced": "0"}, {"fixed": "1.2"}]}]},
+                                    {"ranges": [{"events": [{"introduced": "0"}]}]}]}) == "partial"
     assert osv_status({}) == "no_record"
 
 

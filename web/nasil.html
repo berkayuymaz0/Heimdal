@@ -276,6 +276,8 @@
         <li>"proof-of-concept", "exploit code is publicly available" gibi ifadeler → <span class="badge b-poc">PoC</span></li>
         <li><b>Olumsuz cümleler atlanır.</b> "We are not aware of any malicious use" veya "no known exploitation" içeren cümle kanıt sayılmaz.
           Resmî kaynaktaki bu tür cümleler <a href="#celiski">çelişki kontrolü</a> için ayrıca saklanır.</li>
+        <li><b>Varsayım ve önleme cümleleri atlanır.</b> "If the vulnerability was exploited…", "to prevent active exploitation",
+          "risk of active exploitation", "likely to be exploited" sömürü beyanı değildir.</li>
         <li><b>Düzeltmeler atlanır.</b> "Reports of active exploitation were incorrect" cümlesi sömürü kanıtı değil, düzeltmedir.</li>
         <li><b>Haberlerde belirsiz cümleler atlanır.</b> "reportedly", "could be exploited", "suspected", "according to" içeren haber
           cümlesi iddia sayılmaz. Vendor bültenlerinde bu kural yoktur: Android'in "may be under limited, targeted exploitation"
@@ -301,7 +303,8 @@
           Sömürü başlamadan önceki "henüz sömürü yok" beyanı çelişki değildir; detayda "Resmî beyan" olarak görünür.
           Vendor yalnızca kendi ürünleri için konuşur: başka üreticinin CVE'si hakkındaki etki bülteni sayılmaz.</li>
         <li><b>Bağımsız kaynak grupları.</b> Aynı kurumun kayıtları tek grup sayılır. CISA KEV, CISA SSVC, CISA ICS ve CIRCL'deki
-          CISA KEV kopyası tek bir "CISA" grubudur. VulnCheck KEV, CIRCL kataloğu ve Project Zero listesi başka kurumların beyanlarını
+          CISA KEV kopyası tek bir "CISA" grubudur. CNA beyanı üreticinin kendi PSIRT'idir; ENISA, CISA KEV'i aktardığı için CISA
+          varken ayrı sayılmaz; CERT'lerin üretici beyanı aktarması üreticinin grubundadır. VulnCheck KEV, CIRCL kataloğu ve Project Zero listesi başka kurumların beyanlarını
           derler; yalnızca başka grup yoksa sayılırlar. Tek gruba dayanan E3'ler detayda uyarı alır ve "Tek kaynağa dayanan E3"
           filtresiyle listelenebilir.</li>
         <li><b>Bağlam.</b> Detay panelinde şunlar gösterilir:
@@ -310,7 +313,7 @@
             <li>Düzeltildiği sürüm (CVE kaydının sürüm aralıklarından)</li>
             <li>Üreticinin geçici çözümü (CSAF)</li>
             <li>Zero Day Initiative advisory'si ("⏳ yamasız açıklandı")</li>
-            <li>Red Hat, Ubuntu ve Debian yama durumu</li>
+            <li>Red Hat, Ubuntu ve Debian yama durumu (düzeltildi / kısmen / bekliyor)</li>
           </ul></li>
       </ul>
     </section>

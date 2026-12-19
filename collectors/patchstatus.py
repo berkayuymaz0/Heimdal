@@ -4,7 +4,8 @@ CVE başına istek gerektirdiği için yalnızca E2/E3 CVE'ler, turda en fazla `
 kontrol edilir (E3 ve son değişenler önce). Debian'ın toplu JSON'u ~100 MB olduğu için OSV kullanılır.
 
 context(kind='patch_status', source=redhat|ubuntu|debian, value):
-  fixed         en az bir desteklenen sürümde düzeltme var
+  fixed         dağıtımın etkilenen tüm paket/sürümlerinde düzeltme var
+  partial       bazı paket/sürümlerde düzeltildi, bazılarında hâlâ bekliyor
   pending       dağıtım etkilendiğini kabul ediyor, düzeltme yok
   not_affected  dağıtım etkilenmiyor (yalnız Red Hat bildirir)
   no_record     dağıtımın bu CVE için kaydı yok
@@ -51,7 +52,9 @@ def redhat_status(doc: dict) -> tuple[str, list[str], str | None]:
     workaround = next((" ".join((r.get("details") or "").split()) for r in rem
                        if r.get("category") in ("workaround", "mitigation") and r.get("details")
                        and not _GENERIC_MITIGATION.search(" ".join(r["details"].split()))), None)
-    if st.get("fixed"):
+    if st.get("fixed") and (st.get("known_affected") or st.get("under_investigation")):
+        status = "partial"
+    elif st.get("fixed"):
         status = "fixed"
     elif st.get("known_affected") or st.get("under_investigation"):
         status = "pending"
@@ -66,8 +69,8 @@ def osv_status(doc: dict) -> str:
     affected = doc.get("affected") or []
     if not affected:
         return "no_record"
-    fixed = any("fixed" in ev for a in affected for r in a.get("ranges") or [] for ev in r.get("events") or [])
-    return "fixed" if fixed else "pending"
+    fixed = [any("fixed" in ev for r in a.get("ranges") or [] for ev in r.get("events") or []) for a in affected]
+    return "fixed" if all(fixed) else "partial" if any(fixed) else "pending"
 
 
 def check(cve: str) -> dict:

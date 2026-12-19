@@ -22,26 +22,70 @@ _CIRCL_CATALOG = re.compile(r"KEV kataloğu:\s*([^()]+?)\s*\(CIRCL\)", re.I)
 _CIRCL_NAMES = {"cisa": "CISA", "enisa": "ENISA", "shadowserver": "Shadowserver", "circl": "CIRCL"}
 # Kanıt metni CISA'nın kataloğuna dayanıyorsa ("added to CISA's KEV") kanıt CISA grubundadır
 _CITES_CISA = re.compile(r"\bCISA\b|Known Exploited Vulnerabilities", re.I)
+# Üretici adları -> grup (vendor kaynaklarının grup adlarıyla aynı yazım)
+VENDOR_GROUPS = [
+    (re.compile(r"\bMicrosoft\b", re.I), "Microsoft"), (re.compile(r"\bCisco\b", re.I), "Cisco"),
+    (re.compile(r"\bFortinet\b", re.I), "Fortinet"), (re.compile(r"\bPalo Alto\b|\bpalo_alto\b", re.I), "Palo Alto Networks"),
+    (re.compile(r"\bIvanti\b", re.I), "Ivanti"), (re.compile(r"\bGoogle\b|\bChrome\b|\bAndroid\b", re.I), "Google"),
+    (re.compile(r"\bApple\b", re.I), "Apple"), (re.compile(r"\bJuniper\b", re.I), "Juniper"),
+    (re.compile(r"\bCitrix\b|\bNetScaler\b", re.I), "Citrix"), (re.compile(r"\bF5\b", re.I), "F5"),
+    (re.compile(r"\bVMware\b|\bBroadcom\b", re.I), "Broadcom"), (re.compile(r"\bSAP\b"), "SAP"),
+    (re.compile(r"\bOracle\b", re.I), "Oracle"), (re.compile(r"\bAdobe\b", re.I), "Adobe"),
+    (re.compile(r"\bAtlassian\b", re.I), "Atlassian"), (re.compile(r"\bSonicWall\b", re.I), "SonicWall"),
+]
+# CERT'ler ve araştırma blogları çoğunlukla üreticinin beyanını aktarır ("Cisco indique que…", "According to
+# Microsoft…", "L'éditeur indique…"): bu kanıt üreticinin grubundadır, ayrı bir teyit değildir
+_RELAY = re.compile(r"\b(?:indiquen?t?|a indiqué|selon|according to|per|states?|stated|confirm(?:s|ed)|report(?:s|ed)"
+                    r"|has (?:become )?aware|ha(?:s|ve) (?:published|announced|disclosed)|déclare|a publié)\b", re.I)
+_EDITOR = re.compile(r"\bl['’]éditeur\b|\bthe vendor\b", re.I)
 
 
-def group_of(source: str, detail: str | None) -> str:
+def vendor_group(text: str | None) -> str | None:
+    for rx, g in VENDOR_GROUPS:
+        if rx.search(text or ""):
+            return g
+    return None
+
+
+def _quote(detail: str | None) -> str:
+    """Kanıt açıklamasındaki alıntı cümle ("başlık — “cümle”"); başlıktaki ürün adları aktarma sayılmaz."""
+    d = detail or ""
+    return d.split("“", 1)[1] if "“" in d else d
+
+
+def group_of(source: str, detail: str | None, vendor: str | None = None) -> str:
     if source == "circl":
         m = _CIRCL_CATALOG.search(detail or "")
         name = (m.group(1).strip() if m else "CIRCL")
         return _CIRCL_NAMES.get(name.lower(), name)
     if source in ("cisa_kev", "cisa_ssvc", "cisa_ics"):
         return "CISA"
+    if source == "cna_exploits":
+        # "cisco beyanı — …": CNA, üreticinin kendi PSIRT'idir (Cisco bülteniyle aynı kurum)
+        cna = (detail or "").split(" beyanı", 1)[0]
+        return vendor_group(cna) or vendor_group(vendor) or SOURCE_GROUP[source]
     if source not in AGGREGATOR_SOURCES and _CITES_CISA.search(detail or ""):
         return "CISA"
+    if source not in VENDOR_SOURCES and _RELAY.search(_quote(detail)):
+        quoted = _quote(detail)
+        g = vendor_group(quoted) or (vendor_group(vendor) if _EDITOR.search(quoted) else None)
+        if g:
+            return g
     return SOURCE_GROUP.get(source, source)
 
 
 AGGREGATOR_SOURCES = {s for s, g in SOURCE_GROUP.items() if g in AGGREGATORS}
+VENDOR_SOURCES = {"msrc", "chrome", "android", "apple", "fortinet", "cisco", "paloalto", "ivanti"}
 
 
-def groups(rows) -> list[str]:
-    """(source, detail) çiftlerinden bağımsız grup adları (sıralı)."""
-    found = {group_of(s, d) for s, d in rows}
+def groups(rows, vendor: str | None = None) -> list[str]:
+    """(source, detail) çiftlerinden bağımsız grup adları (sıralı).
+
+    ENISA, CISA KEV verisini EUVD'ye otomatik aktarır (EUVD'deki sömürülenlerin ~%98'i KEV'de): CISA varken
+    ENISA ayrı teyit sayılmaz."""
+    found = {group_of(s, d, vendor) for s, d in rows}
+    if "CISA" in found:
+        found.discard("ENISA")
     independent = found - AGGREGATORS
     return sorted(independent or found)
 
@@ -49,7 +93,8 @@ def groups(rows) -> list[str]:
 def cve_groups(conn, cve: str) -> list[str]:
     rows = conn.execute("SELECT source, detail FROM evidence WHERE cve_id = ? AND kind = 'active'"
                         " AND confidence = 'high'", (cve,)).fetchall()
-    return groups((r[0], r[1]) for r in rows)
+    v = conn.execute("SELECT vendor FROM vulns WHERE cve_id = ?", (cve,)).fetchone()
+    return groups(((r[0], r[1]) for r in rows), v[0] if v else None)
 
 
 def refresh_groups(conn, cve_ids=None) -> None:

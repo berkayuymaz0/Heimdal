@@ -164,7 +164,9 @@ Bu bölümdeki özellikler örnek VulnRadar projesinden uyarlandı. **Hiçbiri s
   çelişki üretmez. Liste ve detayda rozet, *Diğer → Çelişkili kanıt* filtresi ve istatistik kartı vardır. Daha önce E3
   olarak bildirilmiş bir CVE çelişkiye düşerse Telegram'a "⚖ Çelişkili kanıt" mesajı gider; Web Push'a gitmez.
 - **Bağımsız kaynak grupları**: Aynı kurumun kayıtları tek grup sayılır. Örneğin CISA KEV, CISA SSVC, CISA ICS ve CIRCL'deki
-  CISA KEV kopyası tek bir "CISA" grubudur. VulnCheck KEV, CIRCL kataloğu ve Project Zero listesi derlemedir; yalnızca
+  CISA KEV kopyası tek bir "CISA" grubudur. CVE kaydındaki CNA beyanı üreticinin kendi PSIRT'idir (Cisco bülteniyle aynı
+  grup). ENISA, CISA KEV verisini EUVD'ye aktardığı için CISA varken ayrı sayılmaz. CERT'lerin üretici beyanı aktarması
+  ("Cisco indique que…", "According to Microsoft…") üreticinin grubundadır. VulnCheck KEV, CIRCL kataloğu ve Project Zero listesi derlemedir; yalnızca
   başka grup yoksa sayılırlar. Detayda "N bağımsız kaynak grubu (CISA, Microsoft)" yazar. Filtre: *Diğer → Tek kaynağa dayanan E3*.
 - **CWE**: CVE kaydındaki ilk CWE saklanır (önce CNA, sonra CISA ADP) ve detayda gösterilir. *Diğer → Zafiyet türü* filtresi
   vardır: komut/kod enjeksiyonu, deserialization, dosya yükleme, bellek bozulması, kimlik doğrulama atlatma, yetki yükseltme,
@@ -177,7 +179,7 @@ Bu bölümdeki özellikler örnek VulnRadar projesinden uyarlandı. **Hiçbiri s
   yani yamasız açıklananlar için "⏳ ZDI 0-day" rozeti ve *Diğer → Yamasız açıklanmış* filtresi vardır.
 - **Linux yama durumu** (Red Hat CSAF/VEX; Ubuntu ve Debian için OSV; 60 dk): Yalnızca E2/E3 CVE'ler için çalışır. Turda en
   fazla 400 CVE işlenir, her CVE 7 günde bir yeniden kontrol edilir; önce E3'ler ve son değişenler gelir. Durumlar: düzeltildi,
-  yama bekliyor, etkilenmiyor, kayıt yok. Filtre: *Diğer → Linux dağıtımında yaması bekleyen E3*.
+  kısmen düzeltildi (bazı paket/sürümlerde), yama bekliyor, etkilenmiyor, kayıt yok. Filtre: *Diğer → Linux dağıtımında yaması bekleyen E3*.
 
 ## Gündem (sosyal medya sinyali)
 

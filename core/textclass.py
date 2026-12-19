@@ -13,7 +13,10 @@ NEGATION = re.compile(
     r"|have not (?:been )?(?:observed|seen|detected)|is not being exploited|not been exploited"
     r"|not currently aware|no active exploitation|exploited:\s*no|no (?:known |confirmed )?attacks?"
     # "No (malicious/public) exploitation has been reported", "no exploit exists in the wild"
-    r"|no (?:\w+ ){0,2}exploit(?:s|ation)?)\b"
+    r"|no (?:\w+ ){0,2}exploit(?:s|ation)?"
+    # "is not exploited", "has not yet been exploited", "hasn't been exploited"
+    r"|not (?:yet )?(?:been )?(?:actively )?exploited|(?:has|have)n['’]t (?:yet )?been|no pocs?"
+    r"|(?:is|are) not (?:yet )?(?:publicly )?(?:available|released|published))\b"
     # CERT-FR (Fransızca)
     r"|n['’]a pas connaissance|aucune (?:exploitation|preuve)|pas d['’]exploitation",
     re.I,
@@ -48,6 +51,16 @@ POC = re.compile(
     re.I,
 )
 
+
+# Vendor ve CERT metinlerinde de sömürü beyanı olmayan varsayım/önleme cümleleri: "If the vulnerability was
+# exploited…", "to prevent active exploitation", "risk of active exploitation", "likely to be actively exploited",
+# "protect against zero-day attacks". "may"/"might" burada yoktur: Android'in "may be under limited, targeted
+# exploitation" ve Apple'ın "may have been exploited" notları resmî sömürü beyanıdır.
+HYPOTHETICAL = re.compile(
+    r"\b(?:if|whether|prevent(?:s|ing)?|risk of|likely to|expected to|in order to|protect(?:s|ing)? (?:\w+ )?against"
+    r"|could|would)\b"
+    # CERT-FR: "… sans faire mention de son exploitation active" (bülten sömürüden söz etmiyor)
+    r"|\bsans (?:faire )?mention", re.I)
 
 # Haber metinlerinde iddia sayılmayan belirsiz ifadeler (VulnRadar verification.py'den uyarlandı).
 # Yalnızca düşük güvenli haber kaynaklarında kullanılır: vendor bültenlerinde "may be under limited, targeted
@@ -105,6 +118,12 @@ def classify(text: str, hedge: bool = False) -> tuple[str | None, str | None]:
         s = sent.strip()
         # Düzeltme cümlesi ("reports of active exploitation were incorrect") olumlu sömürü beyanı değildir
         if not s or NEGATION.search(s) or CORRECTION.search(s) or (hedge and HEDGE.search(s)):
+            continue
+        if HYPOTHETICAL.search(s):
+            # Varsayım cümlesinde sömürü beyanı yok; PoC beyanı ("could be used with the public PoC") yine sayılır
+            m = POC.search(s) if best is None else None
+            if m:
+                best, snippet = "poc", _around(s, m)
             continue
         m = ACTIVE.search(s)
         if m:

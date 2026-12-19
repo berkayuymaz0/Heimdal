@@ -364,7 +364,9 @@ def fixed_versions(affected: list[dict]) -> list[dict]:
                 cands.append(str(v["version"]))
             cands += [str(c["at"]) for c in v.get("changes") or [] if isinstance(c, dict)
                       and c.get("status") == "unaffected" and c.get("at")]
-            fixed += [c for c in cands if len(c) <= 40 and not _COMMIT.match(c)]
+            # Joker ("6.0.*") ve birleşik değerler (".NET: 2.0… AND 4.8…") tek bir düzeltilmiş sürüm değildir
+            fixed += [c for c in cands if len(c) <= 40 and not _COMMIT.match(c)
+                      and not re.search(r"\*|\bAND\b|&|\s", c)]
         fixed = list(dict.fromkeys(fixed))[:8]
         if fixed:
             out.append({"vendor": a.get("vendor"), "product": a.get("product"), "versions": fixed})
