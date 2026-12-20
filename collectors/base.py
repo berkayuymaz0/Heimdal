@@ -65,6 +65,10 @@ class Collector:
     def collect(self):  # pragma: no cover - alt sınıfta
         raise NotImplementedError
 
+    def summary(self, new: int) -> str:
+        """Kaynak durum mesajının başı. Evidence yazmayan (bağlam) toplayıcılar kendi özetini verir."""
+        return f"+{new} yeni evidence"
+
     def after_sync(self, conn, records) -> set[str]:
         """Evidence dışı alanları (başlık, vendor vb.) yazmak için kanca. Değişen CVE'leri döner."""
         return set()
@@ -118,13 +122,14 @@ class Collector:
             status = "warn"
             note += f" · {self._item_errors} öğe okunamadı, sonraki turda yeniden denenecek"
         touched |= self.after_sync(conn, records)
+        note = getattr(self, "_note", "") + note
         # İlk çalıştırmada (bootstrap) geçmiş kayıtlar için bildirim olayı üretme
         events = recompute(conn, touched, emit_events=not first_run, source=self.name)
         refresh_speed(conn, touched | {r["cve"] for r in records if r.get("source_date")})
         # Okunamayan öğe varsa ETag kaydedilmez: yoksa sonraki tur 304 alır ve o öğe hiç yeniden denenmez
         if not self._item_errors:
             http.save_validators(conn, self._pending)
-        db.set_source_state(conn, self.name, status, count=len(records), message=f"+{new} yeni evidence{note}")
+        db.set_source_state(conn, self.name, status, count=len(records), message=f"{self.summary(new)}{note}")
         conn.commit()
         log.info("%s: %d kayıt, %d yeni evidence, %d olay", self.name, len(records), new, events)
         return {"source": self.name, "status": status, "records": len(records), "new": new, "events": events}

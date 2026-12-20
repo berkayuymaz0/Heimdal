@@ -12,6 +12,7 @@ context(kind='patch_status', source=redhat|ubuntu|debian, value):
 Red Hat'in workaround/mitigation açıklaması da context(kind='workaround') olarak yazılır.
 """
 import logging
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
@@ -27,19 +28,33 @@ PAGES = {"redhat": "https://access.redhat.com/security/cve/{cve}",
 RECHECK_DAYS = 7
 # Red Hat'in büyük VEX dosyaları (ör. Log4j ~4 MB) için yeterli; daha büyüğü bozuk/yanlış yanıt sayılır
 MAX_BYTES = 20_000_000
+RETRY_DELAY = 2
+SOURCES = {"redhat": "Red Hat", "ubuntu": "Ubuntu", "debian": "Debian"}
+# Turda ~1.200 istek atılır; birkaç geçici hata (zaman aşımı, 5xx) olağandır. O CVE'ler kaydedilmediği için sonraki
+# turda yeniden denenir; kaynak ancak hatalar bu oranı aşarsa (ör. bir dağıtım tamamen erişilemez) "uyarı"ya geçer.
+WARN_RATIO = 0.05
 
 
 class _NoRecord(Exception):
     pass
 
 
+def _transient(e: Exception) -> bool:
+    status = getattr(getattr(e, "response", None), "status_code", None)
+    return status is None or status == 429 or status >= 500
+
+
 def _get_json(url: str):
-    try:
-        return http.get(url, timeout=30, max_bytes=MAX_BYTES).json()
-    except Exception as e:
-        if getattr(getattr(e, "response", None), "status_code", None) == 404:
-            raise _NoRecord() from None
-        raise
+    """404 → _NoRecord. Geçici hatada (ağ, zaman aşımı, 429, 5xx) bir kez daha dener."""
+    for attempt in (1, 2):
+        try:
+            return http.get(url, timeout=30, max_bytes=MAX_BYTES).json()
+        except Exception as e:
+            if getattr(getattr(e, "response", None), "status_code", None) == 404:
+                raise _NoRecord() from None
+            if attempt == 2 or not _transient(e):
+                raise
+            time.sleep(RETRY_DELAY)
 
 
 def redhat_status(doc: dict) -> tuple[str, list[str], str | None]:
@@ -83,14 +98,14 @@ def check(cve: str) -> dict:
     except _NoRecord:
         out["redhat"] = ("no_record", [], None)
     except Exception as e:
-        log.debug("patchstatus redhat %s: %s", cve, e)
+        log.warning("patchstatus: %s Red Hat okunamadı (%s: %s)", cve, type(e).__name__, str(e)[:200])
     for src, prefix in (("ubuntu", "UBUNTU"), ("debian", "DEBIAN")):
         try:
             out[src] = (osv_status(_get_json(OSV.format(prefix=prefix, cve=cve))), [], None)
         except _NoRecord:
             out[src] = ("no_record", [], None)
         except Exception as e:
-            log.debug("patchstatus %s %s: %s", src, cve, e)
+            log.warning("patchstatus: %s %s okunamadı (%s: %s)", cve, SOURCES[src], type(e).__name__, str(e)[:200])
     return out
 
 
@@ -115,11 +130,23 @@ class PatchStatusCollector(Collector):
         todo = self.due(self._conn)
         with ThreadPoolExecutor(max_workers=self.workers) as pool:
             self._results = list(zip(todo, pool.map(check, todo)))
-        failed = sum(1 for _, r in self._results if len(r) < 3)
-        if todo and failed == len(todo):
+        # Hiçbir dağıtımdan yanıt alınamadıysa ağ yok demektir. Tek bir dağıtım erişilemezse diğerlerinin
+        # sonuçları yine yazılır (eksik CVE'ler kaydedilmez, sonraki turda yeniden denenir).
+        if todo and not any(r for _, r in self._results):
             raise RuntimeError(f"{len(todo)} CVE'nin hiçbiri kontrol edilemedi (ağ hatası?)")
-        self._item_errors += failed
+        missing = {s: sum(1 for _, r in self._results if s not in r) for s in SOURCES}
+        failed = sum(1 for _, r in self._results if len(r) < len(SOURCES))
+        self._checked = len(todo) - failed
+        self._note = ""
+        if failed:
+            detail = ", ".join(f"{SOURCES[s]} {n}" for s, n in missing.items() if n)
+            self._note = f" · {failed} CVE okunamadı ({detail}), sonraki turda yeniden denenecek"
+            if failed > max(2, WARN_RATIO * len(todo)):
+                self._item_errors += failed       # sistematik sorun: kaynak "uyarı" durumuna geçer
         return iter(())
+
+    def summary(self, new: int) -> str:
+        return f"{getattr(self, '_checked', 0)} CVE kontrol edildi"
 
     def after_sync(self, conn, records):
         ts = db.now()
