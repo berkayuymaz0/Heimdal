@@ -55,7 +55,7 @@ SORTS = {
     "kev": "v.kev_date DESC NULLS LAST, v.e_level DESC",
     "epss": "v.epss DESC NULLS LAST",
     "cvss": "v.cvss DESC NULLS LAST",
-    "trend": "v.seen_24h DESC, v.seen_7d DESC, v.e_level DESC",
+    "trend": "v.seen_24h DESC, v.seen_7d DESC, COALESCE(v.hype, 0) DESC, v.e_level DESC",
     "kev_due": "v.kev_due ASC NULLS LAST, v.e_level DESC",
     "speed": "(julianday(v.first_active_at) - julianday(substr(v.published, 1, 10))) ASC NULLS LAST, v.e_level DESC",
 }
@@ -251,8 +251,9 @@ def build(f: Filters, include_levels: bool = True, now: datetime | None = None) 
         where.append("v.ransomware = 1")
         applied.append({"key": "ransomware", "label": "Ransomware"})
     if f.trending:
-        where.append("v.trending_at >= ?")
-        args.append(_since(TRENDING_HOURS, now))
+        # CIRCL/HN bahsetmelerinde ani artış veya cvemon (X dahil sosyal medya) gündem listesi
+        where.append("(v.trending_at >= ? OR v.hype_at >= ?)")
+        args += [_since(TRENDING_HOURS, now)] * 2
         applied.append({"key": "trending", "label": "🔥 Gündemde"})
     if f.exposure == "open":
         where.append(f"{EXPOSURE_SQL} = 'open'")

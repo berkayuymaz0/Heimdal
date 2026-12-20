@@ -48,7 +48,7 @@ def vulns(request: Request, limit: int = Query(50, ge=1, le=500), offset: int = 
                    v.e_level, v.e_changed_at, v.kev_date, v.ransomware, v.ssvc_exploitation, v.ssvc_automatable,
                    v.seen_24h, v.seen_7d, v.trending_at, v.record_status, v.kev_due, v.first_poc_at, v.first_weapon_at, v.first_active_at,
                    {filters.LAST_CHANGE} AS last_change, {exposure.EXPOSURE_SQL} AS exposure,
-                   v.cwe, v.e3_groups, v.e3_basis, {CONFLICT_SQL} AS conflict,
+                   v.cwe, v.e3_groups, v.e3_basis, v.hype, v.hype_rank, v.hype_at, {CONFLICT_SQL} AS conflict,
                    EXISTS (SELECT 1 FROM context c WHERE c.cve_id = v.cve_id AND c.kind = 'zdi_0day') AS zdi_0day,
                    (SELECT GROUP_CONCAT(source || ':' || n || ':' || k) FROM
                        (SELECT source, COUNT(*) n,
@@ -68,7 +68,10 @@ def vulns(request: Request, limit: int = Query(50, ge=1, le=500), offset: int = 
         d = dict(r)
         d["evidence"], d["evidence_kind"] = _evidence(d.pop("ev"))
         d["poc_trust"] = _pairs(d.pop("pt"))
-        d["trending"] = bool(d["trending_at"] and d["trending_at"] >= iso_since(filters.TRENDING_HOURS))
+        fresh = iso_since(filters.TRENDING_HOURS)
+        d["trending"] = bool(d["trending_at"] and d["trending_at"] >= fresh)
+        if not (d["hype_at"] and d["hype_at"] >= fresh):      # cvemon puanı yalnızca son 48 saatte listelendiyse
+            d["hype"] = d["hype_rank"] = None
         d["level_label"] = LEVEL_LABEL[d["e_level"]]
         d["conflict"], d["zdi_0day"] = bool(d["conflict"]), bool(d["zdi_0day"])
         d["cwe_type"] = filters.cwe_type(d["cwe"])

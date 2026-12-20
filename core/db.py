@@ -353,7 +353,8 @@ MIGRATIONS = {
               # CVE kaydındaki ilk CWE (problemTypes) ve adı
               "cwe": "TEXT", "cwe_name": "TEXT",
               # Aktif sömürü kanıtının dayandığı bağımsız kurum grubu sayısı (core/provenance.py)
-              "e3_groups": "INTEGER", "e3_basis": "TEXT"},
+              "e3_groups": "INTEGER", "e3_basis": "TEXT",
+              "hype": "INTEGER", "hype_rank": "INTEGER", "hype_at": "TEXT"},
     # Kaynağın verdiği gerçek tarih (KEV dateAdded, Exploit-DB yayın tarihi...). Yoksa ve kanıt ilk
     # çalıştırmadan sonra geldiyse görüldüğü an; ilk çalıştırmada (bootstrap) gelen tarihsiz kanıtta boş kalır.
     "evidence": {"source_date": "TEXT"},

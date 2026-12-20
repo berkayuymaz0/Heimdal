@@ -203,12 +203,13 @@
 
     <section id="gundem">
       <h2>Gündem sinyali 🔥</h2>
-      <p class="lead">CIRCL Vulnerability-Lookup, sosyal medyada (Mastodon, Bluesky vb.) CVE'lerden bahsedilmesini toplar. Heimdal bunu bir seviye kanıtı olarak değil, <b>ayrı bir dikkat sinyali</b> olarak kullanır.</p>
+      <p class="lead">CIRCL Vulnerability-Lookup, sosyal medyada (Mastodon, Bluesky, Telegram vb.) CVE'lerden bahsedilmesini toplar; Heimdal buna Hacker News tartışmalarını ekler. Bunu bir seviye kanıtı olarak değil, <b>ayrı bir dikkat sinyali</b> olarak kullanır.</p>
       <div class="formula">gündeme girer ⇔ son 24 saat ≥ 5 bahsetme<br>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;VE son 24 saat ≥ 3 × (önceki 7 günün günlük ortalaması, en az 1)</div>
       <ul class="plain">
         <li>Hep konuşulan eski CVE'ler değil, <b>ani artış</b> yakalanır.</li>
         <li>Aynı CVE en fazla 7 günde bir gündem olayı üretir.</li>
         <li>Seviyeden bağımsızdır: E0 bir CVE de gündeme girebilir; bu genellikle exploit çıkmak üzere olduğunun işaretidir.</li>
+        <li><b>X (Twitter):</b> okuma API'si ücretli olduğu için doğrudan okunmaz. Intruder <b>cvemon</b>'un saatlik gündem listesi (X dahil sosyal medyada en çok konuşulan 10 CVE, 0–100 hype puanı) dolaylı sinyal olarak alınır; listede <span class="badge b-trend">📣 sosyal</span> rozeti ve 🔥 Gündemde filtresine katkı.</li>
         <li>Gündem bildirimleri ayrı bir seçenektir (🔔 Bildirimler → "Gündemdeki zafiyetler için de bildir").</li>
       </ul>
     </section>

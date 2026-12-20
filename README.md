@@ -194,9 +194,16 @@ Bu bölümdeki özellikler örnek VulnRadar projesinden uyarlandı. **Hiçbiri s
 
 ## Gündem (sosyal medya sinyali)
 
-CIRCL Vulnerability-Lookup'taki `seen` kayıtları (Bluesky, Mastodon, infosec.exchange…) CVE başına sayılır.
+CIRCL Vulnerability-Lookup'taki `seen` kayıtları (Bluesky, Mastodon, infosec.exchange, Telegram…) ve Hacker News'te
+CVE numarası geçen hikâye/yorumlar (`collectors/ycombinator.py`, Algolia HN Search API, anahtarsız) CVE başına sayılır.
 24 saatte ≥5 bahsetme ve önceki 7 günün günlük ortalamasının ≥3 katı olursa CVE **🔥 Gündemde** işaretlenir
 (aynı CVE için 7 günde bir). Gündem, seviyeden bağımsızdır: henüz kanıtı olmayan (E0) bir CVE de gündeme girebilir.
+
+**X (Twitter) ve diğer kapalı platformlar.** X'in okuma API'si ücretli (2026'dan beri gönderi başına), Nitter kapatıldı;
+LinkedIn'in ücretsiz arama API'si yok; Reddit yeni API erişimini ve RSS'i 2026 sonunda kapattı. X'teki gündem dolaylı
+alınır: Intruder **cvemon**'un saatlik "trending" akışı (`collectors/cvemon.py`) sosyal medyada (Intruder'a göre X dahil)
+en çok konuşulan 10 CVE'yi 0–100 "hype" puanıyla verir. Listede 📣 rozeti olur, *🔥 Gündemde* filtresine dahildir
+(48 saat), seviyeyi etkilemez. Intruder hangi platformu hangi ağırlıkla kullandığını açıklamaz.
 
 ## PoC güven analizi
 

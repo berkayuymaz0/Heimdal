@@ -30,7 +30,8 @@ def stats():
     ev24 = {r[0]: r[1] for r in conn.execute(
         "SELECT new_level, COUNT(DISTINCT cve_id) FROM events WHERE at >= ? AND kind = 'level' GROUP BY new_level",
         (since,))}
-    trending = conn.execute(f"SELECT COUNT(*) FROM vulns WHERE trending_at >= ? AND {db.NOT_REJECTED}", (iso_since(48),)).fetchone()[0]
+    trending = conn.execute(f"SELECT COUNT(*) FROM vulns WHERE (trending_at >= ? OR hype_at >= ?) AND {db.NOT_REJECTED}",
+        (iso_since(48), iso_since(48))).fetchone()[0]
     poc = {r[0]: r[1] for r in conn.execute("SELECT verdict, COUNT(*) FROM poc_repos GROUP BY verdict")}
     pub24 = conn.execute(
         f"SELECT COUNT(*) FROM vulns WHERE published >= ? AND e_level >= 1 AND {db.NOT_REJECTED}", (since,)).fetchone()[0]

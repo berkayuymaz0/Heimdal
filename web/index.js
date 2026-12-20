@@ -1,6 +1,6 @@
 const SRC = { cisa_kev: "KEV", cisa_ssvc: "SSVC", metasploit: "MSF", nuclei: "Nuclei", exploitdb: "EDB", poc_github: "PoC-GH",
   euvd: "EUVD", msrc: "MSRC", vulncheck_kev: "VC-KEV", fortinet: "Fortinet", cisco: "Cisco", paloalto: "PAN",
-  thehackernews: "THN", bleepingcomputer: "Bleeping", circl: "CIRCL", shadowserver: "Shadowserver",
+  thehackernews: "THN", bleepingcomputer: "Bleeping", circl: "CIRCL", shadowserver: "Shadowserver", cvemon: "cvemon", ycombinator: "HN",
   zeroday_itw: "P0-ITW", certcc: "CERT/CC", jpcert: "JPCERT", ivanti: "Ivanti", apple: "Apple", chrome: "Chrome",
   android: "Android", certfr: "CERT-FR", cisa_ics: "CISA ICS", trickest: "Trickest", cna_exploits: "CNA",
   securityweek: "SecWeek", therecord: "Record", helpnetsecurity: "HelpNet", rapid7: "Rapid7" };
@@ -256,6 +256,7 @@ function rowHtml(v) {
     expoBadge(v.exposure),
     v.e_level === 3 && v.e3_basis && `<span class="badge b-low" title="Aktif sömürü kanıtı yalnızca derleyici kaynağa (${esc(v.e3_basis)}) dayanıyor; CISA, üretici veya CERT henüz doğrulamadı. Derleyiciler başka raporları toplar, kriterleri daha geniştir.">yalnız ${esc(v.e3_basis)}</span>`,
     v.ransomware && '<span class="badge b-ransom">Ransomware</span>',
+    v.hype != null && `<span class="badge b-trend" title="Intruder cvemon: sosyal medyada (X dahil) son 24 saatin en çok konuşulan CVE'leri arasında, sıra #${v.hype_rank}. Hype puanı 0–100, yılın en çok konuşulanlarına göre.">📣 sosyal · ${v.hype}</span>`,
     v.trending ? `<span class="badge b-trend" title="24 saatte ${v.seen_24h} bahsetme">🔥 Gündemde · ${v.seen_24h}</span>`
       : v.seen_24h ? `<span class="badge" title="24 saatte sosyal medya bahsetmesi">💬 ${v.seen_24h}</span>` : "",
     bad && `<span class="badge b-warn" title="Şüpheli veya kaldırılmış PoC deposu">⚠ şüpheli PoC ×${bad}</span>`,
@@ -482,13 +483,17 @@ function pocSection(v) {
 
 function signalSection(v) {
   const c = v.sightings.counts;
-  if (!Object.keys(c).length && !v.seen_7d) return "";
+  const hypeFresh = v.hype_at && Date.now() - Date.parse(v.hype_at) < 48 * 3600e3 && v.hype != null;
+  if (!Object.keys(c).length && !v.seen_7d && !hypeFresh) return "";
   const recent = v.sightings.recent_seen.map(r =>
     `<li><a href="${esc(safeUrl(r.source))}" target="_blank" rel="noopener noreferrer">${esc(new URL(r.source).hostname)}</a>
      <span class="sub">${esc(day(r.ts))}</span></li>`).join("");
-  return `<h3>Topluluk sinyalleri (CIRCL)</h3>
+  return `<h3>Topluluk sinyalleri</h3>
     <dl>
-      <dt>Sosyal medya</dt><dd>24 saat: ${fmt(v.seen_24h)} · 7 gün: ${fmt(v.seen_7d)} · son 90 gün: ${fmt(c.seen || 0)}
+      ${hypeFresh ? `<dt>Sosyal gündem</dt><dd><span class="badge b-trend">📣 hype ${esc(v.hype)}</span> · gündem sırası #${esc(v.hype_rank)}
+        · <a href="https://cvemon.intruder.io/cves/${encodeURIComponent(v.cve_id)}" target="_blank" rel="noopener noreferrer">Intruder cvemon ↗</a>
+        <div class="sub">X dahil sosyal medyada son 24 saatin en çok konuşulan 10 CVE'si arasında (son: ${esc(day(v.hype_at))}). Seviyeyi etkilemez.</div></dd>` : ""}
+      <dt>Bahsetmeler</dt><dd><span class="sub">Mastodon, Bluesky, Telegram (CIRCL) ve Hacker News</span><br>24 saat: ${fmt(v.seen_24h)} · 7 gün: ${fmt(v.seen_7d)} · son 90 gün: ${fmt(c.seen || 0)}
         ${v.trending_at ? ` · <span class="badge b-trend">🔥 gündeme girdi ${esc(day(v.trending_at))}</span>` : ""}</dd>
       <dt>Sömürü bildirimi</dt><dd>${fmt(c.exploited || 0)}</dd>
       <dt>PoC bildirimi</dt><dd>${fmt(c["published-proof-of-concept"] || 0)}</dd>
@@ -606,7 +611,7 @@ async function loadSources() {
     boxes.innerHTML = [...list, { source: "cisa_ssvc", label: "CISA SSVC (Vulnrichment)" },
                        { source: "shadowserver", label: "Shadowserver honeypot" },
                        { source: "cna_exploits", label: "CNA exploit beyanı (CVE kaydı)" }]
-      .filter(s => !["epss", "cvelist", "poc_trust", "nvd"].includes(s.source))
+      .filter(s => !["epss", "cvelist", "poc_trust", "nvd", "cvemon", "ycombinator"].includes(s.source))
       .map(s => {
         SOURCE_LABEL[s.source] = s.label;
         return `<label><input type="checkbox" value="${esc(s.source)}"> <span>${esc(s.label)}</span>
