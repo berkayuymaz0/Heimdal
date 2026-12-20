@@ -1,0 +1,877 @@
+const SRC = { cisa_kev: "KEV", cisa_ssvc: "SSVC", metasploit: "MSF", nuclei: "Nuclei", exploitdb: "EDB", poc_github: "PoC-GH",
+  euvd: "EUVD", msrc: "MSRC", vulncheck_kev: "VC-KEV", fortinet: "Fortinet", cisco: "Cisco", paloalto: "PAN",
+  thehackernews: "THN", bleepingcomputer: "Bleeping", circl: "CIRCL", shadowserver: "Shadowserver",
+  zeroday_itw: "P0-ITW", certcc: "CERT/CC", jpcert: "JPCERT", ivanti: "Ivanti", apple: "Apple", chrome: "Chrome",
+  android: "Android", certfr: "CERT-FR", cisa_ics: "CISA ICS", trickest: "Trickest", cna_exploits: "CNA",
+  securityweek: "SecWeek", therecord: "Record", helpnetsecurity: "HelpNet", rapid7: "Rapid7" };
+const KIND = { cisa_kev: "active", cisa_ssvc: "active", euvd: "active", msrc: "active", vulncheck_kev: "active",
+  fortinet: "active", cisco: "active", paloalto: "active", metasploit: "weaponized", nuclei: "weaponized",
+  exploitdb: "poc", poc_github: "poc", thehackernews: "low", bleepingcomputer: "low", circl: "poc", shadowserver: "active",
+  zeroday_itw: "active", certcc: "active", jpcert: "active", ivanti: "active", apple: "active", chrome: "active",
+  android: "active", certfr: "active", cisa_ics: "active", trickest: "poc", cna_exploits: "active",
+  securityweek: "low", therecord: "low", helpnetsecurity: "low", rapid7: "active" };
+// Kanıtı metin sınıflandırmasıyla (kural tabanlı cümle eşleşmesi) üreten kaynaklar
+const TEXT_SOURCES = new Set(["fortinet", "cisco", "paloalto", "ivanti", "apple", "chrome", "android", "certcc",
+  "jpcert", "certfr", "cisa_ics", "cna_exploits"]);
+const VERDICT = {
+  guvenilir: ["✓ Güvenilir", "b-ok"], belirsiz: ["? Belirsiz", ""], supheli: ["⚠ Şüpheli", "b-warn"],
+  kaldirilmis: ["✕ Kaldırılmış", "b-low"],
+};
+const SOURCE_LABEL = {};
+const PAGE = 50;
+let offset = 0;
+
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const safeUrl = u => /^https?:\/\//i.test(u || "") ? u : "#";
+const pct = x => x == null ? "–" : (x * 100).toFixed(x < 0.1 ? 2 : 1) + "%";
+// Saat bilgisi olan değerler yerel saatle "gg.aa.yyyy ss:dd", yalnızca tarih olanlar (ör. KEV) "gg.aa.yyyy".
+// Saati tam gece yarısı UTC olanlar (CVE kayıtlarında saatsiz yayın tarihi) da yalnızca tarih: yerel saate
+// çevrilince uydurma bir "03:00" görünmesin.
+const day = s => {
+  if (!s) return "–";
+  if (!/T\d{2}:\d{2}/.test(s) || /T00:00(:00(\.0+)?)?Z$/.test(s)) {
+    const [y, m, d] = s.slice(0, 10).split("-");
+    return d && m && y ? `${d}.${m}.${y}` : s;
+  }
+  const t = new Date(s);
+  if (isNaN(t)) return s;
+  return t.toLocaleString("tr-TR", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
+};
+const fmt = n => Number(n || 0).toLocaleString("tr-TR");
+
+let lastLimitToast = 0;
+async function getJSON(url) {
+  const r = await fetch(url);
+  if (r.status === 429 && Date.now() - lastLimitToast > 10000) {
+    lastLimitToast = Date.now();
+    toast(`Çok sık istek; ${r.headers.get("Retry-After") || "birkaç"} sn sonra tekrar deneyin`);
+  }
+  if (!r.ok) throw new Error(r.status + " " + url);
+  return r.json();
+}
+
+const sev = c => c == null ? "s0" : c >= 9 ? "s3" : c >= 7 ? "s2" : c >= 4 ? "s1" : "s0";
+const epc = e => e == null ? "s0" : e >= 0.5 ? "s3" : e >= 0.1 ? "s2" : e >= 0.01 ? "s1" : "s0";
+
+async function loadStats() {
+  let s;
+  try { s = await getJSON("/api/stats"); } catch { return; }   // bağlantı bandı ayrıca gösterilir
+  const L = s.levels, E = s.events_24h, total = s.total || 1;
+  const LV = [[3, "Aktif sömürü", "KEV, EUVD, MSRC, vendor PSIRT, honeypot"],
+              [2, "Silahlanmış exploit", "Metasploit, Nuclei"],
+              [1, "Public PoC", "GitHub PoC, Exploit-DB, SSVC poc"]];
+  const main = LV.map(([l, t, src]) => `<button class="stat lvcard v${l}" data-act="level${l}" title="${esc(src)} · tıkla: yalnızca E${l}">
+      <div class="k"><span class="lvl l${l}">E${l}</span>${esc(t)}</div>
+      <b>${fmt(L[l])}</b>
+      <div class="d">${E[l] ? `<span class="up">▲ ${fmt(E[l])}</span> son 24 saatte yükseldi` : "son 24 saatte yükselme yok"}</div></button>`).join("")
+    + `<button class="stat" data-act="all_levels" title="Tıkla: E0 dahil tümü">
+      <div class="k">Toplam izlenen</div><b>${fmt(s.total)}</b>
+      <div class="dist">${[3, 2, 1, 0].map(l => `<i class="l${l}" style="flex:${L[l] || 0}" title="E${l}: ${fmt(L[l])} (${((L[l] || 0) / total * 100).toFixed(1)}%)"></i>`).join("")}</div>
+      <div class="d">${fmt(L[0])} kayıtta henüz kanıt yok (E0)</div></button>`;
+  const sus = (s.poc_repos.supheli || 0) + (s.poc_repos.kaldirilmis || 0);
+  const analyzed = Object.values(s.poc_repos).reduce((a, b) => a + b, 0);
+  const mini = [
+    ["⏫", "24 saatte seviyesi yükselen", E["1"] + E["2"] + E["3"], "Heimdal'ın gözlemlediği", "urgent24"],
+    ["🆕", "24 saatte yayınlanan", s.published_exploitable_24h, "E1+ yeni CVE", "new24"],
+    ["💀", "Ransomware ile ilişkili", s.ransomware, "KEV kampanya kullanımı", "ransomware"],
+    ["🔥", "Gündemde", s.trending_48h, "son 48 saatte ani artış", "trending"],
+    ["⚠", "Şüpheli PoC deposu", sus, `${fmt(analyzed)} depo analiz edildi`, "suspicious"],
+  ].map(([ic, t, v, sub, act]) => `<button class="stat mini${v ? "" : " zero"}" data-act="${act}">
+      <span class="ic">${ic}</span><div><b>${fmt(v)}</b><div class="t">${esc(t)}</div><div class="d">${esc(sub)}</div></div></button>`).join("");
+  document.getElementById("stats").innerHTML = `<div class="stats-main">${main}</div><div class="stats-sub">${mini}</div>`;
+}
+
+// ---- Filtre durumu ----
+const BOOL_KEYS = ["ransomware", "trending", "automatable", "include_missing", "conflict", "single_source", "zdi_0day",
+  "distro_pending"];
+const STR_KEYS = ["q", "vendor", "date_field", "days", "kev", "poc", "kev_due", "fast", "exposure", "cwe_type", "sort"];
+// Tek doğruluk kaynağı: state. Kontroller, URL, aktif filtre çipleri ve preset vurgusu buradan türetilir.
+const DEFAULT_STATE = { levels: [3, 2, 1], q: "", vendor: "", sources: [], date_field: "change", days: "", kev: "",
+  ransomware: false, trending: false, automatable: false, include_missing: false, poc: "", kev_due: "", fast: "", exposure: "",
+  conflict: false, single_source: false, zdi_0day: false, distro_pending: false, cwe_type: "", sort: "published" };
+const PRESETS = [
+  { id: "all", label: "↺ Varsayılan", tip: "Tüm exploitable (E1+) zafiyetler, seviyeye göre", set: {} },
+  { id: "urgent", label: "🚨 Acil", tip: "Son 7 günde aktif sömürüye (E3) geçenler veya KEV'e eklenenler; CISA, üretici veya CERT'in doğruladıkları önce, yalnız derleyiciye (VulnCheck) dayananlar sonra",
+    set: { levels: [3], date_field: "any", days: "7", sort: "urgent" } },
+  { id: "early", label: "⚡ Erken uyarı", tip: "Son 30 günde: silahlanmış exploit var ama henüz sömürü kanıtı ve KEV kaydı yok (EPSS'e göre)",
+    set: { levels: [2], kev: "no", days: "30", date_field: "any", sort: "epss" } },
+  { id: "new", label: "🆕 Yeni exploitable", tip: "Son 7 günde yayınlanmış ve PoC/exploit'i çıkmış",
+    set: { days: "7", date_field: "published", sort: "published" } },
+  { id: "remote", label: "🌐 İnternetten sömürülebilir", tip: "Dışarıdan, giriş gerektirmeden ve kimsenin tıklaması gerekmeden sömürülebilen E2/E3 (internete açık yüzeyler için en acil grup)",
+    set: { levels: [3, 2], exposure: "open" } },
+  { id: "trending", label: "🔥 Gündemde", tip: "Sosyal medyada ani artış (seviyeden bağımsız, E0 dahil)",
+    set: { levels: [3, 2, 1, 0], trending: true, sort: "trend" } },
+  { id: "ransomware", label: "💀 Ransomware", tip: "Ransomware kampanyalarında kullanıldığı bilinenler",
+    set: { levels: [3, 2, 1, 0], ransomware: true, sort: "kev" } },
+  { id: "kevdue", label: "⏰ Yama tarihi yaklaşan", tip: "CISA KEV'in belirlediği yama son tarihi 14 gün içinde dolan aktif sömürüler",
+    set: { levels: [3], kev_due: "14", sort: "kev_due" } },
+  { id: "suspicious", label: "⚠ Şüpheli PoC", tip: "Zararlı olabilecek PoC deposu bulunanlar (seviyeden bağımsız)",
+    set: { levels: [3, 2, 1, 0], poc: "suspicious" } },
+];
+const CARD_ACTIONS = {
+  level3: { levels: [3] }, level2: { levels: [2] }, level1: { levels: [1] }, all_levels: { levels: [3, 2, 1, 0] },
+  urgent24: { levels: [3, 2, 1], date_field: "change", days: "1", sort: "changed" },
+  new24: { days: "1", date_field: "published", sort: "published" },
+  ransomware: "ransomware", trending: "trending", suspicious: "suspicious",
+};
+let state = structuredClone(DEFAULT_STATE);
+
+const presetState = id => ({ ...structuredClone(DEFAULT_STATE), ...structuredClone(PRESETS.find(p => p.id === id).set) });
+const sameState = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const norm = st => ({ ...st, levels: [...new Set(st.levels)].sort((x, y) => y - x), sources: [...st.sources].sort() });
+function currentPreset() {
+  const p = PRESETS.find(p => sameState(norm(presetState(p.id)), norm(state)));
+  return p ? p.id : null;
+}
+
+function stateToParams(st) {
+  const p = new URLSearchParams();
+  for (const [k, def] of Object.entries(DEFAULT_STATE)) {
+    const v = st[k];
+    if (Array.isArray(v)) { if (!sameState([...v].sort(), [...def].sort())) p.set(k, v.join(",")); }
+    else if (v !== def && v !== "" && v !== false) p.set(k, v === true ? "1" : v);
+  }
+  if (p.has("levels") && !st.levels.length) p.set("levels", "3,2,1");
+  return p;
+}
+function paramsToState(p) {
+  if (p.get("preset") && PRESETS.some(x => x.id === p.get("preset"))) return presetState(p.get("preset"));
+  const st = structuredClone(DEFAULT_STATE);
+  if (p.get("levels")) st.levels = p.get("levels").split(",").map(Number).filter(x => x >= 0 && x <= 3);
+  if (!st.levels.length) st.levels = [...DEFAULT_STATE.levels];
+  if (p.get("sources")) st.sources = p.get("sources").split(",").filter(Boolean);
+  for (const k of STR_KEYS) if (p.get(k)) st[k] = p.get(k);
+  for (const k of BOOL_KEYS) st[k] = ["1", "true"].includes(p.get(k));
+  // Eski bağlantılar: remote_noauth=1 -> internetten, giriş gerektirmeyen
+  if (!st.exposure && ["1", "true"].includes(p.get("remote_noauth"))) st.exposure = "open";
+  return st;
+}
+
+function syncControls() {
+  for (const k of STR_KEYS) document.getElementById(k).value = state[k];
+  for (const k of BOOL_KEYS) document.getElementById(k).checked = state[k];
+  document.querySelectorAll("#levelChips button").forEach(b => b.classList.toggle("on", state.levels.includes(+b.dataset.level)));
+  document.querySelectorAll("#srcBoxes input").forEach(c => (c.checked = state.sources.includes(c.value)));
+  document.getElementById("srcCount").textContent = state.sources.length ? `(${state.sources.length})` : "";
+  document.getElementById("srcDD").classList.toggle("has", state.sources.length > 0);
+  const more = BOOL_KEYS.filter(k => state[k]).length + ["poc", "kev_due", "fast", "exposure", "cwe_type"].filter(k => state[k]).length;
+  document.getElementById("moreCount").textContent = more ? `(${more})` : "";
+  document.getElementById("moreDD").classList.toggle("has", more > 0);
+  document.getElementById("date_field").disabled = !state.days;
+  const cur = currentPreset();
+  document.querySelectorAll("#presets button[data-preset]").forEach(b => b.classList.toggle("active", b.dataset.preset === cur));
+  document.getElementById("presetHint").textContent = cur ? "" : "Özel görünüm";
+}
+
+function applyState(next, { push = true } = {}) {
+  state = norm({ ...structuredClone(DEFAULT_STATE), ...next });
+  if (!state.levels.length) state.levels = [...DEFAULT_STATE.levels];
+  offset = 0;
+  syncControls();
+  if (push) {
+    const p = stateToParams(state);
+    const cve = new URLSearchParams(location.search).get("cve");
+    if (cve) p.set("cve", cve);
+    history.replaceState(null, "", p.toString() ? "?" + p : location.pathname);
+    localStorage.setItem("heimdalFilters", JSON.stringify(state));
+  }
+  loadList();
+}
+const patch = changes => applyState({ ...state, ...changes });
+
+function renderPresets() {
+  document.getElementById("presets").innerHTML = PRESETS.map(p =>
+    `<button data-preset="${p.id}" title="${esc(p.tip)}">${esc(p.label)}</button>`).join("")
+    + '<span class="hint" id="presetHint"></span>';
+}
+
+function renderActive(d) {
+  const levelTxt = state.levels.map(l => "E" + l).join(", ");
+  const chips = d.applied.map(a => `<span class="fchip">${esc(a.label)}<button data-clear="${esc(a.key)}" title="Kaldır">✕</button></span>`).join("");
+  // Seviye filtresi yüzünden gizlenen kayıtlar (ör. gündemdeki E0'lar) için ipucu
+  const otherFilters = d.applied.some(a => a.key !== "levels");
+  const hidden = otherFilters ? [0, 1, 2, 3].filter(l => !state.levels.includes(l) && d.facets.levels[l] > 0) : [];
+  const hint = hidden.length
+    ? `<span class="hint">${hidden.map(l => `${fmt(d.facets.levels[l])} × E${l}`).join(", ")} seviye filtresi nedeniyle gizli ·
+       <button class="linkbtn" data-showlevels="${hidden.join(",")}">göster</button></span>` : "";
+  const sortTxt = document.getElementById("sort").selectedOptions[0]?.textContent.replace("Sırala: ", "") || "";
+  document.getElementById("activebar").innerHTML =
+    `<span class="summary"><b>${fmt(d.total)}</b> kayıt · ${esc(levelTxt)} · ${esc(sortTxt)}</span>${chips}`
+    + (d.applied.length || !sameState(norm(state), norm(DEFAULT_STATE)) ? '<button class="linkbtn" data-reset="1">Temizle</button>' : "")
+    + hint;
+  document.querySelectorAll("#levelChips button").forEach(b => {
+    b.querySelector("small").textContent = fmt(d.facets.levels[b.dataset.level] || 0);
+  });
+}
+
+const KIND_ORDER = { active: 0, weaponized: 1, poc: 2, low: 3 };
+// Detayda aynı türün kanıtları: önce resmî kataloglar, sonra üretici (PSIRT/CNA), CERT'ler, honeypot, exploit
+// depoları, derleyiciler (VulnCheck, CIRCL, Project Zero) ve en son haber/blog. Aynı sıradakiler tarihe göre kalır.
+const SRC_TIER = [
+  ["cisa_kev", "msrc", "euvd", "cisa_ssvc"],
+  ["fortinet", "cisco", "paloalto", "ivanti", "chrome", "android", "apple", "cna_exploits"],
+  ["certfr", "certcc", "jpcert", "cisa_ics"],
+  ["shadowserver"],
+  ["metasploit", "nuclei", "exploitdb", "poc_github", "trickest"],
+  ["vulncheck_kev", "circl", "zeroday_itw"],
+];
+const srcRank = s => { const i = SRC_TIER.findIndex(t => t.includes(s)); return i < 0 ? SRC_TIER.length : i; };
+// Tarih farkı (gün): b - a; 'YYYY-MM-DD' veya ISO
+const dayDiff = (a, b) => Math.round((Date.parse(String(b).slice(0, 10)) - Date.parse(String(a).slice(0, 10))) / 864e5);
+const todayIso = () => new Date().toISOString().slice(0, 10);
+// KEV yama son tarihine kalan gün (negatif: geçti)
+const dueIn = v => v.kev_due ? dayDiff(todayIso(), v.kev_due) : null;
+function dueBadge(v) {
+  const d = dueIn(v);
+  if (d == null || d > 7 || d < -30) return "";   // eski KEV kayıtlarının çoğunun süresi geçmiştir; yalnızca yakın olanlar
+  return d < 0 ? `<span class="badge b-active" title="CISA KEV yama son tarihi ${esc(day(v.kev_due))}">⏰ yama süresi ${-d} gün önce doldu</span>`
+    : `<span class="badge b-warn" title="CISA KEV yama son tarihi ${esc(day(v.kev_due))}">⏰ ${d === 0 ? "yama için bugün son gün" : `yama için ${d} gün`}</span>`;
+}
+function speedText(v) {
+  if (!v.published) return "";
+  const pub = v.published, part = (label, at) => {
+    if (!at) return null;
+    const d = dayDiff(pub, at);
+    return `${label}: <b>${d < 0 ? `yayından ${-d} gün önce (0-day)` : d === 0 ? "aynı gün" : d + " gün"}</b>`;
+  };
+  return [part("ilk public exploit", v.first_poc_at), part("ilk silah", v.first_weapon_at),
+          part("ilk sömürü", v.first_active_at)].filter(Boolean).join(" · ");
+}
+// İnternetten sömürülebilirlik (core/exposure.py ile aynı tanım)
+const EXPO = {
+  open: { badge: "🌐 internet", label: "İNTERNETTEN SÖMÜRÜLEBİLİR",
+          tip: "Dışarıdaki bir IP, internete açık yüzeye doğrudan istekle sömürebilir: giriş gerektirmez, kimsenin tıklaması gerekmez" },
+  account: { badge: "🌐 internet · hesap", label: "İNTERNETTEN · HESAP GEREKİR",
+             tip: "Dışarıdan sömürülebilir ama sıradan bir kullanıcı hesabı gerekir (ör. müşteri hesabı); kullanıcı etkileşimi gerekmez" },
+};
+const expoBadge = t => EXPO[t] ? `<span class="badge b-net" title="${esc(EXPO[t].tip)}">${EXPO[t].badge}</span>` : "";
+function rowHtml(v) {
+  // Rozet rengi kaynağın bu CVE'deki gerçek kanıt türüdür (ör. SSVC "poc" ise sarı); eski API yanıtında kaynak varsayılanı
+  const kindOf = s => (v.evidence_kind || {})[s] || KIND[s] || "poc";
+  const ev = Object.entries(v.evidence)
+    .sort((a, b) => (KIND_ORDER[kindOf(a[0])] ?? 2) - (KIND_ORDER[kindOf(b[0])] ?? 2) || b[1] - a[1])
+    .map(([s, n]) => `<span class="badge b-${esc(kindOf(s))}">${esc(SRC[s] || s)}${n > 1 ? `<span class="n">×${n}</span>` : ""}</span>`).join("");
+  const bad = (v.poc_trust.supheli || 0) + (v.poc_trust.kaldirilmis || 0);
+  const sig = [
+    expoBadge(v.exposure),
+    v.e_level === 3 && v.e3_basis && `<span class="badge b-low" title="Aktif sömürü kanıtı yalnızca derleyici kaynağa (${esc(v.e3_basis)}) dayanıyor; CISA, üretici veya CERT henüz doğrulamadı. Derleyiciler başka raporları toplar, kriterleri daha geniştir.">yalnız ${esc(v.e3_basis)}</span>`,
+    v.ransomware && '<span class="badge b-ransom">Ransomware</span>',
+    v.trending ? `<span class="badge b-trend" title="24 saatte ${v.seen_24h} bahsetme">🔥 Gündemde · ${v.seen_24h}</span>`
+      : v.seen_24h ? `<span class="badge" title="24 saatte sosyal medya bahsetmesi">💬 ${v.seen_24h}</span>` : "",
+    bad && `<span class="badge b-warn" title="Şüpheli veya kaldırılmış PoC deposu">⚠ şüpheli PoC ×${bad}</span>`,
+    v.poc_trust.guvenilir && `<span class="badge b-ok">✓ güvenilir PoC ×${v.poc_trust.guvenilir}</span>`,
+    v.ssvc_automatable === "yes" && '<span class="badge" title="SSVC: otomatize edilebilir">🤖 otomatize</span>',
+    dueBadge(v),
+    v.conflict && '<span class="badge b-conflict" title="Resmî bir kaynak, aktif sömürü kanıtından sonra sömürüyü reddetmiş veya raporları düzeltmiş (ayrıntı için tıklayın)">⚖ çelişkili</span>',
+    v.zdi_0day && '<span class="badge" title="Zero Day Initiative bu zafiyeti üretici yamasından önce (0Day) açıkladı; üretici sonradan yamalamış olabilir">⏳ ZDI 0-day</span>',
+  ].filter(Boolean).join("");
+  const prod = [v.vendor, v.product].filter(Boolean).join(" · ");
+  const [pd, pt] = day(v.published).split(" ");
+  return `<tr class="r${v.e_level}" data-cve="${esc(v.cve_id)}">
+    <td><span class="lvl l${v.e_level}" title="${esc(v.level_label)}">E${v.e_level}</span></td>
+    <td class="cve"><a class="cvelink" href="/?cve=${encodeURIComponent(v.cve_id)}">${esc(v.cve_id)}</a></td>
+    <td class="title"><div class="t" title="${esc(v.title || "")}">${v.record_status === "missing"
+      ? '<span class="badge b-low" title="CVE Program\'da bu ID için kayıt yok: yayınlanmamış veya hatalı bir ID olabilir">👻 CVE kaydı yok</span>'
+      : esc(v.title || "(metadata bekleniyor)")}</div>
+      ${prod ? `<div class="sub" title="${esc(prod)}">${esc(prod)}</div>` : ""}</td>
+    <td class="ev c-ev"><div>${ev}</div>${sig ? `<div class="sig">${sig}</div>` : ""}</td>
+    <td class="num">${pct(v.epss)}${v.epss != null ? `<div class="meter"><i class="${epc(v.epss)}" style="width:${Math.max(2, v.epss * 100)}%"></i></div>` : ""}</td>
+    <td class="num c-cvss"><span class="cvss ${sev(v.cvss)}">${v.cvss ?? "–"}</span></td>
+    <td class="num c-pub">${esc(pd)}${pt ? `<div class="sub">${esc(pt)}</div>` : ""}</td>
+  </tr>`;
+}
+
+async function loadList() {
+  const tbody = document.getElementById("rows");
+  try {
+    const p = stateToParams(state);
+    p.set("limit", PAGE);
+    p.set("offset", offset);
+    const d = await getJSON("/api/vulns?" + p);
+    renderActive(d);
+    tbody.innerHTML = d.items.map(rowHtml).join("")
+      || `<tr><td colspan="7" class="empty">Bu filtrelerle eşleşen kayıt yok.<br><button class="linkbtn" data-reset="1">Filtreleri temizle</button></td></tr>`;
+    const end = Math.min(offset + PAGE, d.total);
+    document.getElementById("count").textContent = d.total
+      ? `${fmt(offset + 1)}–${fmt(end)} / ${fmt(d.total)} · sayfa ${fmt(Math.floor(offset / PAGE) + 1)}/${fmt(Math.ceil(d.total / PAGE))}` : "";
+    document.getElementById("prev").disabled = offset === 0;
+    document.getElementById("next").disabled = end >= d.total;
+  } catch (e) {
+    tbody.innerHTML = `<tr><td colspan="7" class="empty">Liste alınamadı: ${esc(e.message)}</td></tr>`;
+  }
+}
+
+// Çekmece açıkken arka plan klavye ve ekran okuyucu için devre dışı (inert); kapanınca odak açan öğeye döner
+let detailOpener = null;
+function setBackgroundInert(on) {
+  for (const el of document.body.children) {
+    if (!["drawer", "backdrop", "toast"].includes(el.id) && el.tagName !== "SCRIPT") el.inert = on;
+  }
+}
+async function openDetail(cve) {
+  const dr = document.getElementById("drawer");
+  if (!dr.contains(document.activeElement) && document.activeElement !== document.body) detailOpener = document.activeElement;
+  dr.inert = false;
+  setBackgroundInert(true);
+  dr.innerHTML = '<div class="dbody sub">Yükleniyor…</div>';
+  dr.classList.add("open");
+  dr.setAttribute("aria-hidden", "false");
+  document.getElementById("backdrop").classList.add("show");
+  markRow(cve);
+  const v = await getJSON("/api/vulns/" + encodeURIComponent(cve));
+  const evItem = e => `<li><div class="evl"><span class="badge b-${e.confidence === "high" ? esc(e.kind) : "low"}">${esc(SRC[e.source] || e.source)}${e.more?.length ? `<span class="n">×${e.more.length + 1}</span>` : ""}</span>
+      <a href="${esc(safeUrl(e.url))}" target="_blank" rel="noopener noreferrer">${esc(e.detail || e.url)}</a></div>
+      <div class="sub">ilk görülme: ${esc(day(e.first_seen))}${e.confidence !== "high" ? " · düşük güven" : ""}${e.unanalyzed
+        ? ` · <span class="unanalyzed" title="Sahte PoC depoları arka kapı veya bilgi çalan zararlı içerebilir">⚠ henüz güven analizi yapılmadı — kodu incelemeden çalıştırmayın</span>` : ""}${e.more?.length
+        ? ` · diğer bağlantılar: ${e.more.map((u, i) => `<a href="${esc(safeUrl(u))}" target="_blank" rel="noopener noreferrer">${i + 2}</a>`).join(" ")}` : ""}</div></li>`;
+  // Aynı kaynak + aynı açıklama (ör. aynı Apple notu iOS/macOS/tvOS bültenlerinde) tek satırda, diğer linkler numaralı
+  const grouped = [];
+  const byKey = new Map();
+  for (const e of v.evidence) {
+    const k = `${e.source}|${e.confidence}|${e.detail || ""}`;
+    const g = e.detail && byKey.get(k);
+    if (g) g.more.push(e.url);
+    else { const x = { ...e, more: [] }; byKey.set(k, x); grouped.push(x); }
+  }
+  const hi = grouped.filter(e => e.confidence === "high"), lo = grouped.filter(e => e.confidence !== "high");
+  // Aktif sömürünün kaç bağımsız kuruma dayandığı (aynı kurumun kayıtları, ör. CISA KEV + SSVC, tek grup);
+  // tek gruba dayanıyorsa uyar, kaynak bir metin sınıflandırmasıysa (vendor/CERT metni) cümleyi kontrol ettir
+  const activeSrc = [...new Set(hi.filter(e => e.kind === "active").map(e => e.source))];
+  const groups = v.independent_groups || [];
+  const singleNote = v.e_level === 3 && groups.length === 1
+    ? `<div class="warnbox">Aktif sömürü kanıtı tek bir bağımsız kaynağa dayanıyor: <b>${esc(groups[0])}</b>${activeSrc.length > 1
+        ? ` (${activeSrc.map(x => esc(SRC[x] || x)).join(", ")} aynı kurumun kayıtları veya derlemeleri)` : ""}. Başka bir kurum henüz doğrulamadı.${
+        activeSrc.length === 1 && TEXT_SOURCES.has(activeSrc[0]) ? " Bu kanıt bülten metninin otomatik sınıflandırılmasına dayanır; aşağıdaki kaynak cümlesini kontrol edin." : ""}${
+        v.e3_basis ? ` <b>${esc(v.e3_basis)}</b> bir derleyicidir: kamuya açık sömürü raporlarını toplar ve CISA'dan daha geniş bir kriterle listeler. Atıf yaptığı kaynağı aşağıdaki bağlantıdan kontrol edin.` : ""}</div>`
+    : "";
+  const ctx = v.context || [];
+  const denials = ctx.filter(c => c.kind === "denial" || c.kind === "correction");
+  const conflictNote = v.conflict
+    ? `<div class="warnbox">⚖ <b>Çelişkili kanıt.</b> Aktif sömürü kanıtı varken resmî bir kaynak ${denials.some(c => c.kind === "correction")
+        ? "sömürü raporlarının yanlış olduğunu açıkladı" : "sonradan sömürüden haberdar olmadığını bildirdi"}:
+        <ul class="lst">${denials.map(c => `<li><span class="badge b-conflict">${esc(SRC[c.source] || c.source)}</span>
+          <a href="${esc(safeUrl(c.url))}" target="_blank" rel="noopener noreferrer">${esc(c.value)}</a>
+          <div class="sub">${c.kind === "correction" ? "düzeltme" : "yalanlama"} · ${esc(day(c.source_date || c.seen_at))}</div></li>`).join("")}</ul>
+        Seviye değişmedi; iki tarafın kaynağını karşılaştırın.</div>`
+    : "";
+  // Çelişki oluşturmayan eski beyanlar (sömürü başlamadan önceki "henüz sömürü yok")
+  const priorDenials = !v.conflict && denials.length
+    ? `<dt>Resmî beyan</dt><dd>${denials.map(c => `<div><a href="${esc(safeUrl(c.url))}" target="_blank" rel="noopener noreferrer">${esc(SRC[c.source] || c.source)}</a>: <span class="sub">${esc(c.value)} · ${esc(day(c.source_date || c.seen_at))}</span></div>`).join("")}</dd>`
+    : "";
+  const groupsRow = v.e_level === 3 && groups.length
+    ? `<dt>Bağımsız kaynak</dt><dd><b>${groups.length}</b> bağımsız kaynak grubu: ${groups.map(esc).join(", ")}
+        <div class="sub">Aynı kurumun kayıtları (ör. CISA KEV ve SSVC) tek grup; VulnCheck ve CIRCL gibi derlemeler başka grup yoksa sayılır.</div></dd>`
+    : "";
+  const cweRow = v.cwe
+    ? `<dt>Zafiyet türü</dt><dd><a href="https://cwe.mitre.org/data/definitions/${esc(v.cwe.slice(4))}.html" target="_blank" rel="noopener">${esc(v.cwe)}</a>${v.cwe_name ? ` · ${esc(v.cwe_name)}` : ""}${v.cwe_type_label ? ` <span class="badge">${esc(v.cwe_type_label)}</span>` : ""}</dd>`
+    : "";
+  const fixedRow = (v.fixed_versions || []).length
+    ? `<dt>Düzeltildiği sürüm</dt><dd>${v.fixed_versions.map(f => `<div>${esc([f.vendor, f.product].filter(x => x && x !== "n/a").join(" · ") || "–")}: <b>${f.versions.map(esc).join(", ")}</b></div>`).join("")}
+        <div class="sub">CVE kaydındaki sürüm aralıklarından (bu sürüm ve sonrası etkilenmiyor)</div></dd>`
+    : "";
+  const PATCH = { fixed: ["düzeltildi", "b-ok"], partial: ["kısmen düzeltildi", "b-warn"], pending: ["yama bekliyor", "b-warn"], not_affected: ["etkilenmiyor", ""], no_record: ["kayıt yok", "b-low"] };
+  const DISTRO = { redhat: "Red Hat", ubuntu: "Ubuntu", debian: "Debian" };
+  // Üç dağıtımda da kaydı olmayan (Linux dışı ürünler) CVE'lerde satır gösterilmez
+  const patches = ctx.filter(c => c.kind === "patch_status");
+  if (patches.every(c => (c.value || "").startsWith("no_record"))) patches.length = 0;
+  const patchRow = patches.length
+    ? `<dt>Linux yama durumu</dt><dd>${["redhat", "ubuntu", "debian"].map(d => patches.find(c => c.source === d)).filter(Boolean).map(c => {
+        const [st, extra] = (c.value || "").split(" · "), [label, cls] = PATCH[st] || [st, ""];
+        return `<a href="${esc(safeUrl(c.url))}" target="_blank" rel="noopener noreferrer">${DISTRO[c.source]}</a> <span class="badge ${cls}">${esc(label)}${extra ? " · " + esc(extra) : ""}</span>`;
+      }).join(" ")}<div class="sub">son kontrol: ${esc(day(patches.map(c => c.seen_at).sort().pop()))}</div></dd>`
+    : "";
+  const zdi = ctx.filter(c => c.kind === "zdi" || c.kind === "zdi_0day");
+  const zdiRow = zdi.length
+    ? `<dt>ZDI</dt><dd>${zdi.map(c => `<div>${c.kind === "zdi_0day" ? '<span class="badge b-warn" title="Üretici yama yayımlamadan açıklandı; sonradan yamalanmış olabilir">⏳ yamasız açıklandı</span> ' : ""}<a href="${esc(safeUrl(c.url))}" target="_blank" rel="noopener noreferrer">${esc(c.value)}</a> <span class="sub">· ${esc(day(c.source_date || c.seen_at))}</span></div>`).join("")}</dd>`
+    : "";
+  const workarounds = ctx.filter(c => c.kind === "workaround");
+  const workaroundSection = workarounds.length
+    ? `<h3>Geçici çözüm / azaltım</h3><ul class="lst">${workarounds.map(c => `<li><span class="badge">${esc(SRC[c.source] || DISTRO[c.source] || c.source)}</span>
+        ${esc(c.value)} <a href="${esc(safeUrl(c.url))}" target="_blank" rel="noopener noreferrer">kaynak ↗</a></li>`).join("")}</ul>
+        <div class="sub">Üreticinin yayımladığı geçici önlem; kalıcı çözüm yamadır.</div>`
+    : "";
+  const ev = hi.sort((a, b) => (KIND_ORDER[a.kind] ?? 2) - (KIND_ORDER[b.kind] ?? 2)
+      || srcRank(a.source) - srcRank(b.source)).map(evItem).join("")
+    + (lo.length ? `<li><details class="more"><summary>${fmt(lo.reduce((n, e) => n + 1 + e.more.length, 0))} düşük güvenli kanıt (haber, topluluk bildirimi · seviyeyi yükseltmez)</summary>
+        <ul class="lst">${lo.map(evItem).join("")}</ul></details></li>` : "");
+  const aff = v.affected.map(a => {
+    const vers = JSON.parse(a.versions || "[]").map(x =>
+      [x.version, x.lessThan && "< " + x.lessThan, x.lessThanOrEqual && "≤ " + x.lessThanOrEqual, x.status].filter(Boolean).join(" ")).join("; ");
+    return `<li>${esc(a.vendor)} · ${esc(a.product)}<div class="sub">${esc(vers)}</div></li>`;
+  }).join("");
+  const timeline = [
+    v.published && ["Yayınlandı", v.published, ""],
+    v.kev_date && ["KEV'e eklendi", v.kev_date, "up"],
+    ...denials.map(c => [`${c.kind === "correction" ? "Resmî düzeltme" : "Resmî beyan: sömürüden haberdar değil"} · ${SRC[c.source] || c.source}`,
+      c.source_date || c.seen_at, ""]),
+    ...v.events.map(e => {
+      const by = e.source ? ` · ${SRC[e.source] || e.source}` : "";
+      if (e.kind === "trend") return ["🔥 Gündeme girdi", e.at, "up"];
+      if (e.kind === "conflict") return [`⚖ Çelişki: resmî kaynak sömürüyü reddetti veya düzeltti${by}`, e.at, "down"];
+      if (e.kind === "drop") return [`Seviye düştü: E${e.old_level} → E${e.new_level}${by} (kanıt kaldırıldı veya güveni düşürüldü)`, e.at, "down"];
+      if (e.kind === "late") return [`Seviye E${e.old_level} → E${e.new_level}${by} (tetikleyen kanıt 30 günden eski tarihli; yeni bir gelişme olmadığı için bildirilmedi)`, e.at, "up"];
+      if (e.kind === "restore") return [`Seviye geri yükseldi: E${e.old_level} → E${e.new_level}${by} (son 14 günde zaten bildirildiği için tekrar bildirilmedi)`, e.at, "up"];
+      return [`Seviye E${e.old_level} → E${e.new_level}${by}`, e.at, "up"];
+    }),
+  ].filter(Boolean).sort((a, b) => a[1].localeCompare(b[1]));
+  dr.innerHTML = `<div class="dhead">
+      <span class="lvl l${v.e_level}">E${v.e_level}</span>
+      <div><h2 id="dcve">${esc(v.cve_id)}</h2><div class="sub">${esc(v.level_label)}</div></div>
+      <button class="close" id="close" title="Kapat (Esc)">✕</button>
+    </div>
+    <div class="dbody">
+      ${v.record_status === "rejected" ? `<div class="warnbox">⛔ Bu CVE, CVE Program tarafından geri çekildi (REJECTED).
+        Listede, sayılarda ve bildirimlerde gösterilmez; kanıtlar kaynaklardan geldiği gibi aşağıda duruyor.</div>` : ""}
+      ${v.record_status === "missing" ? `<div class="warnbox">👻 CVE Program'da bu ID için kayıt bulunamadı. Henüz yayınlanmamış (RESERVED)
+        ya da kaynaktaki hatalı bir ID olabilir; haftada bir yeniden kontrol edilir. Kanıtlar kaynaklardan geldiği gibi gösterilir.</div>` : ""}
+      ${v.title && v.record_status !== "rejected" ? `<p class="dtitle">${esc(v.title)}</p>` : ""}
+      ${v.description ? `<p class="desc">${esc(v.description)}</p>` : ""}
+      <div class="facts">
+        <div class="fact"><small>EPSS</small><b>${pct(v.epss)}</b><div class="sub">${v.epss_pct != null ? "yüzdelik " + pct(v.epss_pct) : "&nbsp;"}</div></div>
+        <div class="fact"><small>CVSS</small><b><span class="cvss ${sev(v.cvss)}">${v.cvss ?? "–"}</span></b></div>
+        <div class="fact"><small>KEV</small><b>${esc(v.kev_date ? day(v.kev_date) : "–")}</b>${v.kev_due ? `<div class="sub" title="CISA'nın federal kurumlara verdiği yama son tarihi">yama son tarihi ${esc(day(v.kev_due))} · ${dueIn(v) < 0 ? `${-dueIn(v)} gün geçti` : dueIn(v) === 0 ? "bugün son gün" : `${dueIn(v)} gün kaldı`}</div>` : ""}${v.ransomware ? '<div><span class="badge b-ransom">Ransomware</span></div>' : ""}</div>
+        <div class="fact"><small>Yayın</small><b>${esc(day(v.published).split(" ")[0])}</b></div>
+      </div>
+      <dl>
+        <dt>Ürün</dt><dd>${esc([v.vendor, v.product].filter(Boolean).join(" · ") || "–")}</dd>
+        <dt>Erişim</dt><dd>${v.exposure ? `${expoBadge(v.exposure)} <b>${EXPO[v.exposure].label}</b><div class="sub">${esc(v.exposure_reason || "")}</div>`
+          : '<span class="sub">İnternetten doğrudan sömürülebilir görünmüyor veya bilinmiyor (iç ağ, yerel, kullanıcı etkileşimi ya da yüksek yetki gerekir; CVSS vektörü yoksa bilinmez)</span>'}</dd>
+        <dt>CVSS vektörü</dt><dd class="mono sub">${esc(v.cvss_vector || "–")}</dd>
+        ${cweRow}${groupsRow}${priorDenials}${fixedRow}${patchRow}${zdiRow}
+        <dt>Exploit hızı</dt><dd>${speedText(v) || '<span class="sub">tarih bilgisi yok (ilk taramada gelen kanıtların gerçek tarihi bilinmeyebilir)</span>'}</dd>
+        <dt>SSVC</dt><dd>Exploitation: ${esc(v.ssvc_exploitation || "–")} · Automatable: ${esc(v.ssvc_automatable || "–")} · Impact: ${esc(v.ssvc_impact || "–")}</dd>
+      </dl>
+      ${conflictNote}${singleNote}
+      <h3>Neden exploitable? (kanıtlar) · <a href="/nasil.html?cve=${encodeURIComponent(v.cve_id)}#inceleyici" style="text-transform:none;letter-spacing:0">Bu karar nasıl verildi? →</a></h3><ul class="lst">${ev || "<li class='sub'>Kanıt yok</li>"}</ul>
+      ${workaroundSection}
+      ${pocSection(v)}
+      ${signalSection(v)}
+      <h3>Zaman çizelgesi</h3><ul class="timeline">${timeline.map(([t, d, c]) => `<li class="${c}">${esc(t)} <span class="sub">· ${esc(day(d))}</span></li>`).join("")}</ul>
+      <h3>Etkilenen ürünler</h3><ul class="lst">${aff || "<li class='sub'>–</li>"}</ul>
+      <h3>Bağlantılar</h3><div class="links">
+        <a href="https://www.cve.org/CVERecord?id=${esc(v.cve_id)}" target="_blank" rel="noopener">cve.org ↗</a>
+        <a href="https://nvd.nist.gov/vuln/detail/${esc(v.cve_id)}" target="_blank" rel="noopener">NVD ↗</a>
+        <a href="https://euvd.enisa.europa.eu/search?search=${esc(v.cve_id)}" target="_blank" rel="noopener">ENISA EUVD ↗</a>
+      </div>
+    </div>`;
+  document.getElementById("close").onclick = closeDetail;
+  document.getElementById("close").focus({ preventScroll: true });
+}
+function markRow(cve) {
+  document.querySelectorAll("#rows tr.sel").forEach(t => t.classList.remove("sel"));
+  if (cve) document.querySelector(`#rows tr[data-cve="${CSS.escape(cve)}"]`)?.classList.add("sel");
+}
+
+function pocSection(v) {
+  if (!v.poc_repos.length) return "";
+  const bad = v.poc_repos.filter(r => r.verdict === "supheli" || r.verdict === "kaldirilmis").length;
+  const items = v.poc_repos.map(r => {
+    const [label, cls] = VERDICT[r.verdict] || [r.verdict, ""];
+    return `<li><span class="badge ${cls}">${esc(label)}</span>
+      <a href="${esc(safeUrl(r.url))}" target="_blank" rel="noopener noreferrer">${esc(r.url.replace("https://github.com/", ""))}</a>
+      <span class="sub">${r.stars != null ? `★ ${fmt(r.stars)} · ` : ""}analiz: ${esc(day(r.analyzed_at))}</span>
+      ${r.reasons.length ? `<ul class="reasons">${r.reasons.map(x => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}
+      ${r.error ? `<div class="sub">Analiz hatası: ${esc(r.error)}</div>` : ""}</li>`;
+  }).join("");
+  return `<h3>PoC depoları · güven analizi</h3>
+    ${bad ? `<div class="warnbox">⚠ ${bad} depo şüpheli veya kaldırılmış. Bu depolara dayanan kanıtlar seviyeyi yükseltmez.
+      Sahte PoC'ler arka kapı veya bilgi çalan zararlı içerebilir: kodu incelemeden ve izole bir ortam dışında çalıştırmayın.</div>` : ""}
+    <ul class="lst">${items}</ul>
+    <div class="sub">Analiz edilmemiş PoC depoları kuyrukta (GitHub API limitine bağlı).</div>`;
+}
+
+function signalSection(v) {
+  const c = v.sightings.counts;
+  if (!Object.keys(c).length && !v.seen_7d) return "";
+  const recent = v.sightings.recent_seen.map(r =>
+    `<li><a href="${esc(safeUrl(r.source))}" target="_blank" rel="noopener noreferrer">${esc(new URL(r.source).hostname)}</a>
+     <span class="sub">${esc(day(r.ts))}</span></li>`).join("");
+  return `<h3>Topluluk sinyalleri (CIRCL)</h3>
+    <dl>
+      <dt>Sosyal medya</dt><dd>24 saat: ${fmt(v.seen_24h)} · 7 gün: ${fmt(v.seen_7d)} · son 90 gün: ${fmt(c.seen || 0)}
+        ${v.trending_at ? ` · <span class="badge b-trend">🔥 gündeme girdi ${esc(day(v.trending_at))}</span>` : ""}</dd>
+      <dt>Sömürü bildirimi</dt><dd>${fmt(c.exploited || 0)}</dd>
+      <dt>PoC bildirimi</dt><dd>${fmt(c["published-proof-of-concept"] || 0)}</dd>
+    </dl>
+    ${recent ? `<div class="sub" style="margin-top:10px">Son bahsetmeler</div><ul class="lst">${recent}</ul>` : ""}`;
+}
+
+function closeDetail() {
+  const dr = document.getElementById("drawer");
+  if (!dr.classList.contains("open")) return;
+  dr.classList.remove("open");
+  dr.setAttribute("aria-hidden", "true");
+  dr.inert = true;
+  setBackgroundInert(false);
+  if (detailOpener?.isConnected) detailOpener.focus({ preventScroll: true });
+  detailOpener = null;
+  document.getElementById("backdrop").classList.remove("show");
+  markRow(null);
+}
+
+let timer;
+document.getElementById("q").addEventListener("input", e => {
+  clearTimeout(timer);
+  timer = setTimeout(() => patch({ q: e.target.value.trim() }), 300);
+});
+let vtimer;
+document.getElementById("vendor").addEventListener("input", e => {
+  clearTimeout(vtimer);
+  const v = e.target.value.trim();
+  vtimer = setTimeout(async () => {
+    const list = await getJSON("/api/facets/vendors?q=" + encodeURIComponent(v)).catch(() => []);
+    document.getElementById("vendorList").innerHTML = list.map(x => `<option value="${esc(x.vendor)}">${fmt(x.count)} kayıt</option>`).join("");
+    // Listeden tam eşleşme seçildiyse veya alan temizlendiyse filtrele
+    if (!v || list.some(x => x.vendor.toLowerCase() === v.toLowerCase())) patch({ vendor: v });
+  }, 250);
+});
+document.getElementById("vendor").addEventListener("change", e => patch({ vendor: e.target.value.trim() }));
+for (const k of ["date_field", "days", "kev", "poc", "kev_due", "fast", "exposure", "cwe_type", "sort"]) {
+  document.getElementById(k).addEventListener("change", e => patch({ [k]: e.target.value }));
+}
+for (const k of BOOL_KEYS) {
+  document.getElementById(k).addEventListener("change", e => patch({ [k]: e.target.checked }));
+}
+document.getElementById("levelChips").addEventListener("click", e => {
+  const b = e.target.closest("button[data-level]");
+  if (!b) return;
+  const l = +b.dataset.level;
+  // Alt+tık: yalnızca bu seviye
+  const levels = e.altKey ? [l] : state.levels.includes(l) ? state.levels.filter(x => x !== l) : [...state.levels, l];
+  if (!levels.length) { toast("En az bir seviye seçili olmalı"); return; }
+  patch({ levels });
+});
+document.getElementById("srcBoxes").addEventListener("change", () => {
+  patch({ sources: [...document.querySelectorAll("#srcBoxes input:checked")].map(c => c.value) });
+});
+document.getElementById("presets").addEventListener("click", e => {
+  const b = e.target.closest("button[data-preset]");
+  if (b) applyState(presetState(b.dataset.preset));
+});
+document.getElementById("activebar").addEventListener("click", e => {
+  const c = e.target.closest("[data-clear]"), r = e.target.closest("[data-reset]"), s = e.target.closest("[data-showlevels]");
+  if (r) return applyState(structuredClone(DEFAULT_STATE));
+  if (s) return patch({ levels: [...state.levels, ...s.dataset.showlevels.split(",").map(Number)] });
+  if (!c) return;
+  const key = c.dataset.clear;
+  patch(key === "days" ? { days: "", date_field: "change" } : { [key]: structuredClone(DEFAULT_STATE[key]) });
+});
+document.getElementById("stats").addEventListener("click", e => {
+  const card = e.target.closest("[data-act]");
+  if (!card) return;
+  const act = CARD_ACTIONS[card.dataset.act];
+  applyState(typeof act === "string" ? presetState(act) : { ...structuredClone(DEFAULT_STATE), ...structuredClone(act) });
+  document.getElementById("filtercard").scrollIntoView({ behavior: "smooth", block: "start" });
+});
+// Açılır panellerin dışına tıklanınca kapat
+document.addEventListener("click", e => {
+  document.querySelectorAll("details.dd[open]").forEach(d => { if (!d.contains(e.target)) d.open = false; });
+});
+document.getElementById("prev").onclick = () => { offset = Math.max(0, offset - PAGE); loadList(); };
+document.getElementById("next").onclick = () => { offset += PAGE; loadList(); };
+document.getElementById("backdrop").onclick = closeDetail;
+document.getElementById("rows").addEventListener("click", e => {
+  if (e.target.closest("[data-reset]")) return applyState(structuredClone(DEFAULT_STATE));
+  const tr = e.target.closest("tr[data-cve]");
+  if (!tr) return;
+  const a = e.target.closest("a.cvelink");
+  // Ctrl/⌘/orta tıklama bağlantıyı yeni sekmede açar; normal tıklama (veya Enter) çekmeceyi açar
+  if (a && (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0)) return;
+  e.preventDefault();
+  if (!a) tr.querySelector("a.cvelink")?.focus({ preventScroll: true });
+  openDetail(tr.dataset.cve);
+});
+document.addEventListener("keydown", e => { if (e.key === "Escape") closeDetail(); });
+
+function toast(msg) {
+  const t = document.getElementById("toast");
+  t.textContent = msg;
+  t.style.display = "block";
+  clearTimeout(t._h);
+  t._h = setTimeout(() => (t.style.display = "none"), 4000);
+}
+const time = s => s ? new Date(s).toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" }) : "–";
+const ago = s => {
+  if (!s) return "hiç";
+  const m = Math.round((Date.now() - new Date(s)) / 60000);
+  return m < 1 ? "az önce" : m < 60 ? `${m} dk önce` : m < 1440 ? `${Math.round(m / 60)} sa önce` : `${Math.round(m / 1440)} gün önce`;
+};
+
+// ---- Kaynaklar ----
+async function loadSources() {
+  let list;
+  try { list = await getJSON("/api/sources"); } catch { return; }
+  const boxes = document.getElementById("srcBoxes");
+  if (!boxes.children.length) {
+    boxes.innerHTML = [...list, { source: "cisa_ssvc", label: "CISA SSVC (Vulnrichment)" },
+                       { source: "shadowserver", label: "Shadowserver honeypot" },
+                       { source: "cna_exploits", label: "CNA exploit beyanı (CVE kaydı)" }]
+      .filter(s => !["epss", "cvelist", "poc_trust", "nvd"].includes(s.source))
+      .map(s => {
+        SOURCE_LABEL[s.source] = s.label;
+        return `<label><input type="checkbox" value="${esc(s.source)}"> <span>${esc(s.label)}</span>
+          ${s.confidence === "low" ? '<span class="badge b-low">haber</span>' : ""}
+          ${s.status === "disabled" ? '<span class="badge b-low">kapalı</span>' : ""}</label>`;
+      }).join("");
+    syncControls();
+  }
+  const errs = list.filter(s => s.status === "error" || s.status === "warn" || s.stale_hours).length;
+  const badge = document.getElementById("srcBadge");
+  badge.textContent = errs ? `${errs} sorun` : `${list.filter(s => s.status === "ok").length}/${list.length}`;
+  badge.classList.toggle("bad", errs > 0);
+  document.getElementById("srcRows").innerHTML = list.map(s => `<tr>
+    <td>${esc(s.label)}${s.confidence === "low" ? ' <span class="badge b-low">düşük güven</span>' : ""}</td>
+    <td class="st-${esc(s.status || "")}">${esc({ ok: "çalışıyor", warn: "uyarı", error: "hata", disabled: "kapalı" }[s.status] || "bekliyor")}${s.stale_hours ? ` <span class="badge b-warn" title="Son başarılı çalışma ${esc(String(Math.round(s.stale_hours)))} saat önce (periyodunun 3 katından eski)">bayat · ${esc(String(Math.round(s.stale_hours)))} sa</span>` : ""}</td>
+    <td>${esc(day(s.last_run))} <span class="sub">(${esc(ago(s.last_run))})</span></td>
+    <td>${s.interval_minutes} dk</td>
+    <td class="num" title="Son turda işlenen kayıt: ${s.count != null ? fmt(s.count) : "–"}">${fmt(s.evidence_total)}</td>
+    <td class="sub">${esc(s.message || "")}</td></tr>`).join("");
+}
+
+// ---- Tarama ve bağlantı durumu ----
+// Sunucuya ulaşılamazsa üstte uyarı bandı gösterilir ve yoklama aralığı uzar (10 sn → en fazla 2 dk);
+// bağlantı geri gelince her şey yenilenir. Sağlık kontrolü 503 dönerse durum etiketi kırmızı olur.
+let lastFinished = null, netFails = 0, pollTimer = null;
+function setNet(ok) {
+  const bar = document.getElementById("netbar");
+  if (ok) {
+    if (netFails) { bar.hidden = true; loadStats(); loadList(); loadSources(); toast("Sunucu bağlantısı geri geldi"); }
+    netFails = 0;
+  } else {
+    netFails++;
+    bar.textContent = `⚠ Sunucuya ulaşılamıyor (yeniden başlatılıyor olabilir). ${Math.round(nextPollMs() / 1000)} sn sonra yeniden denenecek; liste son alınan haliyle gösteriliyor.`;
+    bar.hidden = false;
+  }
+}
+const nextPollMs = () => Math.min(120000, 10000 * 2 ** Math.max(0, netFails - 1));
+async function pollScan() {
+  clearTimeout(pollTimer);
+  let s, h = null;
+  try {
+    s = await getJSON("/api/scan");
+    h = await fetch("/api/health").then(r => r.json()).catch(() => null);
+    setNet(true);
+  } catch {
+    setNet(false);
+    pollTimer = setTimeout(pollScan, nextPollMs());
+    return;
+  }
+  const el = document.getElementById("scanStatus"), btn = document.getElementById("scanBtn");
+  if (h && !h.ok) {
+    el.className = "bad";
+    el.innerHTML = `<span>Tarama sorunu: ${esc(h.problems.join("; "))}</span>`;
+    el.title = "Son başarılı tarama: " + day(h.last_finished);
+  } else if (s.running) {
+    el.className = "busy";
+    el.innerHTML = `<span>Taranıyor (${esc(s.trigger)}): ${esc(s.current || "…")}</span>`;
+    el.title = "";
+  } else {
+    el.className = "";
+    el.innerHTML = `<span>Son tarama ${esc(time(s.last_finished))}${s.next_at ? ` · sonraki ${esc(time(s.next_at))}` : ""}</span>`;
+    el.title = `Otomatik tarama her ${Math.round(s.interval_seconds / 60)} dakikada bir`
+      + (s.last_error ? ` · son hata: ${s.last_error}` : "");
+  }
+  btn.disabled = !!s.running;
+  if (s.last_finished && s.last_finished !== lastFinished && !s.from_db) {
+    const first = lastFinished === null;
+    lastFinished = s.last_finished;
+    if (!first) {
+      loadStats(); loadList(); loadSources();
+      const ev = (s.results || []).reduce((a, r) => a + (r.events || 0), 0);
+      toast(ev ? `Tarama bitti: ${ev} yeni seviye yükselmesi` : "Tarama bitti: yeni seviye yükselmesi yok");
+    }
+  }
+  pollTimer = setTimeout(pollScan, nextPollMs());
+}
+document.getElementById("scanBtn").onclick = async () => {
+  const r = await fetch("/api/scan", { method: "POST" });
+  if (r.status === 409) toast("Tarama zaten sürüyor");
+  else if (!r.ok) toast("Tarama başlatılamadı: " + r.status);
+  else toast("Tarama başlatıldı");
+  setTimeout(pollScan, 500);
+};
+
+// ---- API anahtarları ----
+const SRC_TXT = { ui: "arayüzden girildi", env: "ortam değişkeninden", default: "varsayılan" };
+async function loadKeys() {
+  const box = document.getElementById("keyRows"), st = document.getElementById("keysState");
+  let list;
+  try { list = await getJSON("/api/settings"); }
+  catch (e) {
+    st.textContent = String(e.message).startsWith("403") ? "yalnızca localhost'tan yönetilebilir" : "alınamadı";
+    box.innerHTML = "";
+    return;
+  }
+  const set = list.filter(k => k.is_set).length;
+  st.textContent = `${set}/${list.length} tanımlı`;
+  document.getElementById("keysBadge").textContent = `${set}/${list.length}`;
+  box.innerHTML = list.map(k => `
+    <div class="keyrow" data-key="${esc(k.key)}">
+      <div><b>${esc(k.label)}</b><div class="sub">${esc(k.key)}</div>
+        <div>${k.is_set ? `<span class="badge b-ok">tanımlı · ${esc(SRC_TXT[k.source])}</span>`
+              : k.source === "default" ? `<span class="badge">${esc(SRC_TXT.default)}</span>` : '<span class="badge b-low">tanımlı değil</span>'}</div></div>
+      <div>
+        <div class="ctl">
+          <input type="${k.secret ? "password" : "text"}" autocomplete="off" spellcheck="false"
+            placeholder="${esc(k.masked ? "Mevcut: " + k.masked : "Değer girin")}">
+          ${k.secret ? '<button data-act="show" title="Göster/gizle">👁</button>' : ""}
+          <button data-act="test">Test et</button>
+          <button data-act="save" class="primary">Kaydet</button>
+          ${k.source === "ui" ? '<button data-act="del">Sil</button>' : ""}
+        </div>
+        <div class="sub">${esc(k.help)} ${k.url ? `<a href="${esc(safeUrl(k.url))}" target="_blank" rel="noopener noreferrer">Anahtar al ↗</a>` : ""}
+          ${k.updated_at ? ` · son güncelleme ${esc(day(k.updated_at))}` : ""}</div>
+        <div class="keymsg"></div>
+      </div>
+    </div>`).join("");
+}
+document.getElementById("keyRows").addEventListener("click", async e => {
+  const btn = e.target.closest("button[data-act]");
+  if (!btn) return;
+  const row = btn.closest(".keyrow"), key = row.dataset.key, input = row.querySelector("input");
+  const msg = row.querySelector(".keymsg");
+  const say = (t, ok) => { msg.textContent = t; msg.className = "keymsg " + (ok ? "ok" : "bad"); };
+  const call = async (method, path, body) => {
+    const r = await fetch(path, { method, headers: { "Content-Type": "application/json" },
+      body: body ? JSON.stringify(body) : undefined });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.detail || r.status);
+    return j;
+  };
+  try {
+    if (btn.dataset.act === "show") { input.type = input.type === "password" ? "text" : "password"; return; }
+    btn.disabled = true;
+    if (btn.dataset.act === "test") {
+      say("Deneniyor…", true);
+      const r = await call("POST", `/api/settings/${key}/test`, { value: input.value || null });
+      say(r.message, r.ok);
+    } else if (btn.dataset.act === "save") {
+      if (!input.value.trim()) { say("Önce bir değer girin", false); return; }
+      await call("PUT", `/api/settings/${key}`, { value: input.value });
+      input.value = "";
+      await loadKeys();
+      toast("Kaydedildi. Bir sonraki taramada kullanılacak (⟳ Şimdi tara ile hemen deneyebilirsiniz)");
+      loadSources();
+    } else if (btn.dataset.act === "del") {
+      if (!confirm("Bu anahtar silinsin mi?")) return;
+      await call("DELETE", `/api/settings/${key}`);
+      await loadKeys();
+      toast("Anahtar silindi");
+    }
+  } catch (err) { say("Hata: " + err.message, false); }
+  finally { btn.disabled = false; }
+});
+// Üst bardaki butonlar ayar panellerini açar; aynı anda tek panel açık
+document.querySelectorAll("[data-panel]").forEach(btn => btn.addEventListener("click", () => {
+  const target = document.getElementById(btn.dataset.panel), open = !target.open;
+  document.querySelectorAll("details.panel").forEach(p => (p.open = false));
+  target.open = open;
+  if (open) window.scrollTo({ top: 0, behavior: "smooth" });
+}));
+document.querySelectorAll("details.panel").forEach(p => p.addEventListener("toggle", () => {
+  document.querySelector(`[data-panel="${p.id}"]`)?.classList.toggle("on", p.open);
+}));
+const setHdr = () => document.documentElement.style.setProperty("--hdr", document.getElementById("top").offsetHeight + "px");
+setHdr();
+addEventListener("resize", setHdr);
+
+// ---- Web Push ----
+const pushSupported = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+function b64ToBytes(b64) {
+  const pad = "=".repeat((4 - (b64.length % 4)) % 4);
+  const raw = atob((b64 + pad).replace(/-/g, "+").replace(/_/g, "/"));
+  return Uint8Array.from(raw, c => c.charCodeAt(0));
+}
+async function currentSub() {
+  if (!pushSupported) return null;
+  const reg = await navigator.serviceWorker.ready;
+  return reg.pushManager.getSubscription();
+}
+async function renderPush() {
+  const st = document.getElementById("pushState"), bell = document.getElementById("pushBtn");
+  const en = document.getElementById("pushEnable"), te = document.getElementById("pushTest"), di = document.getElementById("pushDisable");
+  if (!pushSupported) {
+    st.textContent = window.isSecureContext ? "bu tarayıcı desteklemiyor" : "HTTPS veya localhost gerekli";
+    en.disabled = te.disabled = di.disabled = true;
+    return;
+  }
+  const sub = await currentSub();
+  const lvl = localStorage.getItem("pushLevel") || "3";
+  const trendOn = localStorage.getItem("pushTrend") === "1";
+  document.getElementById("pushTrend").checked = trendOn;
+  document.getElementById("pushLevel").value = lvl;
+  if (Notification.permission === "denied") st.textContent = "tarayıcı izni reddedilmiş (site ayarlarından açın)";
+  else st.textContent = sub ? `açık (E${lvl} ve üstü${trendOn ? " + gündem" : ""})` : "kapalı";
+  const bellText = sub ? "Bildirimler açık" : "Bildirimler kapalı";
+  bell.innerHTML = `${sub ? "🔔" : "🔕"} <span class="lbl">${bellText}</span>`;
+  bell.setAttribute("aria-label", bellText);
+  bell.classList.toggle("on", !!sub || document.getElementById("pushPanel").open);
+  en.textContent = sub ? "Eşiği kaydet" : "Bildirimleri aç";
+  te.disabled = di.disabled = !sub;
+}
+async function enablePush() {
+  try {
+    if (await Notification.requestPermission() !== "granted") { toast("Bildirim izni verilmedi"); return renderPush(); }
+    const reg = await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) {
+      const { publicKey } = await getJSON("/api/push/key");
+      sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(publicKey) });
+    }
+    const min_level = Number(document.getElementById("pushLevel").value);
+    const r = await fetch("/api/push/subscribe", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ subscription: sub.toJSON(), min_level,
+                             notify_trending: document.getElementById("pushTrend").checked }) });
+    if (!r.ok) throw new Error("sunucu " + r.status);
+    localStorage.setItem("pushLevel", String(min_level));
+    localStorage.setItem("pushTrend", document.getElementById("pushTrend").checked ? "1" : "0");
+    toast("Bildirimler açıldı");
+  } catch (e) { toast("Bildirim açılamadı: " + e.message); }
+  renderPush();
+}
+async function testPush() {
+  const sub = await currentSub();
+  if (!sub) return;
+  const r = await fetch("/api/push/test", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ endpoint: sub.endpoint }) });
+  toast(r.ok ? "Test bildirimi gönderildi" : "Test başarısız: " + (await r.text()));
+}
+async function disablePush() {
+  const sub = await currentSub();
+  if (sub) {
+    await fetch("/api/push/unsubscribe", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ endpoint: sub.endpoint }) });
+    await sub.unsubscribe();
+  }
+  toast("Bildirimler kapatıldı");
+  renderPush();
+}
+document.getElementById("pushEnable").onclick = enablePush;
+document.getElementById("pushTest").onclick = testPush;
+document.getElementById("pushDisable").onclick = disablePush;
+if (pushSupported) navigator.serviceWorker.register("/sw.js").then(renderPush, e => toast("Service worker hatası: " + e.message));
+else renderPush();
+
+// ---- URL parametreleri (bildirime tıklayınca) ----
+const qp = new URLSearchParams(location.search);
+renderPresets();
+{
+  // Öncelik: URL (paylaşılan link / bildirim) > son kullanılan görünüm > varsayılan
+  const urlHasFilters = [...qp.keys()].some(k => k !== "cve");
+  let initial = urlHasFilters ? paramsToState(qp) : null;
+  if (!initial) {
+    try { initial = JSON.parse(localStorage.getItem("heimdalFilters") || "null"); } catch { initial = null; }
+  }
+  applyState(initial || DEFAULT_STATE, { push: urlHasFilters || !!initial });
+}
+if (qp.get("cve")) openDetail(qp.get("cve")).catch(() => toast("CVE bulunamadı"));
+
+loadStats();
+loadSources();
+getJSON("/api/config").then(cfg => {
+  // Herkese açık kurulumda anahtar yönetimi ve elle tarama sunucuda kapalıdır; butonlar gösterilmez.
+  document.getElementById("scanBtn").hidden = !cfg.manual_scan;
+  document.getElementById("keysBtn").hidden = !cfg.settings;
+  if (cfg.settings) loadKeys();
+}).catch(() => {});
+pollScan();

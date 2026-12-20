@@ -132,6 +132,7 @@ class Scanner:
                     raise RuntimeError("tüm kaynaklar hata verdi: " + (ran[0].get("error") or "")[:200])
                 self.consecutive_failures = 0
                 self._maybe_backup()
+                self._maybe_maintain()
             except Exception as e:  # iş parçacığı asla ölmesin (ör. veritabanı kilitli, disk dolu)
                 log.exception("tarama turu başarısız")
                 self.consecutive_failures += 1
@@ -151,6 +152,17 @@ class Scanner:
         except Exception as e:
             log.exception("yedek alınamadı")
             self.backup_error = f"{type(e).__name__}: {e}"[:300]
+
+    def _maybe_maintain(self):
+        """Günlük veritabanı bakımı (core/maintenance.py); hatası taramayı durdurmaz."""
+        from core import maintenance
+        conn = db.connect()
+        try:
+            maintenance.run_if_due(conn)
+        except Exception:
+            log.exception("veritabanı bakımı yapılamadı")
+        finally:
+            conn.close()
 
     def _watchdog(self, exit_fn=os._exit, check_every: float = 60):
         """Bir tarama WATCHDOG_SECONDS'u aşarsa süreci kapatır; Railway (ON_FAILURE) yeniden başlatır.

@@ -316,11 +316,12 @@ def test_security_headers_and_csp_hashes(monkeypatch, tmp_path):
     c = TestClient(appmod.app)
     r = c.get("/")
     csp = r.headers["Content-Security-Policy"]
-    assert "frame-ancestors 'none'" in csp and "object-src 'none'" in csp and "'unsafe-inline'" not in csp.split("script-src")[1].split(";")[0]
-    body = (appmod.WEB / "index.html").read_text("utf-8")
-    script = re.search(r"<script>(.*?)</script>", body, re.S).group(1)
-    digest = base64.b64encode(hashlib.sha256(script.encode()).digest()).decode()
-    assert f"'sha256-{digest}'" in csp
+    assert "frame-ancestors 'none'" in csp and "object-src 'none'" in csp
+    assert csp.split("script-src")[1].split(";")[0].strip() == "'self'"          # hash yok, satır içi yok
+    # Satır içi script CSP'ye takılır: JS her zaman ayrı dosyada (web/*.js) olmalı
+    for page in appmod.WEB.glob("*.html"):
+        assert not re.search(r"<script(?![^>]*\bsrc=)[^>]*>", page.read_text("utf-8")), page.name
+    assert r.headers["Cache-Control"] == "no-cache" and c.get("/index.js").headers["Cache-Control"] == "no-cache"
     assert r.headers["X-Content-Type-Options"] == "nosniff" and r.headers["Referrer-Policy"] == "same-origin"
     api = c.get("/api/config")
     assert api.headers["X-Content-Type-Options"] == "nosniff" and "Content-Security-Policy" not in api.headers

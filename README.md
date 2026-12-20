@@ -108,10 +108,17 @@ Railway'de: `railway ssh` ile `ls /data/backups` çalıştırıp yedeği seç. S
 (geri yükleme sunucu açılmadan önce çalışır), açıldıktan sonra komutu eski haline getir. Yedekler aynı volume'de durur;
 volume'ün kendisine karşı korunmak için ara sıra bir yedeği bilgisayarına indir.
 
+Günlük bakım (`core/maintenance.py`, yedekten sonra): `PRAGMA optimize`, WAL dosyasının kesilmesi, 60 günden eski yama-durumu
+işaretlerinin budanması; boş sayfalar dosyanın %15'ini aşarsa ve diskte yer varsa haftada en fazla bir `VACUUM`.
+`/api/health` → `disk` veri klasörünün boş alanını ve veritabanı/WAL boyutunu gösterir; boş alan %10'un veya 1 GB'ın
+altına inerse uyarı verir (Telegram durum mesajında da görünür).
+
 ## İstatistik
 
 `/istatistik.html` (üst bardaki "📊 İstatistik"): günlük seviye yükselmeleri, KEV eklemeleri, en çok aktif sömürülen
-vendor'lar (tıklayınca radarda açılır), kaynak katkısı (hangi kaynak kaç E3'ü tek başına kanıtlıyor) ve exploit hızı dağılımı.
+vendor'lar (tıklayınca radarda açılır), kaynak katkısı (hangi kaynak kaç E3'ü tek başına kanıtlıyor), exploit hızı dağılımı ve
+**CISA KEV'den önce**: dönemde KEV'e eklenenlerden kaçında CISA dışı bir kaynağın aktif sömürü kanıtının KEV'den önce
+tarihli olduğu (medyan gün farkı, ilk kanıtı veren kaynak; EUVD KEV'i aktardığı için sayılmaz; tarih kaynağın kendi tarihidir).
 Her grafiğin altında tablo görünümü vardır.
 
 ## Exploit hızı ve KEV yama son tarihi
@@ -227,10 +234,14 @@ dosyasındadır; silinirse mevcut abonelikler geçersizleşir. Abonelik yalnızc
 - `core/textclass.py` vendor/haber metninden exploitation sınıflandırması (olumsuz cümleleri ayıklar; resmî yalanlama/düzeltme ve haber belirsizliği).
 - `core/provenance.py` bağımsız kaynak grupları; `collectors/rapid7.py`, `collectors/zdi.py`, `collectors/patchstatus.py` yeni kaynaklar.
 - `core/scanner.py` 5 dakikalık tarama motoru, `core/notifier.py` Web Push.
-- `core/backup.py` günlük yedek; `api/guard.py` hız sınırı ve önbellek.
-- `api/app.py` FastAPI: `/api/stats`, `/api/stats/series`, `/api/health`, `/api/vulns`, `/api/vulns/{cve}`, `/api/events`, `/api/sources`,
-  `GET/POST /api/scan`, `/api/push/{key,subscribe,unsubscribe,test}`.
-- `web/index.html` arayüz, `web/istatistik.html` grafikler, `web/nasil.html` açıklama, `web/sw.js` push service worker.
+- `core/backup.py` günlük yedek, `core/maintenance.py` günlük bakım ve disk durumu; `api/guard.py` hız sınırı ve önbellek.
+- `api/app.py` FastAPI uygulamasını kurar (middleware, güvenlik başlıkları, router'lar, statik dosyalar). Uç noktalar `api/routes/`:
+  `stats.py` (`/api/config`, `/api/stats`, `/api/stats/series`), `vulns.py` (`/api/vulns`, `/api/vulns/{cve}`, `/api/facets/vendors`,
+  `/api/events`), `system.py` (`/api/sources`, `GET /api/scan`, `/api/health`), `push.py` (`/api/push/*`),
+  `admin.py` (yalnızca yerelde: `/api/settings/*`, `POST /api/scan`).
+- `web/index.html` arayüz, `web/istatistik.html` grafikler, `web/nasil.html` açıklama; her sayfanın JS/CSS'i aynı adlı
+  `.js`/`.css` dosyasında (CSP satır içi script'e izin vermez). `web/sw.js` push service worker.
+- `.github/workflows/tests.yml` her push'ta pytest ve JS testlerini çalıştırır.
 
 ## Yol haritası
 

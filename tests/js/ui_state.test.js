@@ -1,7 +1,7 @@
 const fs = require("fs");
 const assert = require("assert");
 const esc = x => x;
-const T = new Function("esc", "structuredClone", (() => { const h = fs.readFileSync(__dirname + "/../../web/index.html", "utf8"); return h.slice(h.indexOf("// ---- Filtre durumu ----"), h.indexOf("function syncControls()")); })()
+const T = new Function("esc", "structuredClone", (() => { const h = fs.readFileSync(__dirname + "/../../web/index.js", "utf8"); return h.slice(h.indexOf("// ---- Filtre durumu ----"), h.indexOf("function syncControls()")); })()
   + "; return { DEFAULT_STATE, PRESETS, presetState, stateToParams, paramsToState, norm, sameState };")(esc, structuredClone);
 const { DEFAULT_STATE, PRESETS, presetState, stateToParams, paramsToState, norm, sameState } = T;
 let state;

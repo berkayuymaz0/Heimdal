@@ -80,11 +80,13 @@ def test_require_local(kw, ok):
         assert e.value.status_code == 403
 
 
-def test_manual_scan_requires_local():
+def test_manual_scan_requires_local(monkeypatch):
+    import importlib
     from fastapi.testclient import TestClient
     import api.app as appmod
-    if not any(getattr(r, "path", None) == "/api/scan" and "POST" in r.methods for r in appmod.app.routes):
-        pytest.skip("herkese açık mod")
+    monkeypatch.setenv("HEIMDAL_PUBLIC", "0")
+    monkeypatch.setenv("HEIMDAL_SCANNER", "0")
+    appmod = importlib.reload(appmod)
     assert TestClient(appmod.app).post("/api/scan").status_code == 403   # TestClient istemcisi loopback değil
 
 

@@ -1,0 +1,187 @@
+"""Zafiyet listesi ve detayı: /api/vulns, /api/vulns/{cve_id}, /api/facets/vendors, /api/events."""
+import json
+import re
+
+from fastapi import APIRouter, HTTPException, Query, Request
+
+from core import db, exposure, poctrust
+from core.exploitability import CONFLICT_SQL, LEVEL_LABEL
+from core.provenance import cve_groups
+
+from .. import filters
+from . import iso_since
+
+router = APIRouter()
+
+
+def _evidence(s: str | None) -> tuple[dict[str, int], dict[str, str]]:
+    """'kaynak:sayı:3active,…' -> ({kaynak: sayı}, {kaynak: tür}); tür active | weaponized | poc | low."""
+    counts, kinds = {}, {}
+    for p in (s or "").split(","):
+        if p.count(":") >= 2:
+            src, n, k = p.rsplit(":", 2)
+            counts[src], kinds[src] = int(n), k[1:]
+    return counts, kinds
+
+
+def _pairs(s: str | None) -> dict[str, int]:
+    return {k: int(n) for k, n in (p.rsplit(":", 1) for p in (s or "").split(",") if p)}
+
+
+@router.get("/api/vulns")
+def vulns(request: Request, limit: int = Query(50, ge=1, le=500), offset: int = Query(0, ge=0)):
+    """Filtreler için bkz. api/filters.py. Yanıtta seviye facet'leri ve uygulanan filtre özeti de döner."""
+    try:
+        f = filters.parse(dict(request.query_params))
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    where, args, applied = filters.build(f)
+    w = " AND ".join(where)
+    fw, fargs, _ = filters.build(f, include_levels=False)
+    conn = db.connect()
+    total = conn.execute(f"SELECT COUNT(*) FROM vulns v WHERE {w}", args).fetchone()[0]
+    facets = {str(k): 0 for k in range(4)}
+    facets.update({str(r[0]): r[1] for r in conn.execute(
+        f"SELECT v.e_level, COUNT(*) FROM vulns v WHERE {' AND '.join(fw)} GROUP BY v.e_level", fargs)})
+    rows = conn.execute(
+        f"""SELECT v.cve_id, v.title, v.vendor, v.product, v.cvss, v.cvss_vector, v.epss, v.epss_pct, v.published,
+                   v.e_level, v.e_changed_at, v.kev_date, v.ransomware, v.ssvc_exploitation, v.ssvc_automatable,
+                   v.seen_24h, v.seen_7d, v.trending_at, v.record_status, v.kev_due, v.first_poc_at, v.first_weapon_at, v.first_active_at,
+                   {filters.LAST_CHANGE} AS last_change, {exposure.EXPOSURE_SQL} AS exposure,
+                   v.cwe, v.e3_groups, v.e3_basis, {CONFLICT_SQL} AS conflict,
+                   EXISTS (SELECT 1 FROM context c WHERE c.cve_id = v.cve_id AND c.kind = 'zdi_0day') AS zdi_0day,
+                   (SELECT GROUP_CONCAT(source || ':' || n || ':' || k) FROM
+                       (SELECT source, COUNT(*) n,
+                               -- Rozet rengi: kaynağın bu CVE'deki en güçlü yüksek güvenli kanıt türü; yalnız düşük güvenliyse 'low'
+                               COALESCE(MAX(CASE WHEN confidence = 'high' THEN
+                                   CASE kind WHEN 'active' THEN '3active' WHEN 'weaponized' THEN '2weaponized'
+                                             ELSE '1poc' END END), '0low') k
+                        FROM evidence e WHERE e.cve_id = v.cve_id GROUP BY source)) AS ev,
+                   (SELECT GROUP_CONCAT(verdict || ':' || n) FROM
+                       (SELECT verdict, COUNT(*) n FROM poc_repos p WHERE p.cve_id = v.cve_id GROUP BY verdict)) AS pt
+            FROM vulns v WHERE {w} ORDER BY {filters.SORTS[f.sort]} LIMIT ? OFFSET ?""",
+        [*args, limit, offset],
+    ).fetchall()
+    conn.close()
+    items = []
+    for r in rows:
+        d = dict(r)
+        d["evidence"], d["evidence_kind"] = _evidence(d.pop("ev"))
+        d["poc_trust"] = _pairs(d.pop("pt"))
+        d["trending"] = bool(d["trending_at"] and d["trending_at"] >= iso_since(filters.TRENDING_HOURS))
+        d["level_label"] = LEVEL_LABEL[d["e_level"]]
+        d["conflict"], d["zdi_0day"] = bool(d["conflict"]), bool(d["zdi_0day"])
+        d["cwe_type"] = filters.cwe_type(d["cwe"])
+        items.append(d)
+    return {"total": total, "items": items, "facets": {"levels": facets}, "applied": applied,
+            "levels": list(f.levels), "sort": f.sort}
+
+
+@router.get("/api/facets/vendors")
+def vendor_facets(q: str = "", limit: int = Query(20, ge=1, le=100)):
+    """Vendor otomatik tamamlama: en çok exploitable (E1+) kaydı olan vendor'lar."""
+    conn = db.connect()
+    rows = conn.execute(
+        f"SELECT vendor, COUNT(*) n FROM vulns WHERE vendor IS NOT NULL AND vendor != '' AND e_level >= 1 AND {db.NOT_REJECTED}"
+        " AND lower(vendor) NOT IN ('n/a', 'unknown', 'na', '-')"   # CNA'ların yer tutucuları öneri değildir
+        " AND vendor LIKE ? GROUP BY lower(vendor) ORDER BY n DESC LIMIT ?", (f"%{q.strip()}%", limit)).fetchall()
+    conn.close()
+    return [{"vendor": r["vendor"], "count": r["n"]} for r in rows]
+
+
+_COMMIT = re.compile(r"^[0-9a-f]{12,40}$", re.I)
+
+
+def fixed_versions(affected: list[dict]) -> list[dict]:
+    """CVE kaydındaki sürüm aralıklarından düzeltildiği sürümler: affected + lessThan -> lessThan,
+    unaffected + version (0 değil) -> version, changes[].at (unaffected). Git commit kimlikleri atlanır."""
+    out = []
+    for a in affected:
+        try:
+            versions = json.loads(a.get("versions") or "[]")
+        except ValueError:
+            continue
+        fixed: list[str] = []
+        for v in versions if isinstance(versions, list) else []:
+            if not isinstance(v, dict) or v.get("versionType") == "git":
+                continue
+            cands = []
+            if v.get("status") == "affected" and v.get("lessThan") not in (None, "", "*"):
+                cands.append(str(v["lessThan"]))
+            if v.get("status") == "unaffected" and v.get("version") not in (None, "", "0", "*") and not v.get("lessThan"):
+                cands.append(str(v["version"]))
+            cands += [str(c["at"]) for c in v.get("changes") or [] if isinstance(c, dict)
+                      and c.get("status") == "unaffected" and c.get("at")]
+            # Joker ("6.0.*") ve birleşik değerler (".NET: 2.0… AND 4.8…") tek bir düzeltilmiş sürüm değildir
+            fixed += [c for c in cands if len(c) <= 40 and not _COMMIT.match(c)
+                      and not re.search(r"\*|\bAND\b|&|\s", c)]
+        fixed = list(dict.fromkeys(fixed))[:8]
+        if fixed:
+            out.append({"vendor": a.get("vendor"), "product": a.get("product"), "versions": fixed})
+    return out[:6]
+
+
+@router.get("/api/vulns/{cve_id}")
+def vuln_detail(cve_id: str):
+    conn = db.connect()
+    cve_id = cve_id.upper()
+    v = conn.execute("SELECT * FROM vulns WHERE cve_id = ?", (cve_id,)).fetchone()
+    if not v:
+        conn.close()
+        raise HTTPException(404, "CVE bulunamadı")
+    ev = conn.execute("SELECT source, kind, url, detail, confidence, first_seen FROM evidence WHERE cve_id = ?"
+                      " ORDER BY CASE kind WHEN 'active' THEN 0 WHEN 'weaponized' THEN 1 ELSE 2 END, source",
+                      (cve_id,)).fetchall()
+    aff = conn.execute("SELECT vendor, product, versions, cpes FROM affected WHERE cve_id = ?", (cve_id,)).fetchall()
+    events = conn.execute("SELECT old_level, new_level, at, kind, source FROM events WHERE cve_id = ? ORDER BY at",
+                          (cve_id,)).fetchall()
+    repos = conn.execute("SELECT url, stars, forks, repo_created, owner_created, verdict, score, reasons,"
+                         " analyzed_at, error FROM poc_repos WHERE cve_id = ? OR url IN (SELECT url FROM evidence"
+                         " WHERE cve_id = ?) ORDER BY CASE verdict WHEN 'guvenilir' THEN 0 WHEN 'belirsiz' THEN 1"
+                         " WHEN 'supheli' THEN 2 ELSE 3 END, stars DESC", (cve_id, cve_id)).fetchall()
+    sightings = {r[0]: r[1] for r in conn.execute(
+        "SELECT type, COUNT(*) FROM sightings WHERE cve_id = ? GROUP BY type", (cve_id,))}
+    recent_seen = conn.execute(
+        "SELECT source, ts FROM sightings WHERE cve_id = ? AND type = 'seen' AND source LIKE 'http%'"
+        " ORDER BY ts DESC LIMIT 10", (cve_id,)).fetchall()
+    context = conn.execute("SELECT source, kind, value, url, source_date, seen_at FROM context WHERE cve_id = ?"
+                           " ORDER BY kind, COALESCE(source_date, substr(seen_at, 1, 10)) DESC", (cve_id,)).fetchall()
+    groups = cve_groups(conn, cve_id)
+    conflict = conn.execute(f"SELECT {CONFLICT_SQL} FROM vulns v WHERE v.cve_id = ?", (cve_id,)).fetchone()[0]
+    # Güven analizi henüz yapılmamış PoC depoları: kullanıcı kodu çalıştırmadan önce uyarılsın
+    roots = {e["url"]: poctrust.repo_root(e["url"]) for e in ev if e["source"] in ("poc_github", "trickest", "circl")
+             and poctrust.is_poc_repo_url(e["url"], from_poc_list=e["source"] != "circl")}
+    analyzed = {r[0] for r in conn.execute(
+        f"SELECT url FROM poc_repos WHERE analyzed_at IS NOT NULL AND url IN ({','.join('?' * len(roots))})",
+        list(set(roots.values())))} if roots else set()
+    conn.close()
+    d = dict(v)
+    d["level_label"] = LEVEL_LABEL[d["e_level"]]
+    d["evidence"] = [dict(e) for e in ev]
+    for e in d["evidence"]:
+        if e["url"] in roots:
+            e["unanalyzed"] = roots[e["url"]] not in analyzed
+    d["affected"] = [dict(a) for a in aff]
+    d["events"] = [dict(e) for e in events]
+    d["poc_repos"] = [dict(r) | {"reasons": json.loads(r["reasons"] or "[]")} for r in repos]
+    d["sightings"] = {"counts": sightings, "recent_seen": [dict(r) for r in recent_seen]}
+    d["context"] = [dict(c) for c in context]
+    d["independent_groups"] = groups if d["e_level"] == 3 else []
+    d["conflict"] = bool(conflict)
+    d["cwe_type"] = filters.cwe_type(d.get("cwe"))
+    d["cwe_type_label"] = filters.CWE_TYPES[d["cwe_type"]][0] if d["cwe_type"] else None
+    d["fixed_versions"] = fixed_versions(d["affected"])
+    d["exposure"], d["exposure_reason"] = exposure.classify(
+        d.get("cvss_vector"), d.get("ssvc_automatable"), any(e["source"] == "shadowserver" for e in d["evidence"]))
+    return d
+
+
+@router.get("/api/events")
+def events(limit: int = Query(50, ge=1, le=500)):
+    conn = db.connect()
+    rows = conn.execute(
+        "SELECT ev.id, ev.cve_id, ev.kind, ev.source, ev.old_level, ev.new_level, ev.at, ev.notified,"
+        " v.title, v.vendor, v.product"
+        " FROM events ev JOIN vulns v USING (cve_id) ORDER BY ev.id DESC LIMIT ?", (limit,)).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
