@@ -23,6 +23,22 @@ def bulletin_links(index_html: str, limit: int = RECENT) -> list[str]:
     return [BASE + p for p in found[:limit]]
 
 
+PUBLISHED = re.compile(r"\bPublished\s+([A-Z][a-z]+ \d{1,2}, \d{4})")
+
+
+def published_date(page_html: str, url: str) -> str | None:
+    """Bültenin ilk yayın tarihi ("Published December 7, 2026 | Updated …"); okunamazsa adresteki ay (YYYY-MM-01)."""
+    from datetime import datetime
+    m = PUBLISHED.search(strip_html(page_html))
+    if m:
+        try:
+            return datetime.strptime(m.group(1), "%B %d, %Y").strftime("%Y-%m-%d")
+        except ValueError:
+            pass
+    tail = url.rsplit("/", 1)[-1]
+    return tail if db.norm_date(tail) else None
+
+
 def parse_bulletin(page_html: str) -> dict[str, str]:
     """{cve: sömürü cümlesi}: yalnızca sömürü ifadesi geçen cümledeki CVE'ler."""
     out = {}
@@ -53,5 +69,7 @@ class AndroidCollector(Collector):
                 self.item_failed(url, e)
                 continue
             month = url.rsplit("/", 1)[-1][:7]
+            published = published_date(page, url)
             for cve, snippet in parse_bulletin(page).items():
-                yield {"cve": cve, "kind": "active", "url": url, "detail": f"Android bülteni {month} — “{snippet}”"}
+                yield {"cve": cve, "kind": "active", "url": url, "detail": f"Android bülteni {month} — “{snippet}”",
+                       "source_date": self.claim_date(cve, url, published)}

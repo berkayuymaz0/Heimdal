@@ -158,7 +158,10 @@ class FeedCollector(Collector):
                 if k == "active" and (conf[0] if conf else self.confidence) == "high":
                     self._affirmed.add(cve)
                 if k:
-                    r = {"cve": cve, "kind": k, "url": url, "detail": f"{item.get('title', '')[:160]} — “{snip}”"}
+                    # Kanıt tarihi: öğenin yayın tarihi; güncellenen bülten yeni sürümüyle (yeni item_key) yeniden
+                    # işlendiğinden o sürümün tarihi olur. Heimdal'ın gördüğü an değil, kaynağın yayımladığı an.
+                    r = {"cve": cve, "kind": k, "url": url, "detail": f"{item.get('title', '')[:160]} — “{snip}”",
+                         "source_date": _rss_date(item.get("pubDate"))}
                     if conf:
                         r["confidence"] = conf[0]
                     yield r
@@ -468,7 +471,7 @@ class CisaIcsCollector(Collector):
             title = (doc.get("document") or {}).get("title") or adv.upper()
             for cve in cves:
                 yield {"cve": cve, "kind": kind, "url": f"https://www.cisa.gov/news-events/ics-advisories/{adv}",
-                       "detail": f"{adv.upper()} {title[:140]} — “{snippet}”"}
+                       "detail": f"{adv.upper()} {title[:140]} — “{snippet}”", "source_date": date}
 
     def after_sync(self, conn, records):
         conn.executemany("INSERT OR IGNORE INTO feed_items(source, item_key, seen_at) VALUES (?,?,?)",

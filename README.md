@@ -123,9 +123,24 @@ Her grafiğin altında tablo görünümü vardır.
 
 ## Exploit hızı ve KEV yama son tarihi
 
-- Kanıtlar kaynağın verdiği gerçek tarihle saklanır (KEV `dateAdded`, EUVD `exploitedSince`, VulnCheck `date_added`,
-  Exploit-DB yayın tarihi, Project Zero keşif tarihi, PoC deposunun oluşturulma tarihi, CIRCL bildirim zamanı).
-  Tarih vermeyen kaynaklarda ilk taramadan sonra gelen kanıtın görüldüğü gün kullanılır; ilk taramadaki tarihsiz kanıtlar sayılmaz.
+- Kanıt tarihi, Heimdal'ın bulduğu an değil, **kaynağın iddiayı yayımladığı andır**:
+  - Kataloglar: KEV `dateAdded`, EUVD `exploitedSince`, VulnCheck `date_added`, Exploit-DB yayın tarihi,
+    Project Zero keşif tarihi, CIRCL bildirim zamanı.
+  - RSS/Atom bültenleri ve haberler (Cisco, Fortinet, Palo Alto, Chrome, Ivanti, CERT/CC, JPCERT, CERT-FR, Rapid7,
+    haber siteleri): öğenin yayın tarihi; güncellenen bülten yeni sürümüyle yeniden okunduğu için o sürümün tarihi.
+    CISA ICS: CSAF sürüm tarihi.
+  - CISA SSVC: kararın zaman damgası; CNA exploit beyanı: CNA kaydının güncellenme tarihi. Değer yükselirse
+    (poc → active) yükselmenin tarihi.
+  - MSRC: revizyon notu sömürüden söz ediyorsa ("Exploitation Detected") o revizyon; yoksa açığın ilk yayını.
+  - Sürekli yeniden okunan bültenler (MSRC, Apple, Android): ilk taramada bültenin yayın tarihi; sonraki turlarda
+    yeni beliren sömürü notu Heimdal'ın gördüğü gün (not iki okuma arasında eklenmiştir). Sayfanın "son güncelleme"
+    tarihi kullanılmaz: Android Mart bülteni Aralık'ta güncellenmiş görünür ama sömürü notu Mart'tan beri oradadır.
+  - Tarih vermeyen kaynaklar (Metasploit, Nuclei, GitHub PoC, Trickest): ilk taramadan sonra gelen kanıtın görüldüğü
+    gün; ilk taramadaki tarihsiz kanıtlar sayılmaz. GitHub PoC için exploit hızında deponun oluşturulma tarihi kullanılır.
+  - Kaynak tarihi bugünden ileri olamaz (saat dilimi / hatalı besleme).
+- Bu tarih "bildirim gönderilsin mi" (30 günden eski kanıtla yükselme bildirilmez), exploit hızı ve "KEV'den önce"
+  istatistiğinde kullanılır. Bildirim, zaman çizelgesindeki yükselme anı ve "son 24 saatte yükselen" sayısı ise
+  Heimdal'ın yükselmeyi gördüğü andır.
 - Detay panelinde "Exploit hızı": yayından ilk public exploit'e, ilk silaha ve ilk sömürüye kaç gün geçtiği
   (negatifse yayından önce, yani 0-day). Sıralama: *exploit hızı*; filtre: *Diğer → Exploit hızı*.
 - CISA KEV yama son tarihi (`dueDate`) detayda ve 7 gün içinde dolanlarda satır rozeti olarak gösterilir.

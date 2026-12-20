@@ -77,13 +77,15 @@ def parse_record(rec: dict) -> dict | None:
     desc = next((d["value"] for d in cna.get("descriptions", []) if d.get("lang", "").startswith("en")),
                 (cna.get("descriptions") or [{}])[0].get("value"))
     cvss, vector = _cvss(cna.get("metrics"))
-    ssvc = {}
+    ssvc, ssvc_at = {}, None
     for adp in adps:
         for m in adp.get("metrics", []) or []:
             other = m.get("other") or {}
             if other.get("type") == "ssvc":
                 for opt in other.get("content", {}).get("options", []):
                     ssvc.update(opt)
+                # CISA'nın SSVC kararını verdiği an; yoksa ADP kapsayıcısının güncellenme tarihi
+                ssvc_at = other.get("content", {}).get("timestamp") or (adp.get("providerMetadata") or {}).get("dateUpdated")
         if cvss is None:
             cvss, vector = _cvss(adp.get("metrics"))
     affected = [
@@ -103,11 +105,33 @@ def parse_record(rec: dict) -> dict | None:
         "ssvc_exploitation": (ssvc.get("Exploitation") or "").lower() or None,
         "ssvc_automatable": (ssvc.get("Automatable") or "").lower() or None,
         "ssvc_impact": (ssvc.get("Technical Impact") or "").lower() or None,
+        "ssvc_at": ssvc_at,
         "affected": affected,
         # CNA'nın kendi sömürü beyanı (ör. Juniper: "malicious exploitation has been reported to the Juniper SIRT")
         "cna_exploits": " ".join(x.get("value") or "" for x in cna.get("exploits") or []).strip() or None,
         "cna_name": (cna.get("providerMetadata") or {}).get("shortName"),
+        # CNA kapsayıcısının son güncellenmesi: exploit beyanı bu tarihte ya da daha önce yazılmıştır
+        "cna_at": (cna.get("providerMetadata") or {}).get("dateUpdated"),
     }
+
+
+def _sync_single(conn, cve: str, source: str, existing, kind: str, url: str, detail: str, date: str | None,
+                 fresh: bool) -> None:
+    """Kayıttaki tek satırlık kanıt (SSVC kararı, CNA beyanı). Tarih: kaydın kendi tarihi; değer yükselirse
+    yükselmenin tarihi (yalnızca kayıt şimdi değiştiyse bilinir), düşerse eski tarih korunur."""
+    sd = db.norm_date(date)
+    if existing is None:
+        db.add_evidence(conn, cve, source, kind, url, detail, source_date=sd, seen_is_date=fresh)
+        return
+    if existing["kind"] != kind:
+        up = db._KIND_RANK.get(kind, 0) > db._KIND_RANK.get(existing["kind"], 0)
+        conn.execute("UPDATE evidence SET kind = ?, detail = ?"
+                     + (", source_date = COALESCE(?, source_date)" if up else "")
+                     + " WHERE cve_id = ? AND source = ?",
+                     (kind, detail, *((sd or (db.now()[:10] if fresh else None),) if up else ()), cve, source))
+    if sd:
+        conn.execute("UPDATE evidence SET source_date = ? WHERE cve_id = ? AND source = ? AND source_date IS NULL",
+                     (sd, cve, source))
 
 
 def store_parsed(conn, p: dict, fresh: bool = False) -> None:
@@ -126,23 +150,17 @@ def store_parsed(conn, p: dict, fresh: bool = False) -> None:
     existing = conn.execute("SELECT kind FROM evidence WHERE cve_id=? AND source='cisa_ssvc'", (cve,)).fetchone()
     if kind is None:
         conn.execute("DELETE FROM evidence WHERE cve_id=? AND source='cisa_ssvc'", (cve,))
-    elif existing is None:
-        db.add_evidence(conn, cve, "cisa_ssvc", kind, url, f"SSVC Exploitation: {p['ssvc_exploitation']}",
-                        seen_is_date=fresh)
-    elif existing["kind"] != kind:
-        conn.execute("UPDATE evidence SET kind=?, detail=? WHERE cve_id=? AND source='cisa_ssvc'",
-                     (kind, f"SSVC Exploitation: {p['ssvc_exploitation']}", cve))
+    else:
+        _sync_single(conn, cve, "cisa_ssvc", existing, kind, url, f"SSVC Exploitation: {p['ssvc_exploitation']}",
+                     p.get("ssvc_at"), fresh)
     # CNA exploit beyanı: tek satır; beyan kaldırılır veya olumsuza dönerse kanıt silinir
     kind, snippet = classify(p.get("cna_exploits") or "")
     existing = conn.execute("SELECT kind FROM evidence WHERE cve_id=? AND source='cna_exploits'", (cve,)).fetchone()
     detail = f"{p.get('cna_name') or 'CNA'} beyanı — “{snippet}”" if kind else None
     if kind is None:
         conn.execute("DELETE FROM evidence WHERE cve_id=? AND source='cna_exploits'", (cve,))
-    elif existing is None:
-        db.add_evidence(conn, cve, "cna_exploits", kind, url, detail, seen_is_date=fresh)
-    elif existing["kind"] != kind:
-        conn.execute("UPDATE evidence SET kind=?, detail=? WHERE cve_id=? AND source='cna_exploits'",
-                     (kind, detail, cve))
+    else:
+        _sync_single(conn, cve, "cna_exploits", existing, kind, url, detail, p.get("cna_at"), fresh)
     # CNA'nın sömürü yalanlaması ("Juniper SIRT is not aware of any malicious exploitation"): bağlam kaydı
     dk, dsnip = (None, None) if kind else denial(p.get("cna_exploits") or "")
     conn.execute("DELETE FROM context WHERE cve_id=? AND source='cna_exploits' AND kind IN ('denial', 'correction')"

@@ -62,6 +62,19 @@ class Collector:
         """Koşullu GET: değişmemişse NotModified fırlatır."""
         return http.get_conditional(self._conn, url, self._pending, **kw)
 
+    def claim_date(self, cve: str, url: str, doc_date: str | None) -> str | None:
+        """Her turda yeniden okunan (sonradan güncellenebilen) bültendeki sömürü notunun tarihi.
+
+        İlk çalıştırmada (geçmiş bültenler taranırken) ya da not zaten kayıtlıysa (boş tarihi doldurmak için):
+        bültenin yayın tarihi. Sonraki turlarda yeni beliren not: None, yani Heimdal'ın gördüğü gün; bültenler
+        sık okunduğundan not son iki okuma arasında eklenmiştir (yeni bültende de yayın günüyle aynıdır).
+        Sayfanın "son güncelleme" tarihi kullanılmaz: Android Mart bülteni Aralık'ta güncellenmiş görünür ama
+        sömürü notu Mart'tan beri oradadır."""
+        if not db.source_has_run(self._conn, self.name) or self._conn.execute(
+                "SELECT 1 FROM evidence WHERE cve_id = ? AND source = ? AND url = ?", (cve, self.name, url)).fetchone():
+            return doc_date
+        return None
+
     def collect(self):  # pragma: no cover - alt sınıfta
         raise NotImplementedError
 

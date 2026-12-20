@@ -60,8 +60,8 @@ this issue may have been exploited in an extremely sophisticated attack.</p>
 
 def test_apple_links_and_bulletin():
     links = apple.bulletin_links(APPLE_INDEX)
-    assert [u for u, _ in links] == ["https://support.apple.com/en-us/150141", "https://support.apple.com/en-us/150142"]
-    assert links[0][1] == "iOS 27.3"
+    assert [u for u, _, _ in links] == ["https://support.apple.com/en-us/150141", "https://support.apple.com/en-us/150142"]
+    assert links[0][1:] == ("iOS 27.3", "2026-12-14")
     assert list(apple.parse_bulletin(APPLE_PAGE)) == ["CVE-2026-86950"]
 
 

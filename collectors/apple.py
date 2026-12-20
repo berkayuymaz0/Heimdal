@@ -17,8 +17,19 @@ RECENT = 25   # her turda okunan en yeni bülten sayısı
 BACKFILL = 120   # ilk çalıştırmada (geçmiş sömürü notları için)
 
 
+def release_date(s: str) -> str | None:
+    """Dizindeki "14 Dec 2026" biçimli yayın tarihini 'YYYY-MM-DD'ye çevirir."""
+    from datetime import datetime
+    for fmt in ("%d %b %Y", "%d %B %Y", "%B %d, %Y", "%b %d, %Y"):
+        try:
+            return datetime.strptime(s.strip(), fmt).strftime("%Y-%m-%d")
+        except ValueError:
+            pass
+    return None
+
+
 def bulletin_links(index_html: str, limit: int = RECENT) -> list[tuple[str, str]]:
-    """(url, bülten adı) — tablo sırasıyla (en yeni önce), CVE yayımlanmayan satırlar (linksiz) atlanır."""
+    """(url, bülten adı, yayın tarihi) — tablo sırasıyla (en yeni önce), CVE yayımlanmayan satırlar (linksiz) atlanır."""
     out, seen = [], set()
     for row in ROW.findall(index_html):
         m = LINK.search(row)
@@ -26,7 +37,7 @@ def bulletin_links(index_html: str, limit: int = RECENT) -> list[tuple[str, str]
             continue
         seen.add(m.group(1))
         cells = [c for c in (strip_html(x) for x in re.findall(r"<td[^>]*>(.*?)</td>", row, re.S)) if c]
-        out.append((m.group(1), cells[0] if cells else ""))
+        out.append((m.group(1), cells[0] if cells else "", release_date(cells[-1]) if cells else None))
         if len(out) >= limit:
             break
     return out
@@ -59,7 +70,7 @@ class AppleCollector(Collector):
         links = bulletin_links(index, n)
         if not links:
             raise RuntimeError("güvenlik güncellemeleri sayfasında bülten linki bulunamadı, biçim değişmiş olabilir")
-        for url, _ in links:
+        for url, _, released in links:
             try:
                 page = http.get(url, timeout=60).content.decode("utf-8", "replace")
             except Exception as e:
@@ -68,4 +79,5 @@ class AppleCollector(Collector):
             for cve, snippet in parse_bulletin(page).items():
                 # Detayda bülten adı yok: aynı not iOS/macOS/tvOS… bültenlerinde tekrarlanır; çekmece aynı
                 # kaynak + açıklamayı tek satırda (×N) gösterir, bülten adı linkte kalır
-                yield {"cve": cve, "kind": "active", "url": url, "detail": f"Apple — “{snippet}”"}
+                yield {"cve": cve, "kind": "active", "url": url, "detail": f"Apple — “{snippet}”",
+                       "source_date": self.claim_date(cve, url, released)}

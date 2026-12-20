@@ -478,8 +478,10 @@ def add_evidence(conn, cve_id: str, source: str, kind: str, url: str = "", detai
     çalıştırmadan sonra doğru; ilk çalıştırmada gelen eski kayıtların görülme günü gerçek tarih değildir).
     """
     ensure_vuln(conn, cve_id)
-    sd = norm_date(source_date)
     ts = now()
+    sd = norm_date(source_date)
+    if sd and sd > ts[:10]:
+        sd = ts[:10]          # saat dilimi / hatalı besleme: kaynak tarihi bulunduğu günden sonra olamaz
     cur = conn.execute(
         "INSERT OR IGNORE INTO evidence(cve_id, source, kind, url, detail, confidence, first_seen, source_date)"
         " VALUES (?,?,?,?,?,?,?,?)",
