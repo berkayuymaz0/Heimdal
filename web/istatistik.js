@@ -214,8 +214,8 @@ function render() {
     { color: "var(--e3)", aria: "Vendor'lar" });
   $("vendorsT").innerHTML = table([{ h: "Vendor", html: r => `<a href="/?levels=3&vendor=${encodeURIComponent(r.vendor)}">${esc(r.vendor)}</a>` }, { h: "E3", n: 1, v: r => r.count }], data.vendors);
 
-  histogram($("speedA"), "İlk aktif sömürü", data.speed.active, "var(--e3)", "Yayından sonra");
-  histogram($("speedP"), "İlk public exploit (PoC veya silah)", data.speed.poc, "var(--e1)", "Yayından sonra");
+  histogram($("speedA"), "İlk aktif sömürü", data.speed.active, "var(--e3)", "Açıklamadan sonra");
+  histogram($("speedP"), "İlk public exploit (PoC veya silah)", data.speed.poc, "var(--e1)", "Açıklamadan sonra");
   $("speedT").innerHTML = table([{ h: "Süre", v: r => r.label }, { h: "İlk sömürü", n: 1, v: r => r.a }, { h: "İlk exploit", n: 1, v: r => r.p }],
     data.speed.active.map((b, i) => ({ label: b.label, a: b.count, p: data.speed.poc[i].count })));
 

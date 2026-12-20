@@ -356,7 +356,9 @@ MIGRATIONS = {
               "cwe": "TEXT", "cwe_name": "TEXT",
               # Aktif sömürü kanıtının dayandığı bağımsız kurum grubu sayısı (core/provenance.py)
               "e3_groups": "INTEGER", "e3_basis": "TEXT",
-              "hype": "INTEGER", "hype_rank": "INTEGER", "hype_at": "TEXT"},
+              "hype": "INTEGER", "hype_rank": "INTEGER", "hype_at": "TEXT",
+              # İlk kamuya açıklama (CVE kaydı, üretici bülteni, Project Zero yaması; core/exploitability.py)
+              "disclosed_at": "TEXT"},
     # Kaynağın verdiği gerçek tarih (KEV dateAdded, Exploit-DB yayın tarihi...). Yoksa ve kanıt ilk
     # çalıştırmadan sonra geldiyse görüldüğü an; ilk çalıştırmada (bootstrap) gelen tarihsiz kanıtta boş kalır.
     "evidence": {"source_date": "TEXT"},
@@ -401,6 +403,9 @@ def _migrate(conn: sqlite3.Connection) -> None:
         rows = conn.execute("SELECT uuid, source FROM sightings WHERE type = 'seen'").fetchall()
         conn.executemany("UPDATE sightings SET author = ? WHERE uuid = ?", [(author_of(s), u) for u, s in rows])
         conn.execute("CREATE INDEX IF NOT EXISTS ix_sightings_author ON sightings(type, author, ts)")
+    if "vulns.disclosed_at" in added and {"published", "first_poc_at"} <= vcols:
+        from core.exploitability import refresh_speed
+        refresh_speed(conn)
     if ("vulns.e3_groups" in added or "vulns.e3_basis" in added) and "e_level" in vcols:
         from core.provenance import refresh_groups
         refresh_groups(conn)

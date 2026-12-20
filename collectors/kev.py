@@ -31,4 +31,13 @@ class KevCollector(Collector):
                 "title": v.get("vulnerabilityName"), "description": v.get("shortDescription"),
                 "vendor": v.get("vendorProject"), "product": v.get("product"),
             }, only_if_empty=True)
+        # CISA kaydı katalogdan çıkardıysa (snapshot silmesi kanıtı kaldırdı) KEV alanları da temizlenir; yoksa CVE
+        # "KEV'de" görünmeye, KEV sayılarına ve yama son tarihi uyarılarına girmeye devam ederdi. Liste eksik geldiği
+        # için silme atlandıysa kanıt durduğundan alanlar da korunur.
+        listed = {r["cve"] for r in records}
+        gone = [r[0] for r in conn.execute(
+            "SELECT cve_id FROM vulns v WHERE kev_date IS NOT NULL AND NOT EXISTS"
+            " (SELECT 1 FROM evidence e WHERE e.cve_id = v.cve_id AND e.source = 'cisa_kev')") if r[0] not in listed]
+        conn.executemany("UPDATE vulns SET kev_date = NULL, kev_due = NULL, ransomware = 0 WHERE cve_id = ?",
+                         [(c,) for c in gone])
         return set()

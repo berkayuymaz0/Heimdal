@@ -142,8 +142,11 @@ Her grafiğin altında tablo görünümü vardır.
 - Bu tarih "bildirim gönderilsin mi" (30 günden eski kanıtla yükselme bildirilmez), exploit hızı ve "KEV'den önce"
   istatistiğinde kullanılır. Bildirim, zaman çizelgesindeki yükselme anı ve "son 24 saatte yükselen" sayısı ise
   Heimdal'ın yükselmeyi gördüğü andır.
-- Detay panelinde "Exploit hızı": yayından ilk public exploit'e, ilk silaha ve ilk sömürüye kaç gün geçtiği
-  (negatifse yayından önce, yani 0-day). Sıralama: *exploit hızı*; filtre: *Diğer → Exploit hızı*.
+- Detay panelinde "Exploit hızı": ilk kamuya açıklamadan ilk public exploit'e, ilk silaha ve ilk sömürüye kaç gün
+  geçtiği (negatifse açıklamadan önce, yani 0-day). İlk açıklama: CVE kaydının yayını, üretici/CERT bülteni (MSRC,
+  Apple, Chrome, Android, Fortinet, Cisco, Palo Alto, Ivanti, CISA ICS), ZDI advisory'si ve Project Zero'nun yama
+  tarihinden en erkeni. CVE kaydı çoğu zaman bültenden haftalar-aylar sonra yayımlanır (Chrome CVE-2019-5786: bülten
+  Mart, kayıt Haziran); yalnızca kayda göre ölçülse 0-day'ler şişerdi. Sıralama: *exploit hızı*; filtre: *Diğer → Exploit hızı*.
 - CISA KEV yama son tarihi (`dueDate`) detayda ve 7 gün içinde dolanlarda satır rozeti olarak gösterilir.
   Hazır görünüm **⏰ Yama tarihi yaklaşan**: son tarihi 14 gün içinde dolan E3'ler; filtre *Diğer → KEV yama son tarihi* (süresi geçmişler dahil).
 

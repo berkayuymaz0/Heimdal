@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
 from core import db
-from core.exploitability import recompute
+from core.exploitability import recompute, refresh_speed
 from core.textclass import classify, denial
 from .base import Collector, http_get, norm_cve
 
@@ -253,6 +253,7 @@ class CveListCollector(Collector):
         # eski bir kayıttaki SSVC "poc" değeri yeni bir gelişme değildir (aylar önce eklenmiş olabilir).
         events = recompute(conn, delta, emit_events=not first_run, source=self.name)
         recompute(conn, set(todo) - delta, emit_events=False)
+        refresh_speed(conn, todo)      # SSVC/CNA kanıt tarihi ve CVE kaydı yayın tarihi değişmiş olabilir
         if getattr(self, "_delta_cursor", None):
             conn.execute("DELETE FROM feed_items WHERE source = 'cvelist' AND item_key LIKE 'delta:%'")
             conn.execute("INSERT INTO feed_items(source, item_key, seen_at) VALUES ('cvelist', ?, ?)",

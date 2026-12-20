@@ -227,12 +227,18 @@ function dueBadge(v) {
   return d < 0 ? `<span class="badge b-active" title="CISA KEV yama son tarihi ${esc(day(v.kev_due))}">⏰ yama süresi ${-d} gün önce doldu</span>`
     : `<span class="badge b-warn" title="CISA KEV yama son tarihi ${esc(day(v.kev_due))}">⏰ ${d === 0 ? "yama için bugün son gün" : `yama için ${d} gün`}</span>`;
 }
+// Exploit hızı ilk kamuya açıklamaya göre ölçülür: CVE kaydı veya ondan önce çıkan üretici bülteni
+// Yalnız gün içeren tarih (KEV'e eklenme, bülten günü) saatli olaylarla sıralanırken o günün sonuna konur:
+// "2026-12-16" < "2026-12-16T19:22" olduğundan KEV eklenmesi aynı günkü CVE yayınının önüne geçiyordu
+const timeKey = s => /^\d{4}-\d{2}-\d{2}$/.test(s) ? s + "T23:59:59Z" : s;
+const earlyDisclosure = v => v.disclosed_at && v.published && v.disclosed_at < v.published.slice(0, 10);
 function speedText(v) {
-  if (!v.published) return "";
-  const pub = v.published, part = (label, at) => {
+  const ref = v.disclosed_at || v.published;
+  if (!ref) return "";
+  const part = (label, at) => {
     if (!at) return null;
-    const d = dayDiff(pub, at);
-    return `${label}: <b>${d < 0 ? `yayından ${-d} gün önce (0-day)` : d === 0 ? "aynı gün" : d + " gün"}</b>`;
+    const d = dayDiff(ref, at);
+    return `${label}: <b>${d < 0 ? `açıklamadan ${-d} gün önce (0-day)` : d === 0 ? "aynı gün" : d + " gün"}</b>`;
   };
   return [part("ilk public exploit", v.first_poc_at), part("ilk silah", v.first_weapon_at),
           part("ilk sömürü", v.first_active_at)].filter(Boolean).join(" · ");
@@ -322,7 +328,9 @@ async function openDetail(cve) {
   const v = await getJSON("/api/vulns/" + encodeURIComponent(cve));
   const evItem = e => `<li><div class="evl"><span class="badge b-${e.confidence === "high" ? esc(e.kind) : "low"}">${esc(SRC[e.source] || e.source)}${e.more?.length ? `<span class="n">×${e.more.length + 1}</span>` : ""}</span>
       <a href="${esc(safeUrl(e.url))}" target="_blank" rel="noopener noreferrer">${esc(e.detail || e.url)}</a></div>
-      <div class="sub">ilk görülme: ${esc(day(e.first_seen))}${e.confidence !== "high" ? " · düşük güven" : ""}${e.unanalyzed
+      <div class="sub">${e.source_date && e.source_date !== e.first_seen.slice(0, 10)
+        ? `<span title="Kaynağın iddiayı yayımladığı gün (bildirim tazeliği, exploit hızı ve KEV karşılaştırmasında bu kullanılır)">kaynak tarihi: ${esc(day(e.source_date))}</span> · Heimdal gördü: ${esc(day(e.first_seen))}`
+        : `Heimdal gördü: ${esc(day(e.first_seen))}${e.source_date ? "" : ' <span title="Kaynak tarih vermiyor">(kaynak tarihi yok)</span>'}`}${e.confidence !== "high" ? " · düşük güven" : ""}${e.unanalyzed
         ? ` · <span class="unanalyzed" title="Sahte PoC depoları arka kapı veya bilgi çalan zararlı içerebilir">⚠ henüz güven analizi yapılmadı — kodu incelemeden çalıştırmayın</span>` : ""}${e.more?.length
         ? ` · diğer bağlantılar: ${e.more.map((u, i) => `<a href="${esc(safeUrl(u))}" target="_blank" rel="noopener noreferrer">${i + 2}</a>`).join(" ")}` : ""}</div></li>`;
   // Aynı kaynak + aynı açıklama (ör. aynı Apple notu iOS/macOS/tvOS bültenlerinde) tek satırda, diğer linkler numaralı
@@ -331,7 +339,10 @@ async function openDetail(cve) {
   for (const e of v.evidence) {
     const k = `${e.source}|${e.confidence}|${e.detail || ""}`;
     const g = e.detail && byKey.get(k);
-    if (g) g.more.push(e.url);
+    if (g) {
+      g.more.push(e.url);
+      if (e.source_date && (!g.source_date || e.source_date < g.source_date)) g.source_date = e.source_date;
+    }
     else { const x = { ...e, more: [] }; byKey.set(k, x); grouped.push(x); }
   }
   const hi = grouped.filter(e => e.confidence === "high"), lo = grouped.filter(e => e.confidence !== "high");
@@ -401,7 +412,8 @@ async function openDetail(cve) {
     return `<li>${esc(a.vendor)} · ${esc(a.product)}<div class="sub">${esc(vers)}</div></li>`;
   }).join("");
   const timeline = [
-    v.published && ["Yayınlandı", v.published, ""],
+    v.published && ["CVE kaydı yayınlandı", v.published, ""],
+    earlyDisclosure(v) && ["İlk kamuya açıklama (üretici bülteni / yama)", v.disclosed_at, ""],
     v.kev_date && ["KEV'e eklendi", v.kev_date, "up"],
     ...denials.map(c => [`${c.kind === "correction" ? "Resmî düzeltme" : "Resmî beyan: sömürüden haberdar değil"} · ${SRC[c.source] || c.source}`,
       c.source_date || c.seen_at, ""]),
@@ -414,7 +426,7 @@ async function openDetail(cve) {
       if (e.kind === "restore") return [`Seviye geri yükseldi: E${e.old_level} → E${e.new_level}${by} (son 14 günde zaten bildirildiği için tekrar bildirilmedi)`, e.at, "up"];
       return [`Seviye E${e.old_level} → E${e.new_level}${by}`, e.at, "up"];
     }),
-  ].filter(Boolean).sort((a, b) => a[1].localeCompare(b[1]));
+  ].filter(Boolean).sort((a, b) => timeKey(a[1]).localeCompare(timeKey(b[1])));
   dr.innerHTML = `<div class="dhead">
       <span class="lvl l${v.e_level}">E${v.e_level}</span>
       <div><h2 id="dcve">${esc(v.cve_id)}</h2><div class="sub">${esc(v.level_label)}</div></div>
@@ -431,7 +443,7 @@ async function openDetail(cve) {
         <div class="fact"><small>EPSS</small><b>${pct(v.epss)}</b><div class="sub">${v.epss_pct != null ? "yüzdelik " + pct(v.epss_pct) : "&nbsp;"}</div></div>
         <div class="fact"><small>CVSS</small><b><span class="cvss ${sev(v.cvss)}">${v.cvss ?? "–"}</span></b></div>
         <div class="fact"><small>KEV</small><b>${esc(v.kev_date ? day(v.kev_date) : "–")}</b>${v.kev_due ? `<div class="sub" title="CISA'nın federal kurumlara verdiği yama son tarihi">yama son tarihi ${esc(day(v.kev_due))} · ${dueIn(v) < 0 ? `${-dueIn(v)} gün geçti` : dueIn(v) === 0 ? "bugün son gün" : `${dueIn(v)} gün kaldı`}</div>` : ""}${v.ransomware ? '<div><span class="badge b-ransom">Ransomware</span></div>' : ""}</div>
-        <div class="fact"><small>Yayın</small><b>${esc(day(v.published).split(" ")[0])}</b></div>
+        <div class="fact"><small title="CVE kaydının CVE Program'da yayımlandığı gün">CVE kaydı</small><b>${esc(day(v.published).split(" ")[0])}</b>${earlyDisclosure(v) ? `<div class="sub" title="Üretici bülteni, ZDI veya Project Zero yaması CVE kaydından önce; exploit hızı buna göre ölçülür">ilk açıklama ${esc(day(v.disclosed_at))}</div>` : ""}</div>
       </div>
       <dl>
         <dt>Ürün</dt><dd>${esc([v.vendor, v.product].filter(Boolean).join(" · ") || "–")}</dd>

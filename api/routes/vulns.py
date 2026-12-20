@@ -46,7 +46,7 @@ def vulns(request: Request, limit: int = Query(50, ge=1, le=500), offset: int = 
     rows = conn.execute(
         f"""SELECT v.cve_id, v.title, v.vendor, v.product, v.cvss, v.cvss_vector, v.epss, v.epss_pct, v.published,
                    v.e_level, v.e_changed_at, v.kev_date, v.ransomware, v.ssvc_exploitation, v.ssvc_automatable,
-                   v.seen_24h, v.seen_7d, v.trending_at, v.record_status, v.kev_due, v.first_poc_at, v.first_weapon_at, v.first_active_at,
+                   v.seen_24h, v.seen_7d, v.trending_at, v.record_status, v.kev_due, v.first_poc_at, v.first_weapon_at, v.first_active_at, v.disclosed_at,
                    {filters.LAST_CHANGE} AS last_change, {exposure.EXPOSURE_SQL} AS exposure,
                    v.cwe, v.e3_groups, v.e3_basis, v.hype, v.hype_rank, v.hype_at, {CONFLICT_SQL} AS conflict,
                    EXISTS (SELECT 1 FROM context c WHERE c.cve_id = v.cve_id AND c.kind = 'zdi_0day') AS zdi_0day,
@@ -132,7 +132,7 @@ def vuln_detail(cve_id: str):
     if not v:
         conn.close()
         raise HTTPException(404, "CVE bulunamadı")
-    ev = conn.execute("SELECT source, kind, url, detail, confidence, first_seen FROM evidence WHERE cve_id = ?"
+    ev = conn.execute("SELECT source, kind, url, detail, confidence, first_seen, source_date FROM evidence WHERE cve_id = ?"
                       " ORDER BY CASE kind WHEN 'active' THEN 0 WHEN 'weaponized' THEN 1 ELSE 2 END, source",
                       (cve_id,)).fetchall()
     aff = conn.execute("SELECT vendor, product, versions, cpes FROM affected WHERE cve_id = ?", (cve_id,)).fetchall()

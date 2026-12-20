@@ -9,7 +9,8 @@ import csv
 import io
 import re
 
-from core import http
+from core import db, http
+from core.exploitability import refresh_speed
 from .base import CVE_RE, Collector, norm_cve
 
 SHEET = "1lkNJ0uQwbeC1ZTRrxdtuPLCIl7mlUreoKfSIgajnSyY"
@@ -41,7 +42,8 @@ def parse_sheet(text: str, gid: str) -> list[dict]:
         detail += f", keşif {found})" if _DATE.match(found) else f", yama {patched})" if _DATE.match(patched) else ")"
         for c in cves:
             out.append({"cve": norm_cve(c), "kind": "active", "url": PUBLIC_URL.format(gid=gid),
-                        "detail": detail, "source_date": date})
+                        "detail": detail, "source_date": date,
+                        "patched": patched if _DATE.match(patched) else None})
     return out
 
 
@@ -67,4 +69,15 @@ class ZeroDayItwCollector(Collector):
             cur = best.get(r["cve"])
             if cur is None or (r["source_date"] and (not cur["source_date"] or r["source_date"] < cur["source_date"])):
                 best[r["cve"]] = r
+        # Yama tarihi = açığın kamuya açıklandığı gün (exploit hızının referansı); CVE başına en erkeni
+        self._patched = {}
+        for r in records:
+            if r["patched"] and (r["cve"] not in self._patched or r["patched"] < self._patched[r["cve"]]):
+                self._patched[r["cve"]] = r["patched"]
         yield from best.values()
+
+    def after_sync(self, conn, records):
+        for cve, d in getattr(self, "_patched", {}).items():
+            db.add_context(conn, cve, self.name, "patched", d, PUBLIC_URL.format(gid=0), d)
+        refresh_speed(conn, set(self._patched))
+        return set()

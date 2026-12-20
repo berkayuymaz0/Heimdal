@@ -48,13 +48,13 @@ def stats():
     }
 
 
-SPEED_BUCKETS = [("yayından önce", None, -1), ("0–7 gün", 0, 7), ("8–30 gün", 8, 30), ("31–90 gün", 31, 90),
+SPEED_BUCKETS = [("açıklamadan önce", None, -1), ("0–7 gün", 0, 7), ("8–30 gün", 8, 30), ("31–90 gün", 31, 90),
                  ("91–365 gün", 91, 365), ("1 yıldan fazla", 366, None)]
 
 
 def _speed_buckets(conn, col: str) -> list[dict]:
-    """Yayından ilk kanıta geçen gün sayısının dağılımı. 0-day: kanıt yayından önce."""
-    expr = f"CAST(julianday({col}) - julianday(substr(published, 1, 10)) AS INTEGER)"
+    """İlk kamuya açıklamadan ilk kanıta geçen gün sayısının dağılımı. 0-day: kanıt açıklamadan önce."""
+    expr = f"CAST(julianday({col}) - julianday(COALESCE(disclosed_at, substr(published, 1, 10))) AS INTEGER)"
     rows = conn.execute(f"SELECT {expr} d FROM vulns WHERE {col} IS NOT NULL AND published IS NOT NULL"
                         " AND COALESCE(record_status, '') NOT IN ('missing', 'rejected')").fetchall()
     out = []

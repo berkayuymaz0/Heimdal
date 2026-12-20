@@ -64,6 +64,10 @@ def run_if_due(conn, now: datetime | None = None) -> dict | None:
     cutoff = _iso(now - timedelta(days=PATCHSTATUS_KEEP_DAYS))
     done["pruned"] = conn.execute("DELETE FROM feed_items WHERE source = 'patchstatus' AND seen_at < ?",
                                   (cutoff,)).rowcount
+    # Exploit hızı ve ilk açıklama tarihleri: güven analizi (PoC şüpheli ilan edildi) ve CVE kaydı değişiklikleri gibi
+    # her yolu tek tek izlemek yerine günde bir tümü yeniden hesaplanır (~1-2 sn)
+    from core.exploitability import refresh_speed
+    refresh_speed(conn)
     _mark(conn, "maintenance:daily", now)
     conn.commit()
     last_vacuum = _last(conn, "maintenance:vacuum")

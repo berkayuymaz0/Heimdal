@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 import requests
 
 from core import db, http, poctrust, settings
-from core.exploitability import recompute
+from core.exploitability import recompute, refresh_speed
 from .base import Collector
 
 log = logging.getLogger("heimdal")
@@ -104,6 +104,7 @@ class PocTrustCollector(Collector):
         analyzed, counts, note = 0, {}, ""
         # Şüpheli depolar başka kaynaktan yeniden eklenmiş olabilir: kararları her turda yeniden uygula
         touched: set[str] = set()
+        speed: set[str] = set()
         for r in conn.execute("SELECT url, verdict FROM poc_repos WHERE verdict IN (?, ?)",
                               (poctrust.SUPHELI, poctrust.KALDIRILMIS)).fetchall():
             touched |= apply_verdict(conn, r["url"], r["verdict"])
@@ -128,12 +129,14 @@ class PocTrustCollector(Collector):
                     (root, cve, res.get("stars"), res.get("forks"), res.get("repo_created"), res.get("owner_created"),
                      res["verdict"], res["score"], json.dumps(res["reasons"], ensure_ascii=False), db.now(), err))
                 touched |= apply_verdict(conn, root, res["verdict"])
+                speed.add(cve)          # deponun kararı ve oluşturulma tarihi ilk PoC tarihine girer
                 counts[res["verdict"]] = counts.get(res["verdict"], 0) + 1
                 analyzed += 1
                 # Her depodan sonra kaydet: sonraki depo için GitHub beklenirken yazma kilidi tutulmasın
                 # (tutulursa tarama dışındaki yazmalar, ör. Telegram botu ve push aboneliği, "database is locked" alır)
                 conn.commit()
             recompute(conn, touched, emit_events=True, source=self.name)
+            refresh_speed(conn, touched | speed)
         except Exception as e:
             conn.rollback()
             log.exception("poc_trust başarısız")

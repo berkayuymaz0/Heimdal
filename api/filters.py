@@ -57,10 +57,11 @@ SORTS = {
     "cvss": "v.cvss DESC NULLS LAST",
     "trend": "v.seen_24h DESC, v.seen_7d DESC, COALESCE(v.hype, 0) DESC, v.e_level DESC",
     "kev_due": "v.kev_due ASC NULLS LAST, v.e_level DESC",
-    "speed": "(julianday(v.first_active_at) - julianday(substr(v.published, 1, 10))) ASC NULLS LAST, v.e_level DESC",
 }
-# Yayından ilk sömürü kanıtına geçen gün (negatif: yayından önce sömürülmüş, yani 0-day)
-DAYS_TO_ACTIVE = "(julianday(v.first_active_at) - julianday(substr(v.published, 1, 10)))"
+# İlk kamuya açıklamadan (CVE kaydı veya daha önceki üretici bülteni) ilk sömürü kanıtına geçen gün
+# (negatif: açıklamadan önce sömürülmüş, yani 0-day)
+DAYS_TO_ACTIVE = "(julianday(v.first_active_at) - julianday(COALESCE(v.disclosed_at, substr(v.published, 1, 10))))"
+SORTS["speed"] = f"{DAYS_TO_ACTIVE} ASC NULLS LAST, v.e_level DESC"
 
 
 def _since(hours: float, now: datetime | None = None) -> str:
@@ -92,7 +93,7 @@ class Filters:
     poc: str | None = None             # trusted | suspicious | None
     include_missing: bool = False      # CVE Program'da kaydı olmayan (hatalı/yayınlanmamış) ID'ler
     kev_due: str | None = None         # "N" (N gün içinde dolan) | "overdue" | None
-    fast: int | None = None            # yayından sonraki N gün içinde sömürü kanıtı
+    fast: int | None = None            # ilk kamuya açıklamadan sonraki N gün içinde sömürü kanıtı
     conflict: bool = False             # ⚖ resmî yalanlama/düzeltme ile çelişen sömürü kanıtı
     single_source: bool = False        # yalnızca tek bağımsız kaynak grubuna dayanan E3
     zdi_0day: bool = False             # ZDI'ın yamasız (0Day) açıkladıkları
@@ -176,7 +177,8 @@ def parse(params: dict) -> Filters:
 
 def build(f: Filters, include_levels: bool = True, now: datetime | None = None) -> tuple[list[str], list, list[dict]]:
     """(where parçaları, argümanlar, uygulanan filtre özeti)."""
-    where = ["COALESCE(v.title, '') != 'REJECTED'"]
+    # Sayaçlarla aynı ölçüt (db.NOT_REJECTED): geri çekilmiş kayıt durumu; eski kayıtlar için başlık da
+    where = ["COALESCE(v.record_status, '') != 'rejected' AND COALESCE(v.title, '') != 'REJECTED'"]
     args: list = []
     applied: list[dict] = []
     exact = bool(f.q and CVE_EXACT.match(f.q))
@@ -246,7 +248,7 @@ def build(f: Filters, include_levels: bool = True, now: datetime | None = None) 
     if f.fast is not None:
         where.append(f"{DAYS_TO_ACTIVE} <= ?")
         args.append(f.fast)
-        applied.append({"key": "fast", "label": f"Yayından ≤{f.fast} günde sömürüldü"})
+        applied.append({"key": "fast", "label": f"Açıklamadan ≤{f.fast} günde sömürüldü"})
     if f.ransomware:
         where.append("v.ransomware = 1")
         applied.append({"key": "ransomware", "label": "Ransomware"})
