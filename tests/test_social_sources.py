@@ -63,6 +63,7 @@ def test_cvemon_empty_feed_is_error(conn):
 # --- Hacker News ---
 
 def hit(oid, text, ts="2026-12-20T09:27:59.000Z", **kw):
+    """author yoksa objectID yazar yerine geçer."""
     return {"objectID": oid, "created_at": ts, "comment_text": text, **kw}
 
 
@@ -90,6 +91,8 @@ def test_hn_collector_writes_sightings_and_trend(conn, monkeypatch):
     assert [tuple(r) for r in rows] == [
         ("hn:10:CVE-2026-0001", "CVE-2026-0001", "seen", "https://news.ycombinator.com/item?id=10", "2026-12-20T09:27:59Z"),
         ("hn:12:CVE-2026-0001", "CVE-2026-0001", "seen", "https://news.ycombinator.com/item?id=12", "2026-12-20T09:27:59Z")]
+    assert {r[0] for r in conn.execute("SELECT author FROM sightings")} == {"news.ycombinator.com/10",
+                                                                         "news.ycombinator.com/12"}
     msg = conn.execute("SELECT message FROM source_state WHERE source = 'ycombinator'").fetchone()[0]
     assert msg == "+2 bahsetme (3 yazı/yorum tarandı)"
     # İlk çalıştırma gündem hesabını tetiklemez; sonraki çalıştırma yeni bahsetmede tetikler, tekrar eden hit eklenmez

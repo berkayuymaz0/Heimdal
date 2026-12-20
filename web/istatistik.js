@@ -227,7 +227,7 @@ function render() {
       <span class="sub num">${i + 1}</span><span class="lvl l${t.e_level}">E${t.e_level}</span>
       <a class="mono" href="/?q=${encodeURIComponent(t.cve_id)}&levels=3,2,1,0">${esc(t.cve_id)}</a>
       <span class="t sub">${esc(prodName(t) || t.title || "")}</span>
-      <span class="sub num" title="son 24 saat / 7 gün">${fmt(t.seen_24h)} / ${fmt(t.seen_7d)} bahis</span></li>`).join("")}</ol>`
+      <span class="sub num" title="bahseden farklı kişi, son 24 saat / 7 gün (otomatik CVE hesapları hariç)">${fmt(t.seen_24h)} / ${fmt(t.seen_7d)} kişi</span></li>`).join("")}</ol>`
     : '<div class="empty">Son 7 günde bildirim yok</div>';
 
   const C = data.conflicts || { count: 0, items: [] };

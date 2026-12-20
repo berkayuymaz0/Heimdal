@@ -240,7 +240,7 @@ def compose_digest(conn, now: datetime | None = None, base: str | None = None) -
     if trend:
         out += ["", "🔥 <b>Gündem</b>"] + [
             f"• {telegram._lead(r, 40)}{telegram._cve_link(r['cve_id'], base)} {telegram.LEVEL_ICON[r['lvl']]}"
-            + (f" {exposure.SHORT[r['exposure']]}" if r["exposure"] else "") + f" · {r['seen_24h'] or 0} bahsetme"
+            + (f" {exposure.SHORT[r['exposure']]}" if r["exposure"] else "") + f" · {r['seen_24h'] or 0} kişi"
             for r in trend]
     total = {r[0]: r[1] for r in conn.execute(
         f"SELECT e_level, COUNT(*) FROM vulns WHERE e_level >= 2 AND {db.NOT_REJECTED} GROUP BY e_level")}

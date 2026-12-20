@@ -100,7 +100,7 @@ def test_norm_ts():
 def test_shadowserver_summary(tmp_path):
     conn = db.connect(tmp_path / "t.db")
     for i, day in enumerate(["2026-12-10", "2026-12-10", "2026-12-12"]):
-        conn.execute("INSERT INTO sightings VALUES (?,?,?,?,?)",
+        conn.execute("INSERT INTO sightings(uuid, cve_id, type, source, ts) VALUES (?,?,?,?,?)",
                      (f"u{i}", "CVE-2026-9", "exploited", f"The Shadowserver (honeypot) - ({day})", f"{day}T00:00:00Z"))
     assert CirclCollector._sync_shadowserver(conn, {"CVE-2026-9"}) == {"CVE-2026-9"}
     d = conn.execute("SELECT kind, detail FROM evidence WHERE source='shadowserver'").fetchone()
@@ -114,10 +114,13 @@ def test_spike_rule(s24, prev7, spike):
     assert trend.is_spike(s24, prev7) is spike
 
 
-def _seen(conn, cve, n, at):
+def _seen(conn, cve, n, at, author=None):
+    """n farklı kişinin (author verilirse aynı hesabın n paylaşımı) bahsetmesi."""
     for i in range(n):
-        conn.execute("INSERT INTO sightings VALUES (?,?,?,?,?)",
-                     (f"{cve}-{at}-{i}", cve, "seen", "https://bsky.app/x", at.strftime("%Y-%m-%dT%H:%M:%SZ")))
+        url = f"https://bsky.app/profile/{author or f'user{i}.bsky.social'}/post/{cve}-{i}"
+        conn.execute("INSERT INTO sightings(uuid, cve_id, type, source, ts, author) VALUES (?,?,?,?,?,?)",
+                     (f"{cve}-{at}-{i}-{author}", cve, "seen", url, at.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                      trend.author_of(url)))
 
 
 def test_trend_compute_and_rearm(tmp_path):
@@ -129,6 +132,45 @@ def test_trend_compute_and_rearm(tmp_path):
     assert v == {"CVE-2026-5": 6, "CVE-2026-6": 0}
     assert conn.execute("SELECT kind FROM events").fetchone()[0] == "trend"
     assert trend.compute(conn, now=NOW + timedelta(hours=1)) == 0   # 7 gün içinde tekrar olay yok
+
+
+def test_author_of():
+    a = trend.author_of
+    assert a("https://bsky.app/profile/Cve.Skyfleet.Blue/post/3l") == "cve.skyfleet.blue"
+    assert a("https://infosec.exchange/@cve/1176") == "infosec.exchange/cve"
+    assert a("https://infosec.exchange/users/offseq/statuses/1176") == "infosec.exchange/offseq"
+    assert a("https://t.me/GithubRedTeam/123") == "t.me/githubredteam"
+    assert a("https://lore.kernel.org/linux-cve-announce/2026") == "lore.kernel.org"
+
+
+def test_trend_counts_people_not_bots(tmp_path):
+    """Aynı hesabın çok paylaşımı tek kişidir; ayda 50+ farklı CVE paylaşan hesaplar (botlar) sayılmaz."""
+    conn = db.connect(tmp_path / "t.db")
+    for b in range(6):                                              # 6 CVE botu, her biri 50 farklı CVE
+        for k in range(trend.AUTO_MIN_CVES):
+            _seen(conn, f"CVE-2026-{1000 + k}", 1, NOW - timedelta(days=5), author=f"bot{b}.bsky.social")
+        _seen(conn, "CVE-2026-7", 1, NOW - timedelta(hours=1), author=f"bot{b}.bsky.social")
+    _seen(conn, "CVE-2026-7", 1, NOW - timedelta(hours=1))           # tek kişi
+    _seen(conn, "CVE-2026-8", 9, NOW - timedelta(hours=1), author="fan.bsky.social")   # tek kişinin 9 paylaşımı
+    _seen(conn, "CVE-2026-9", 5, NOW - timedelta(hours=1))           # 5 farklı kişi
+    assert trend.compute(conn, now=NOW) == 1
+    assert conn.execute("SELECT cve_id FROM events WHERE kind = 'trend'").fetchall()[0][0] == "CVE-2026-9"
+    assert conn.execute("SELECT COUNT(*) FROM auto_authors").fetchone()[0] == 6
+    s = dict(conn.execute("SELECT cve_id, seen_24h FROM vulns WHERE cve_id IN ('CVE-2026-7','CVE-2026-9')").fetchall())
+    assert s == {"CVE-2026-9": 5}          # CVE-2026-7: 1 kişi, izleme eşiğinin altında
+
+
+def test_migration_fills_sighting_author(tmp_path):
+    p = tmp_path / "old.db"
+    old = sqlite3.connect(p)
+    old.executescript("CREATE TABLE sightings (uuid TEXT PRIMARY KEY, cve_id TEXT NOT NULL, type TEXT NOT NULL,"
+                      " source TEXT, ts TEXT NOT NULL);"
+                      "INSERT INTO sightings VALUES ('a','CVE-2026-1','seen','https://infosec.exchange/@cve/1','2026-12-01T00:00:00Z');"
+                      "INSERT INTO sightings VALUES ('b','CVE-2026-1','exploited','The Shadowserver','2026-12-01T00:00:00Z');")
+    old.commit()
+    old.close()
+    conn = db.connect(p)
+    assert dict(conn.execute("SELECT uuid, author FROM sightings").fetchall()) == {"a": "infosec.exchange/cve", "b": None}
 
 
 # ---------------- Şema geçişi ve bildirim ----------------

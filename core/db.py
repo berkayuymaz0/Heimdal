@@ -109,6 +109,8 @@ CREATE TABLE IF NOT EXISTS sightings (
 );
 CREATE INDEX IF NOT EXISTS ix_sightings_cve ON sightings(cve_id, type, ts);
 CREATE INDEX IF NOT EXISTS ix_sightings_type_ts ON sightings(type, ts);
+-- Otomatik hesaplar (30 günde ≥50 farklı CVE paylaşan yazarlar; core/trend.py her hesapta yeniler)
+CREATE TABLE IF NOT EXISTS auto_authors (author TEXT PRIMARY KEY);
 
 CREATE TABLE IF NOT EXISTS poc_repos (
     url TEXT PRIMARY KEY,
@@ -358,6 +360,8 @@ MIGRATIONS = {
     # Kaynağın verdiği gerçek tarih (KEV dateAdded, Exploit-DB yayın tarihi...). Yoksa ve kanıt ilk
     # çalıştırmadan sonra geldiyse görüldüğü an; ilk çalıştırmada (bootstrap) gelen tarihsiz kanıtta boş kalır.
     "evidence": {"source_date": "TEXT"},
+    # Bahsetmenin yazarı (core/trend.author_of): gündem farklı kişileri sayar, otomatik hesapları ayırır
+    "sightings": {"author": "TEXT"},
     # source: olayı tetikleyen kaynak (iz sürmek için)
     "events": {"kind": "TEXT NOT NULL DEFAULT 'level'", "source": "TEXT"},
     "push_subscriptions": {"notify_trending": "INTEGER NOT NULL DEFAULT 0"},
@@ -392,6 +396,11 @@ def _migrate(conn: sqlite3.Connection) -> None:
         conn.execute("DELETE FROM http_cache")
         from core.exploitability import refresh_speed
         refresh_speed(conn)
+    if "sightings.author" in added:
+        from core.trend import author_of
+        rows = conn.execute("SELECT uuid, source FROM sightings WHERE type = 'seen'").fetchall()
+        conn.executemany("UPDATE sightings SET author = ? WHERE uuid = ?", [(author_of(s), u) for u, s in rows])
+        conn.execute("CREATE INDEX IF NOT EXISTS ix_sightings_author ON sightings(type, author, ts)")
     if ("vulns.e3_groups" in added or "vulns.e3_basis" in added) and "e_level" in vcols:
         from core.provenance import refresh_groups
         refresh_groups(conn)

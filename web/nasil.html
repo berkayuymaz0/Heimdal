@@ -204,8 +204,9 @@
     <section id="gundem">
       <h2>Gündem sinyali 🔥</h2>
       <p class="lead">CIRCL Vulnerability-Lookup, sosyal medyada (Mastodon, Bluesky, Telegram vb.) CVE'lerden bahsedilmesini toplar; Heimdal buna Hacker News tartışmalarını ekler. Bunu bir seviye kanıtı olarak değil, <b>ayrı bir dikkat sinyali</b> olarak kullanır.</p>
-      <div class="formula">gündeme girer ⇔ son 24 saat ≥ 5 bahsetme<br>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;VE son 24 saat ≥ 3 × (önceki 7 günün günlük ortalaması, en az 1)</div>
+      <div class="formula">gündeme girer ⇔ son 24 saatte bahseden kişi ≥ 5<br>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;VE son 24 saat ≥ 3 × (önceki 7 günün günlük ortalaması, en az 1)</div>
       <ul class="plain">
+        <li><b>Kişi sayılır, bahsetme değil:</b> Aynı hesabın on paylaşımı tek kişidir. Son 30 günde 50 veya daha fazla farklı CVE paylaşan hesaplar (CVE botları, kernel posta listesi, CERT yayın siteleri) otomatik sayılır ve gündeme katılmaz; bahsetmelerin büyük çoğunluğu bunlardandır.</li>
         <li>Hep konuşulan eski CVE'ler değil, <b>ani artış</b> yakalanır.</li>
         <li>Aynı CVE en fazla 7 günde bir gündem olayı üretir.</li>
         <li>Seviyeden bağımsızdır: E0 bir CVE de gündeme girebilir; bu genellikle exploit çıkmak üzere olduğunun işaretidir.</li>

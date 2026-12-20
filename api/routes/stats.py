@@ -86,13 +86,16 @@ def _merge_vendors(rows) -> list[dict]:
 
 
 # CISA'nın kendi kayıtları ve KEV'i aktaran kaynaklar "önce" sayılmaz (EUVD, KEV verisini otomatik aktarır)
-KEV_ECHO = ("cisa_kev", "cisa_ssvc", "euvd")
+# CISA'nın kendi kayıtları (KEV, SSVC kararı, ICS bildirimi ve CIRCL'deki CISA KEV kopyası) "KEV'den önce" sayılmaz.
+# Başka kaynakların KEV kopyaları ayrıca elenmez: kopya, kaynağından önce tarihli olamaz. ENISA bazen KEV'den önce
+# listeler (EUVD'nin "exploited since" tarihi sonradan KEV gününe kayabilir; ilk görülen tarih saklanır).
+NOT_CISA = ("NOT (e.source IN ('cisa_kev', 'cisa_ssvc', 'cisa_ics')"
+            " OR (e.source = 'circl' AND e.detail LIKE 'KEV kataloğu: CISA %'))")
 
 
 def kev_lead(conn, since_date: str) -> dict:
     """Dönemde KEV'e eklenenlerden kaçında CISA dışı bir kaynağın aktif sömürü kanıtı KEV'den önce vardı.
     Tarih kaynağın kendi tarihidir (yoksa Heimdal'ın ilk görmesi); Heimdal'ın o kaynağı okuduğu an değildir."""
-    marks = ",".join("?" * len(KEV_ECHO))
     rows = conn.execute(
         f"""SELECT v.cve_id, v.title, v.vendor, v.kev_date, f.first_date, f.source,
                    CAST(julianday(v.kev_date) - julianday(f.first_date) AS INTEGER) AS days
@@ -102,10 +105,10 @@ def kev_lead(conn, since_date: str) -> dict:
                            ROW_NUMBER() OVER (PARTITION BY e.cve_id
                                               ORDER BY COALESCE(e.source_date, substr(e.first_seen, 1, 10)), e.source) rn
                     FROM evidence e
-                    WHERE e.kind = 'active' AND e.confidence = 'high' AND e.source NOT IN ({marks}))
+                    WHERE e.kind = 'active' AND e.confidence = 'high' AND {NOT_CISA})
                 WHERE rn = 1) f ON f.cve_id = v.cve_id
             WHERE v.kev_date >= ? AND {db.NOT_REJECTED.replace('record_status', 'v.record_status')}
-              AND f.first_date < v.kev_date""", (*KEV_ECHO, since_date)).fetchall()
+              AND f.first_date < v.kev_date""", (since_date,)).fetchall()
     total = conn.execute(f"SELECT COUNT(*) FROM vulns WHERE kev_date >= ? AND {db.NOT_REJECTED}",
                          (since_date,)).fetchone()[0]
     days = sorted(r["days"] for r in rows)

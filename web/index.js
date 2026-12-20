@@ -257,8 +257,8 @@ function rowHtml(v) {
     v.e_level === 3 && v.e3_basis && `<span class="badge b-low" title="Aktif sömürü kanıtı yalnızca derleyici kaynağa (${esc(v.e3_basis)}) dayanıyor; CISA, üretici veya CERT henüz doğrulamadı. Derleyiciler başka raporları toplar, kriterleri daha geniştir.">yalnız ${esc(v.e3_basis)}</span>`,
     v.ransomware && '<span class="badge b-ransom">Ransomware</span>',
     v.hype != null && `<span class="badge b-trend" title="Intruder cvemon: sosyal medyada (X dahil) son 24 saatin en çok konuşulan CVE'leri arasında, sıra #${v.hype_rank}. Hype puanı 0–100, yılın en çok konuşulanlarına göre.">📣 sosyal · ${v.hype}</span>`,
-    v.trending ? `<span class="badge b-trend" title="24 saatte ${v.seen_24h} bahsetme">🔥 Gündemde · ${v.seen_24h}</span>`
-      : v.seen_24h ? `<span class="badge" title="24 saatte sosyal medya bahsetmesi">💬 ${v.seen_24h}</span>` : "",
+    v.trending ? `<span class="badge b-trend" title="24 saatte ${v.seen_24h} farklı kişi bahsetti (otomatik CVE hesapları hariç)">🔥 Gündemde · ${v.seen_24h}</span>`
+      : v.seen_24h ? `<span class="badge" title="24 saatte bahseden farklı kişi (otomatik CVE hesapları hariç)">💬 ${v.seen_24h}</span>` : "",
     bad && `<span class="badge b-warn" title="Şüpheli veya kaldırılmış PoC deposu">⚠ şüpheli PoC ×${bad}</span>`,
     v.poc_trust.guvenilir && `<span class="badge b-ok">✓ güvenilir PoC ×${v.poc_trust.guvenilir}</span>`,
     v.ssvc_automatable === "yes" && '<span class="badge" title="SSVC: otomatize edilebilir">🤖 otomatize</span>',
@@ -487,13 +487,15 @@ function signalSection(v) {
   if (!Object.keys(c).length && !v.seen_7d && !hypeFresh) return "";
   const recent = v.sightings.recent_seen.map(r =>
     `<li><a href="${esc(safeUrl(r.source))}" target="_blank" rel="noopener noreferrer">${esc(new URL(r.source).hostname)}</a>
-     <span class="sub">${esc(day(r.ts))}</span></li>`).join("");
+     <span class="sub">${esc(day(r.ts))}${r.automated ? " · otomatik hesap" : ""}</span></li>`).join("");
+  const auto = v.sightings.auto_7d || 0;
   return `<h3>Topluluk sinyalleri</h3>
     <dl>
       ${hypeFresh ? `<dt>Sosyal gündem</dt><dd><span class="badge b-trend">📣 hype ${esc(v.hype)}</span> · gündem sırası #${esc(v.hype_rank)}
         · <a href="https://cvemon.intruder.io/cves/${encodeURIComponent(v.cve_id)}" target="_blank" rel="noopener noreferrer">Intruder cvemon ↗</a>
         <div class="sub">X dahil sosyal medyada son 24 saatin en çok konuşulan 10 CVE'si arasında (son: ${esc(day(v.hype_at))}). Seviyeyi etkilemez.</div></dd>` : ""}
-      <dt>Bahsetmeler</dt><dd><span class="sub">Mastodon, Bluesky, Telegram (CIRCL) ve Hacker News</span><br>24 saat: ${fmt(v.seen_24h)} · 7 gün: ${fmt(v.seen_7d)} · son 90 gün: ${fmt(c.seen || 0)}
+      <dt>Bahsetmeler</dt><dd><span class="sub">Mastodon, Bluesky, Telegram (CIRCL) ve Hacker News</span><br>Bahseden kişi — 24 saat: ${fmt(v.seen_24h)} · 7 gün: ${fmt(v.seen_7d)}
+        <div class="sub">Otomatik CVE hesapları (ayda 50+ farklı CVE paylaşan botlar, yayın siteleri) sayılmaz${auto ? `; 7 günde ayrıca ${fmt(auto)} otomatik paylaşım` : ""}. Son 90 günde toplam ${fmt(c.seen || 0)} bahsetme.</div>
         ${v.trending_at ? ` · <span class="badge b-trend">🔥 gündeme girdi ${esc(day(v.trending_at))}</span>` : ""}</dd>
       <dt>Sömürü bildirimi</dt><dd>${fmt(c.exploited || 0)}</dd>
       <dt>PoC bildirimi</dt><dd>${fmt(c["published-proof-of-concept"] || 0)}</dd>

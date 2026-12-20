@@ -71,7 +71,7 @@ def test_default_level_is_e2_and_trends_sent(tg):
     _, sent = tg
     n = telegram.notify([ev("CVE-2026-0001", 2), ev("CVE-2026-0002", 1),
                          {**ev("CVE-2026-0003", 1, kind="trend"), "seen_24h": 40}], mem())
-    assert n == 2 and "SİLAHLANMIŞ EXPLOIT</b> · E2" in sent[0] and "GÜNDEMDE" in sent[1] and "40 bahsetme" in sent[1]
+    assert n == 2 and "SİLAHLANMIŞ EXPLOIT</b> · E2" in sent[0] and "GÜNDEMDE" in sent[1] and "40 kişi bahsetti" in sent[1]
     assert "<b><b>" not in sent[0]
 
 
@@ -268,7 +268,7 @@ def test_e0_trend_filtered_unless_internet(tg):
 def test_level_and_trend_same_cve_single_message(tg):
     _, sent = tg
     n = telegram.notify([ev("CVE-2026-0005", 3), {**ev("CVE-2026-0005", 3, kind="trend"), "seen_24h": 55}], mem())
-    assert n == 1 and "🔥 <b>Gündemde</b> · son 24 saatte 55 bahsetme" in sent[0] and "AKTİF SÖMÜRÜ" in sent[0]
+    assert n == 1 and "🔥 <b>Gündemde</b> · son 24 saatte 55 kişi bahsetti" in sent[0] and "AKTİF SÖMÜRÜ" in sent[0]
 
 
 # ---------------- Bot komutları ve günlük özet ----------------

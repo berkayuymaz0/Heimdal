@@ -55,9 +55,10 @@ class YcombinatorCollector(Collector):
             if not oid or not ts:
                 continue
             for cve in mentions(h):
-                cur = conn.execute("INSERT OR IGNORE INTO sightings(uuid, cve_id, type, source, ts) VALUES (?,?,?,?,?)",
-                                   (f"hn:{oid}:{cve}", cve, "seen", f"https://news.ycombinator.com/item?id={oid}",
-                                    ts[:19] + "Z"))
+                cur = conn.execute(
+                    "INSERT OR IGNORE INTO sightings(uuid, cve_id, type, source, ts, author) VALUES (?,?,?,?,?,?)",
+                    (f"hn:{oid}:{cve}", cve, "seen", f"https://news.ycombinator.com/item?id={oid}", ts[:19] + "Z",
+                     f"news.ycombinator.com/{(h.get('author') or oid)}".lower()))
                 self._new += cur.rowcount
         # İlk çalıştırmada gündem hesaplanmaz: olaysız hesap trending_at'i yazar ve CIRCL'ın o CVE için yakında
         # üreteceği gerçek gündem olayını bastırırdı. Sayaçlar CIRCL'ın bir sonraki turunda zaten yenilenir.

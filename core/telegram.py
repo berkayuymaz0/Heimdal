@@ -163,7 +163,7 @@ def _single_level(e, base: str | None) -> str:
     if _title(e):
         out.append(f"<i>{_esc(_title(e))}</i>")
     if e.get("trend_merged"):
-        out.append(f"🔥 <b>Gündemde</b> · son 24 saatte {_esc(e.get('seen_24h') or '?')} bahsetme")
+        out.append(f"🔥 <b>Gündemde</b> · son 24 saatte {_esc(e.get('seen_24h') or '?')} kişi bahsetti")
     p = e.get("why_parts")
     if p or e.get("why"):
         was = f" · E{e['old_level']} → E{lvl}" if e.get("old_level") is not None else ""
@@ -256,7 +256,7 @@ def trend_messages(events: list, base: str | None = None) -> list[str]:
     if len(events) <= MAX_SINGLE:
         out = []
         for e in events:
-            lines = [f"🔥 <b>GÜNDEMDE</b> · son 24 saatte {_esc(e.get('seen_24h') or '?')} bahsetme",
+            lines = [f"🔥 <b>GÜNDEMDE</b> · son 24 saatte {_esc(e.get('seen_24h') or '?')} kişi bahsetti",
                      *([_product_line(e)] if _product_line(e) else []), *_exposure_lines(e), _cve_head(e['cve_id'], base)]
             if _title(e):
                 lines.append(f"<i>{_esc(_title(e))}</i>")
@@ -268,7 +268,7 @@ def trend_messages(events: list, base: str | None = None) -> list[str]:
         lines.append(f"• {_lead(e)}{_cve_link(e['cve_id'], base)}"
                      + (f" {exposure.SHORT[e['exposure']]}" if e.get("exposure") else "")
                      + (f" {LEVEL_ICON[e['new_level']]} E{e['new_level']}" if e["new_level"] else "")
-                     + f" · {_esc(e.get('seen_24h') or '?')} bahsetme")
+                     + f" · {_esc(e.get('seen_24h') or '?')} kişi")
     if len(events) > SUMMARY_IDS:
         lines.append(f"… ve {len(events) - SUMMARY_IDS} zafiyet daha")
     lines += _legend(events[:SUMMARY_IDS])

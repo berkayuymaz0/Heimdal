@@ -123,9 +123,11 @@ class CirclCollector(Collector):
                         cve = (s.get("vulnerability") or "").strip().upper()
                         if not CVE_RE.fullmatch(cve) or not s.get("uuid"):
                             continue
+                        src = (s.get("source") or "")[:500]
                         cur = conn.execute(
-                            "INSERT OR IGNORE INTO sightings(uuid, cve_id, type, source, ts) VALUES (?,?,?,?,?)",
-                            (s["uuid"], cve, typ, (s.get("source") or "")[:500], norm_ts(s.get("creation_timestamp"))))
+                            "INSERT OR IGNORE INTO sightings(uuid, cve_id, type, source, ts, author) VALUES (?,?,?,?,?,?)",
+                            (s["uuid"], cve, typ, src, norm_ts(s.get("creation_timestamp")),
+                             trend.author_of(src) if typ == "seen" else None))
                         if cur.rowcount == 0:
                             continue
                         new_count += 1

@@ -144,9 +144,14 @@ def vuln_detail(cve_id: str):
                          " WHEN 'supheli' THEN 2 ELSE 3 END, stars DESC", (cve_id, cve_id)).fetchall()
     sightings = {r[0]: r[1] for r in conn.execute(
         "SELECT type, COUNT(*) FROM sightings WHERE cve_id = ? GROUP BY type", (cve_id,))}
+    # Önce kişilerin paylaşımları; otomatik hesaplar (CVE botları, yayın siteleri) sona ve ayrıca sayılır
     recent_seen = conn.execute(
-        "SELECT source, ts FROM sightings WHERE cve_id = ? AND type = 'seen' AND source LIKE 'http%'"
-        " ORDER BY ts DESC LIMIT 10", (cve_id,)).fetchall()
+        "SELECT source, ts, author IN (SELECT author FROM auto_authors) AS automated FROM sightings"
+        " WHERE cve_id = ? AND type = 'seen' AND source LIKE 'http%' ORDER BY automated, ts DESC LIMIT 10",
+        (cve_id,)).fetchall()
+    seen_auto_7d = conn.execute(
+        "SELECT COUNT(*) FROM sightings WHERE cve_id = ? AND type = 'seen' AND ts >= ?"
+        " AND author IN (SELECT author FROM auto_authors)", (cve_id, iso_since(7 * 24))).fetchone()[0]
     context = conn.execute("SELECT source, kind, value, url, source_date, seen_at FROM context WHERE cve_id = ?"
                            " ORDER BY kind, COALESCE(source_date, substr(seen_at, 1, 10)) DESC", (cve_id,)).fetchall()
     groups = cve_groups(conn, cve_id)
@@ -167,7 +172,8 @@ def vuln_detail(cve_id: str):
     d["affected"] = [dict(a) for a in aff]
     d["events"] = [dict(e) for e in events]
     d["poc_repos"] = [dict(r) | {"reasons": json.loads(r["reasons"] or "[]")} for r in repos]
-    d["sightings"] = {"counts": sightings, "recent_seen": [dict(r) for r in recent_seen]}
+    d["sightings"] = {"counts": sightings, "recent_seen": [dict(r) | {"automated": bool(r["automated"])}
+                                                           for r in recent_seen], "auto_7d": seen_auto_7d}
     d["context"] = [dict(c) for c in context]
     d["independent_groups"] = groups if d["e_level"] == 3 else []
     d["conflict"] = bool(conflict)

@@ -118,7 +118,8 @@ altına inerse uyarı verir (Telegram durum mesajında da görünür).
 `/istatistik.html` (üst bardaki "📊 İstatistik"): günlük seviye yükselmeleri, KEV eklemeleri, en çok aktif sömürülen
 vendor'lar (tıklayınca radarda açılır), kaynak katkısı (hangi kaynak kaç E3'ü tek başına kanıtlıyor), exploit hızı dağılımı ve
 **CISA KEV'den önce**: dönemde KEV'e eklenenlerden kaçında CISA dışı bir kaynağın aktif sömürü kanıtının KEV'den önce
-tarihli olduğu (medyan gün farkı, ilk kanıtı veren kaynak; EUVD KEV'i aktardığı için sayılmaz; tarih kaynağın kendi tarihidir).
+tarihli olduğu (medyan gün farkı, ilk kanıtı veren kaynak; CISA'nın kendi kayıtları — KEV, SSVC, ICS ve CIRCL'deki CISA kopyası — sayılmaz,
+başka kaynakların KEV kopyaları KEV'den önce tarihli olamayacağı için ayrıca elenmez; tarih kaynağın kendi tarihidir).
 Her grafiğin altında tablo görünümü vardır.
 
 ## Exploit hızı ve KEV yama son tarihi
@@ -210,8 +211,11 @@ Bu bölümdeki özellikler örnek VulnRadar projesinden uyarlandı. **Hiçbiri s
 ## Gündem (sosyal medya sinyali)
 
 CIRCL Vulnerability-Lookup'taki `seen` kayıtları (Bluesky, Mastodon, infosec.exchange, Telegram…) ve Hacker News'te
-CVE numarası geçen hikâye/yorumlar (`collectors/ycombinator.py`, Algolia HN Search API, anahtarsız) CVE başına sayılır.
-24 saatte ≥5 bahsetme ve önceki 7 günün günlük ortalamasının ≥3 katı olursa CVE **🔥 Gündemde** işaretlenir
+CVE numarası geçen hikâye/yorumlar (`collectors/ycombinator.py`, Algolia HN Search API, anahtarsız) CVE başına
+**farklı kişi** olarak sayılır. Otomatik hesaplar sayılmaz: son 30 günde 50 veya daha fazla farklı CVE paylaşan
+yazarlar (CVE botları, `lore.kernel.org`, HKCERT gibi yayın siteleri). Ölçümde bahsetmelerin %85'i bu hesaplardan
+geliyordu; ham sayımda yeni bir CVE'yi beş bot paylaşınca gündem oluşuyordu. Liste sabit değildir, her hesapta yenilenir.
+24 saatte ≥5 kişi ve önceki 7 günün günlük ortalamasının ≥3 katı olursa CVE **🔥 Gündemde** işaretlenir
 (aynı CVE için 7 günde bir). Gündem, seviyeden bağımsızdır: henüz kanıtı olmayan (E0) bir CVE de gündeme girebilir.
 
 **X (Twitter) ve diğer kapalı platformlar.** X'in okuma API'si ücretli (2026'dan beri gönderi başına), Nitter kapatıldı;

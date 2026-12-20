@@ -76,17 +76,20 @@ def test_kev_lead(conn):
         for src, d, conf in others:
             db.add_evidence(conn, cve, src, "active", f"u-{src}", "x", conf, source_date=d)
     kev("CVE-2026-1", "2026-12-10", ("shadowserver", "2026-12-01", "high"))          # 9 gün önce
-    kev("CVE-2026-2", "2026-12-10", ("euvd", "2026-11-01", "high"),                    # EUVD KEV'i aktarır: sayılmaz
-        ("cisa_ssvc", "2026-11-01", "high"), ("thehackernews", "2026-11-01", "low"))   # düşük güven sayılmaz
+    kev("CVE-2026-2", "2026-12-10", ("cisa_ssvc", "2026-11-01", "high"),               # CISA'nın kendisi sayılmaz
+        ("thehackernews", "2026-11-01", "low"))                                         # düşük güven sayılmaz
+    db.add_evidence(conn, "CVE-2026-2", "circl", "active", "u-cisa", "KEV kataloğu: CISA (CIRCL)", "high",
+                    source_date="2026-11-02")                                            # CIRCL'deki CISA kopyası
+    kev("CVE-2026-6", "2026-12-10", ("euvd", "2026-12-05", "high"))                    # ENISA KEV'den önce: sayılır
     kev("CVE-2026-3", "2026-12-15", ("vulncheck_kev", "2026-12-16", "high"))           # KEV'den sonra
     kev("CVE-2026-4", "2026-12-18", ("zeroday_itw", "2026-12-15", "high"), ("circl", "2026-12-17", "high"))
     kev("CVE-2020-5", "2020-01-01", ("circl", "2019-01-01", "high"))                   # dönem dışı
-    recompute(conn, {f"CVE-2026-{i}" for i in range(1, 5)}, emit_events=False)
+    recompute(conn, {f"CVE-2026-{i}" for i in range(1, 7)}, emit_events=False)
     r = kev_lead(conn, "2026-11-20")
-    assert (r["total"], r["earlier"], r["median_days"]) == (4, 2, 6)                  # 9 ve 3 günün medyanı
-    assert r["by_source"] == [{"source": "shadowserver", "n": 1}, {"source": "zeroday_itw", "n": 1}]
-    assert [(i["cve_id"], i["source"], i["days"]) for i in r["items"]] == [("CVE-2026-4", "zeroday_itw", 3),
-                                                                           ("CVE-2026-1", "shadowserver", 9)]
+    assert (r["total"], r["earlier"], r["median_days"]) == (5, 3, 5)                  # 9, 5 ve 3 günün medyanı
+    assert sorted((x["source"], x["n"]) for x in r["by_source"]) == [("euvd", 1), ("shadowserver", 1), ("zeroday_itw", 1)]
+    assert [(i["cve_id"], i["source"], i["days"]) for i in r["items"]] == [
+        ("CVE-2026-4", "zeroday_itw", 3), ("CVE-2026-1", "shadowserver", 9), ("CVE-2026-6", "euvd", 5)]
 
 
 def test_stats_series_has_kev_lead(conn):
