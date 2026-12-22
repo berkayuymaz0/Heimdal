@@ -13,7 +13,7 @@ const SRC = { cisa_kev: "CISA KEV", cisa_ssvc: "CISA SSVC", metasploit: "Metaspl
   ivanti: "Ivanti", apple: "Apple", chrome: "Google Chrome", android: "Android", certfr: "CERT-FR", cisa_ics: "CISA ICS",
   trickest: "Trickest", cna_exploits: "CNA beyanı", securityweek: "SecurityWeek", therecord: "The Record",
   helpnetsecurity: "Help Net Security", nvd: "NVD", rapid7: "Rapid7 Labs", zdi: "Zero Day Initiative",
-  patchstatus: "Linux yama durumu" };
+  patchstatus: "Linux yama durumu", vulnrichment: "CISA Vulnrichment" };
 
 // Kaynak -> ürettiği kanıt (koddaki toplayıcılarla aynı)
 const B = (k, t) => `<span class="badge b-${k}">${t}</span>`;
@@ -50,6 +50,7 @@ const ROLE = {
   cvemon: [B("trend", "gündem"), "–", "Intruder'ın sosyal medya (X dahil) gündem listesi: saatlik ilk 10 ve hype puanı; seviyeyi etkilemez"],
   poc_trust: [B("info", "güven analizi"), "–", "Şüpheli PoC kanıtlarını düşük güvene indirir"],
   cvelist: [B("info", "metadata") + B("active", "SSVC / CNA"), "yüksek", "Başlık, ürün, CVSS, CISA SSVC kararları ve CNA'nın kayıttaki exploit beyanı (ör. Juniper)"],
+  vulnrichment: [B("active", "SSVC") + B("poc", "PoC"), "yüksek", "CISA'nın tüm SSVC arşivi; CVE kaydı başka yoldan hiç okunmamış eski CVE'lerin poc/active kararlarını tamamlar, mevcut kararı değiştirmez"],
   epss: [B("info", "skor"), "–", "Sömürülme olasılığı; seviyeyi etkilemez"],
   rapid7: [B("active", "aktif") + B("poc", "PoC"), "karışık", "Kendi MDR/IR sömürü gözlemi yüksek; aktardığı haber ve PoC bilgisi düşük"],
   zdi: [B("info", "bağlam"), "–", "Yayımlanmış advisory'ler; yamasız (0Day) açıklananlar işaretlenir; seviyeyi etkilemez"],
@@ -61,7 +62,7 @@ async function loadSources() {
   document.getElementById("srcRows").innerHTML = list.map(s => {
     const [kind, conf, note] = ROLE[s.source] || ["–", "–", ""];
     return `<tr><td><b>${esc(s.label)}</b><div class="sub">${esc(note)}</div></td><td>${kind}</td><td>${esc(conf)}</td>
-      <td class="sub">${s.interval_minutes} dk</td>
+      <td class="sub">${s.interval_minutes >= 1440 ? s.interval_minutes / 1440 + " gün" : s.interval_minutes >= 60 ? s.interval_minutes / 60 + " saat" : s.interval_minutes + " dk"}</td>
       <td class="st-${esc(s.status || "")}">${esc({ ok: "çalışıyor", warn: "uyarı", error: "hata", disabled: "kapalı" }[s.status] || "bekliyor")}${s.stale_hours ? ` <span class="badge b-warn" title="Son başarılı çalışma ${esc(String(Math.round(s.stale_hours)))} saat önce (periyodunun 3 katından eski)">bayat · ${esc(String(Math.round(s.stale_hours)))} sa</span>` : ""}</td>
       <td class="num">${fmt(s.evidence_total)}</td></tr>`;
   }).join("");

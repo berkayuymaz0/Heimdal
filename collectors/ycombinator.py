@@ -18,7 +18,7 @@ MAX_PAGES = 10
 
 def mentions(hit: dict) -> set[str]:
     text = " ".join(str(hit.get(k) or "") for k in ("title", "url", "story_text", "comment_text"))
-    return {norm_cve(m) for m in CVE_RE.findall(html.unescape(text))}
+    return {c for c in (norm_cve(m) for m in CVE_RE.findall(html.unescape(text))) if db.valid_cve(c)}
 
 
 class YcombinatorCollector(Collector):

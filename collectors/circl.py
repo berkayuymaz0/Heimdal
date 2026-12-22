@@ -11,7 +11,7 @@ from urllib.parse import urlparse
 
 from core import db, http, trend
 from core.exploitability import recompute, refresh_speed
-from .base import CVE_RE, Collector, norm_cve
+from .base import Collector, norm_cve
 
 log = logging.getLogger("heimdal")
 API = "https://vulnerability.circl.lu/api/sighting/"
@@ -121,7 +121,7 @@ class CirclCollector(Collector):
                 for page in self._pages(typ, date_from):
                     for s in page:
                         cve = (s.get("vulnerability") or "").strip().upper()
-                        if not CVE_RE.fullmatch(cve) or not s.get("uuid"):
+                        if not db.valid_cve(cve) or not s.get("uuid"):
                             continue
                         src = (s.get("source") or "")[:500]
                         cur = conn.execute(

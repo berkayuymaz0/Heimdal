@@ -1,5 +1,6 @@
 """SQLite şeması ve yardımcılar."""
 import os
+import re
 import logging
 import sqlite3
 import threading
@@ -458,10 +459,38 @@ def connect(path: Path | str | None = None) -> sqlite3.Connection:
     return conn
 
 
-def ensure_vuln(conn: sqlite3.Connection, cve_id: str) -> None:
+_CVE_ID = re.compile(r"CVE-(\d{4})-\d+")
+
+
+def valid_cve(cve_id: str) -> bool:
+    """Gerçek olabilecek bir CVE numarası mı: 1999 ile gelecek yıl arası (CVE Program yeni yılın numaralarını
+    Aralık'ta dağıtmaya başlar). Metinlerdeki uydurmalar (CVE-1234-12345, CVE-2077-00666) elenir."""
+    m = _CVE_ID.fullmatch(cve_id or "")
+    return bool(m) and 1999 <= int(m.group(1)) <= datetime.now(timezone.utc).year + 1
+
+
+def ensure_vuln(conn: sqlite3.Connection, cve_id: str) -> bool:
+    if not valid_cve(cve_id):
+        return False
     conn.execute(
         "INSERT OR IGNORE INTO vulns(cve_id, first_seen) VALUES (?, ?)", (cve_id, now())
     )
+    return True
+
+
+CVE_TABLES = ("evidence", "affected", "events", "sightings", "poc_repos", "context", "telegram_outbox", "vulns")
+
+
+def purge_invalid_cves(conn) -> int:
+    """Geçersiz numaralı (uydurma yıl) CVE'leri tüm tablolardan siler; silinen CVE sayısını döner."""
+    bad = [r[0] for r in conn.execute("SELECT cve_id FROM vulns") if not valid_cve(r[0])]
+    bad += [r[0] for r in conn.execute("SELECT DISTINCT cve_id FROM sightings") if not valid_cve(r[0])]
+    bad = sorted(set(bad))
+    have = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    for t in CVE_TABLES:
+        if t in have and "cve_id" in {r[1] for r in conn.execute(f"PRAGMA table_info({t})")}:
+            conn.executemany(f"DELETE FROM {t} WHERE cve_id = ?", [(c,) for c in bad])
+    return len(bad)
 
 
 VULN_FIELDS = {
@@ -473,9 +502,8 @@ VULN_FIELDS = {
 
 def update_vuln(conn: sqlite3.Connection, cve_id: str, fields: dict, only_if_empty: bool = False) -> None:
     fields = {k: v for k, v in fields.items() if k in VULN_FIELDS and v is not None}
-    if not fields:
+    if not fields or not ensure_vuln(conn, cve_id):
         return
-    ensure_vuln(conn, cve_id)
     if only_if_empty:
         sets = ", ".join(f"{k} = COALESCE({k}, ?)" for k in fields)
     else:
@@ -491,7 +519,8 @@ def add_evidence(conn, cve_id: str, source: str, kind: str, url: str = "", detai
     seen_is_date: gerçek tarih yoksa yeni eklenen kanıtın tarihi "görüldüğü gün" olsun mu (yalnızca ilk
     çalıştırmadan sonra doğru; ilk çalıştırmada gelen eski kayıtların görülme günü gerçek tarih değildir).
     """
-    ensure_vuln(conn, cve_id)
+    if not ensure_vuln(conn, cve_id):
+        return False
     ts = now()
     sd = norm_date(source_date)
     if sd and sd > ts[:10]:
@@ -524,7 +553,8 @@ _KIND_RANK = {"active": 3, "weaponized": 2, "poc": 1}
 def add_context(conn, cve_id: str, source: str, kind: str, value: str | None, url: str = "",
                 source_date: str | None = None) -> bool:
     """Bağlam kaydı ekler veya değerini günceller; yeni eklendiyse True döner (seviyeye etkisi yoktur)."""
-    ensure_vuln(conn, cve_id)
+    if not ensure_vuln(conn, cve_id):
+        return False
     existed = conn.execute("SELECT 1 FROM context WHERE cve_id = ? AND source = ? AND kind = ? AND url = ?",
                            (cve_id, source, kind, url or "")).fetchone()
     conn.execute(

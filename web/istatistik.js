@@ -4,7 +4,7 @@ const SRC = { cisa_kev: "CISA KEV", cisa_ssvc: "CISA SSVC", euvd: "ENISA EUVD", 
   thehackernews: "The Hacker News", bleepingcomputer: "BleepingComputer", circl: "CIRCL", shadowserver: "Shadowserver", cvemon: "Intruder cvemon", ycombinator: "Hacker News (YC)",
   ivanti: "Ivanti PSIRT", apple: "Apple", chrome: "Google Chrome", android: "Android bülteni", certfr: "CERT-FR",
   cisa_ics: "CISA ICS", trickest: "Trickest", cna_exploits: "CNA beyanı", securityweek: "SecurityWeek",
-  therecord: "The Record", helpnetsecurity: "Help Net Security", rapid7: "Rapid7 Labs", cvelist: "CVE Program" };
+  therecord: "The Record", helpnetsecurity: "Help Net Security", rapid7: "Rapid7 Labs", cvelist: "CVE Program", vulnrichment: "CISA Vulnrichment" };
 const NS = "http://www.w3.org/2000/svg";
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fmt = n => Number(n || 0).toLocaleString("tr-TR");

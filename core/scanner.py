@@ -17,6 +17,7 @@ SCAN_INTERVAL = int(os.environ.get("HEIMDAL_SCAN_INTERVAL", "300"))
 STALL_SECONDS = int(os.environ.get("HEIMDAL_STALL_MINUTES", "60")) * 60       # sağlık: tarama takıldı sayılır
 WATCHDOG_SECONDS = int(os.environ.get("HEIMDAL_WATCHDOG_MINUTES", "90")) * 60  # süreç kapatılıp yeniden başlatılır
 MAX_BACKOFF = 1800
+ERROR_RETRY_MINUTES = 60
 
 
 def _iso(ts: float | None) -> str | None:
@@ -71,11 +72,13 @@ class Scanner:
         return not problems, problems
 
     def _due(self, conn, c) -> bool:
-        r = conn.execute("SELECT last_run FROM source_state WHERE source = ?", (c.name,)).fetchone()
+        r = conn.execute("SELECT last_run, status FROM source_state WHERE source = ?", (c.name,)).fetchone()
         if not r or not r["last_run"]:
             return True
         last = datetime.strptime(r["last_run"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
-        return time.time() - last >= c.interval_minutes * 60 - 5
+        # Hata alan seyrek kaynak (haftalık arşiv, 12 saatlik liste) bir sonraki periyodu beklemeden saatte bir denenir
+        interval = min(c.interval_minutes, ERROR_RETRY_MINUTES) if r["status"] == "error" else c.interval_minutes
+        return time.time() - last >= interval * 60 - 5
 
     # -- tarama --
     def scan(self, force: bool = False, trigger: str = "otomatik") -> list[dict] | None:

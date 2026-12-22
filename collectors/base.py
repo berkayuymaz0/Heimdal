@@ -7,7 +7,9 @@ from core.exploitability import recompute, refresh_speed
 from core.http import NotModified
 
 log = logging.getLogger("heimdal")
-CVE_RE = re.compile(r"CVE-\d{4}-\d{4,}", re.I)
+# Yıl 1999-2099: Telegram/sosyal metinlerdeki "CVE-1234-12345", "CVE-4045-2021" gibi uydurmalar baştan elensin.
+# Gelecek yıllar (CVE-2077-…) db.valid_cve ile elenir.
+CVE_RE = re.compile(r"CVE-(?:1999|20\d\d)-\d{4,}", re.I)
 # Tam liste kaynağında bir turda bundan fazlası kaybolursa liste eksik gelmiş sayılır ve silme yapılmaz.
 # (Yarım dosya binlerce kanıtı silip ertesi tur geri eklenince sahte "seviye yükseldi" bildirimi yağardı.)
 SNAPSHOT_MAX_DELETE_ABS = 50

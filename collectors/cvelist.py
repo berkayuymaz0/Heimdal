@@ -149,7 +149,11 @@ def store_parsed(conn, p: dict, fresh: bool = False) -> None:
     url = f"https://www.cve.org/CVERecord?id={cve}"
     existing = conn.execute("SELECT kind FROM evidence WHERE cve_id=? AND source='cisa_ssvc'", (cve,)).fetchone()
     if kind is None:
-        conn.execute("DELETE FROM evidence WHERE cve_id=? AND source='cisa_ssvc'", (cve,))
+        # Yalnızca CISA açık bir karar verdiyse (ör. "none") silinir. Kayıtta SSVC hiç yoksa karar kaldırılmış
+        # sayılmaz: CISA'nın Vulnrichment arşivinde karar olup resmi kayda henüz işlenmemiş CVE'ler var; silmek
+        # her CVE kaydı okumasında "düştü", her arşiv taramasında "yükseldi" diye gidip gelirdi.
+        if p.get("ssvc_exploitation"):
+            conn.execute("DELETE FROM evidence WHERE cve_id=? AND source='cisa_ssvc'", (cve,))
     else:
         _sync_single(conn, cve, "cisa_ssvc", existing, kind, url, f"SSVC Exploitation: {p['ssvc_exploitation']}",
                      p.get("ssvc_at"), fresh)

@@ -26,7 +26,7 @@ log = logging.getLogger("heimdal")
 TR = heartbeat.TR
 POLL_TIMEOUT = 50          # getUpdates uzun yoklama (sn)
 DIGEST_WINDOW_HOURS = 2    # saatinde açık değilse bu kadar geç gönderilebilir; sonrası o gün atlanır
-CVE_RE = re.compile(r"CVE-\d{4}-\d{4,}", re.I)
+CVE_RE = re.compile(r"CVE-(?:1999|20\d\d)-\d{4,}", re.I)
 COMMANDS = [("cve", "CVE sorgula: /cve CVE-2024-3400"), ("vendor", "Üretici/ürün: /vendor fortinet"),
             ("durum", "Sistem durumu ve son 24 saat"),
             ("ozet", "Günlük özetin şu anki hâli"), ("help", "Komut listesi")]

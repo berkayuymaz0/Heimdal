@@ -66,6 +66,7 @@ def run_if_due(conn, now: datetime | None = None) -> dict | None:
                                   (cutoff,)).rowcount
     # Exploit hızı ve ilk açıklama tarihleri: güven analizi (PoC şüpheli ilan edildi) ve CVE kaydı değişiklikleri gibi
     # her yolu tek tek izlemek yerine günde bir tümü yeniden hesaplanır (~1-2 sn)
+    done["invalid_cves"] = db.purge_invalid_cves(conn)
     from core.exploitability import refresh_speed
     refresh_speed(conn)
     _mark(conn, "maintenance:daily", now)

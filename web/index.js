@@ -625,7 +625,7 @@ async function loadSources() {
     boxes.innerHTML = [...list, { source: "cisa_ssvc", label: "CISA SSVC (Vulnrichment)" },
                        { source: "shadowserver", label: "Shadowserver honeypot" },
                        { source: "cna_exploits", label: "CNA exploit beyanı (CVE kaydı)" }]
-      .filter(s => !["epss", "cvelist", "poc_trust", "nvd", "cvemon", "ycombinator"].includes(s.source))
+      .filter(s => !["epss", "cvelist", "vulnrichment", "poc_trust", "nvd", "cvemon", "ycombinator"].includes(s.source))
       .map(s => {
         SOURCE_LABEL[s.source] = s.label;
         return `<label><input type="checkbox" value="${esc(s.source)}"> <span>${esc(s.label)}</span>

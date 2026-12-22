@@ -202,6 +202,15 @@ Bu bölümdeki özellikler örnek VulnRadar projesinden uyarlandı. **Hiçbiri s
   vardır: komut/kod enjeksiyonu, deserialization, dosya yükleme, bellek bozulması, kimlik doğrulama atlatma, yetki yükseltme,
   SQLi, XSS, SSRF, dizin geçişi. Mevcut E1+ kayıtlar ilk açılışta bir kez CVE Program'dan yeniden okunur
   (cvelist kuyruğu, turda 1.500 kayıt; olay üretmez).
+- **CISA Vulnrichment arşivi** (`vulnrichment`, haftada bir): cvelist yalnızca deltaLog'da değişen ve başka kaynaktan
+  bilinen CVE'lerin kaydını okur; CISA'nın SSVC `poc`/`active` dediği ama başka hiçbir kaynakta geçmeyen eski CVE'ler
+  (Aralık 2026'da ~36 bin) böylece hiç girmiyordu. github.com/cisagov/vulnrichment arşivi (~120 MB tar.gz, ~10 sn)
+  akış hâlinde taranır; yalnızca Heimdal'da SSVC kararı olmayan CVE'lere karar yazılır ve CVE resmi kayıtla
+  doğrulanmak üzere cvelist kuyruğuna alınır. Arşiv bazen resmi kayıttan geridir, bu yüzden mevcut karar asla
+  değiştirilmez; resmi kayıtta SSVC hiç yoksa arşivdeki karar korunur, açık bir karar (ör. `none`) varsa o geçerlidir.
+  İlk tarama olay üretmez; sonrakilerde eski kararlar "geç bulundu" olur, bildirim gitmez.
+- **CVE numarası doğrulaması**: 1999'dan önceki ve gelecek yıldan sonraki numaralar (Telegram/sosyal metinlerdeki
+  "CVE-1234-12345", "CVE-2077-00666" gibi) kabul edilmez; eskiden girmiş olanlar günlük bakımda silinir.
 - **Düzeltildiği sürüm**: CVE kaydındaki sürüm aralıklarından (`lessThan`, `changes`) hesaplanır ve detayda gösterilir.
 - **Geçici çözüm**: Fortinet, Cisco, CISA ICS ve Red Hat CSAF belgelerindeki workaround/mitigation metni detayda gösterilir.
   CISA'nın genel savunma önerileri atlanır.

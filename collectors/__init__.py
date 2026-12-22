@@ -20,6 +20,7 @@ from .poctrust import PocTrustCollector
 from .rapid7 import Rapid7Collector
 from .trickest import TrickestCollector
 from .vulncheck import VulnCheckKevCollector
+from .vulnrichment import VulnrichmentCollector
 from .ycombinator import YcombinatorCollector
 from .zdi import ZdiCollector
 from .zeroday_itw import ZeroDayItwCollector
@@ -34,6 +35,6 @@ ALL = [
     MetasploitCollector(), NucleiCollector(), ExploitDbCollector(), PocGithubCollector(), TrickestCollector(),
     HackerNewsCollector(), BleepingComputerCollector(), SecurityWeekCollector(), TheRecordCollector(),
     HelpNetCollector(), CirclCollector(), YcombinatorCollector(), CvemonCollector(), PocTrustCollector(), ZdiCollector(),
-    CveListCollector(), NvdCollector(), PatchStatusCollector(), EpssCollector(),
+    CveListCollector(), VulnrichmentCollector(), NvdCollector(), PatchStatusCollector(), EpssCollector(),
 ]
 BY_NAME = {c.name: c for c in ALL}
