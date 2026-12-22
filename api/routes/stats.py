@@ -24,18 +24,19 @@ def config(request: Request):
 
 @router.get("/api/stats")
 def stats():
+    """Sayaç kartları. Kart tıklanınca açılan listeyle aynı kayıtları sayar (db.LISTED)."""
     conn = db.connect()
     since = iso_since(24)
-    levels = {r[0]: r[1] for r in conn.execute(f"SELECT e_level, COUNT(*) FROM vulns WHERE {db.NOT_REJECTED} GROUP BY e_level")}
+    levels = {r[0]: r[1] for r in conn.execute(f"SELECT e_level, COUNT(*) FROM vulns WHERE {db.LISTED} GROUP BY e_level")}
     ev24 = {r[0]: r[1] for r in conn.execute(
         "SELECT new_level, COUNT(DISTINCT cve_id) FROM events WHERE at >= ? AND kind = 'level' GROUP BY new_level",
         (since,))}
-    trending = conn.execute(f"SELECT COUNT(*) FROM vulns WHERE (trending_at >= ? OR hype_at >= ?) AND {db.NOT_REJECTED}",
+    trending = conn.execute(f"SELECT COUNT(*) FROM vulns WHERE (trending_at >= ? OR hype_at >= ?) AND {db.LISTED}",
         (iso_since(48), iso_since(48))).fetchone()[0]
     poc = {r[0]: r[1] for r in conn.execute("SELECT verdict, COUNT(*) FROM poc_repos GROUP BY verdict")}
     pub24 = conn.execute(
-        f"SELECT COUNT(*) FROM vulns WHERE published >= ? AND e_level >= 1 AND {db.NOT_REJECTED}", (since,)).fetchone()[0]
-    ransomware = conn.execute(f"SELECT COUNT(*) FROM vulns WHERE ransomware = 1 AND {db.NOT_REJECTED}").fetchone()[0]
+        f"SELECT COUNT(*) FROM vulns WHERE published >= ? AND e_level >= 1 AND {db.LISTED}", (since,)).fetchone()[0]
+    ransomware = conn.execute(f"SELECT COUNT(*) FROM vulns WHERE ransomware = 1 AND {db.LISTED}").fetchone()[0]
     conn.close()
     return {
         "levels": {str(k): levels.get(k, 0) for k in range(4)},

@@ -171,7 +171,7 @@ details.dd select { height: 30px; }
 .activebar .hint { margin-left: auto; font-size: 12px; color: var(--e1); }
 
 /* ---- tablo ---- */
-#vulnTable { width: 100%; border-collapse: separate; border-spacing: 0; }
+#vulnTable { width: 100%; border-collapse: separate; border-spacing: 0; scroll-margin-top: calc(var(--hdr) + 12px); }
 #vulnTable th { position: sticky; top: var(--hdr); z-index: 5; background: var(--panel); text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--line);
   color: var(--muted); font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; }
 #vulnTable th:first-child { border-top-left-radius: var(--r); } #vulnTable th:last-child { border-top-right-radius: var(--r); }
@@ -263,10 +263,23 @@ dt { color: var(--muted); } dd { margin: 0; overflow-wrap: anywhere; }
   background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 8px; box-shadow: 0 10px 30px #0009; }
 
 @media (max-width: 1440px) { .brand p { display: none; } }
+@media (max-width: 1280px) {
+  /* tek satır ürün adı ve uzun kelimeler tabloyu ekrandan taşırıyordu */
+  .title .t { overflow-wrap: anywhere; min-width: 170px; }
+  .title .sub { white-space: normal; overflow-wrap: anywhere; }
+}
 @media (max-width: 1180px) {
   .stats-main { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .stats-sub { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .brand p { display: none; }
+}
+@media (max-width: 1000px) {
+  #vulnTable th, #vulnTable td { padding-left: 8px; padding-right: 8px; }
+  .ev .badge { white-space: normal; }
+  /* açılır menüler filtre alanının sağ kenarına hizalanır, ekran dışına taşmaz */
+  .filters { position: relative; }
+  details.dd { position: static; }
+  details.dd > div { left: auto; right: 0; max-width: min(100%, 420px); }
 }
 @media (max-width: 860px) {
   header { flex-wrap: wrap; padding: 10px 14px; } #scanStatus { display: none; }
@@ -282,7 +295,7 @@ dt { color: var(--muted); } dd { margin: 0; overflow-wrap: anywhere; }
 }
 /* ---- telefon ---- */
 @media (max-width: 600px) {
-  .filtercard { scroll-margin-top: 12px; }   /* başlık mobilde yapışkan değil */
+  .filtercard, #vulnTable { scroll-margin-top: 12px; }   /* başlık mobilde yapışkan değil */
   header { position: static; gap: 8px; padding: 10px 12px; }
   .toolbar { margin-left: 0; width: 100%; flex-wrap: wrap; gap: 4px; }
   .toolbar .sep { display: none; }
@@ -309,7 +322,7 @@ dt { color: var(--muted); } dd { margin: 0; overflow-wrap: anywhere; }
   /* açılır menüler ekran dışına taşmasın: filtre alanının tüm genişliğinde açılır */
   .filters { position: relative; }
   details.dd { position: static; }
-  details.dd > div { left: 0; right: 0; min-width: 0; max-height: 60vh; }
+  details.dd > div { left: 0; right: 0; min-width: 0; max-width: none; max-height: 60vh; }
   details.dd label { white-space: normal; }
   #sort { width: 100%; }
   /* tablo -> kart: 1. satır seviye · CVE · EPSS, 2. satır başlık/ürün */

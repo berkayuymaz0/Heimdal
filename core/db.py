@@ -13,6 +13,8 @@ DB_PATH = DATA_DIR / "heimdal.db"
 
 # Geri çekilmiş (REJECTED) CVE'ler sayılara, önerilere ve bildirimlere girmez
 NOT_REJECTED = "COALESCE(record_status, '') != 'rejected'"
+# Varsayılan listede görünenler (api/filters.py ile aynı ölçüt): CVE Program'da kaydı olmayan ID'ler de hariç
+LISTED = "COALESCE(record_status, '') NOT IN ('rejected', 'missing') AND COALESCE(title, '') != 'REJECTED'"
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS vulns (

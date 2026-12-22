@@ -90,7 +90,7 @@ const DEFAULT_STATE = { levels: [3, 2, 1], q: "", vendor: "", sources: [], date_
   ransomware: false, trending: false, automatable: false, include_missing: false, poc: "", kev_due: "", fast: "", exposure: "",
   conflict: false, single_source: false, zdi_0day: false, distro_pending: false, cwe_type: "", sort: "published" };
 const PRESETS = [
-  { id: "all", label: "↺ Varsayılan", tip: "Tüm exploitable (E1+) zafiyetler, seviyeye göre", set: {} },
+  { id: "all", label: "↺ Varsayılan", tip: "Tüm exploitable (E1+) zafiyetler, en yeni yayınlanan üstte", set: {} },
   { id: "urgent", label: "🚨 Acil", tip: "Son 7 günde aktif sömürüye (E3) geçenler veya KEV'e eklenenler; CISA, üretici veya CERT'in doğruladıkları önce, yalnız derleyiciye (VulnCheck) dayananlar sonra",
     set: { levels: [3], date_field: "any", days: "7", sort: "urgent" } },
   { id: "early", label: "⚡ Erken uyarı", tip: "Son 30 günde: silahlanmış exploit var ama henüz sömürü kanıtı ve KEV kaydı yok (EPSS'e göre)",
@@ -288,13 +288,15 @@ function rowHtml(v) {
   </tr>`;
 }
 
+let listSeq = 0;   // yalnızca en son isteğin yanıtı çizilir; geç gelen eski arama yenisini ezmesin
 async function loadList() {
-  const tbody = document.getElementById("rows");
+  const tbody = document.getElementById("rows"), seq = ++listSeq;
   try {
     const p = stateToParams(state);
     p.set("limit", PAGE);
     p.set("offset", offset);
     const d = await getJSON("/api/vulns?" + p);
+    if (seq !== listSeq) return;
     renderActive(d);
     tbody.innerHTML = d.items.map(rowHtml).join("")
       || `<tr><td colspan="7" class="empty">Bu filtrelerle eşleşen kayıt yok.<br><button class="linkbtn" data-reset="1">Filtreleri temizle</button></td></tr>`;
@@ -304,28 +306,50 @@ async function loadList() {
     document.getElementById("prev").disabled = offset === 0;
     document.getElementById("next").disabled = end >= d.total;
   } catch (e) {
+    if (seq !== listSeq) return;
     tbody.innerHTML = `<tr><td colspan="7" class="empty">Liste alınamadı: ${esc(e.message)}</td></tr>`;
   }
 }
 
 // Çekmece açıkken arka plan klavye ve ekran okuyucu için devre dışı (inert); kapanınca odak açan öğeye döner
-let detailOpener = null;
+let detailOpener = null, detailSeq = 0;
 function setBackgroundInert(on) {
   for (const el of document.body.children) {
     if (!["drawer", "backdrop", "toast"].includes(el.id) && el.tagName !== "SCRIPT") el.inert = on;
   }
 }
+// Yüklenirken ve hata durumunda da kapatılabilsin: telefonda çekmece tüm ekranı kaplar, Esc ve arka plan yoktur
+function detailMessage(cve, html) {
+  document.getElementById("drawer").innerHTML = `<div class="dhead"><div><h2 id="dcve">${esc(cve)}</h2></div>
+      <button class="close" id="close" title="Kapat (Esc)" aria-label="Kapat">✕</button></div>
+    <div class="dbody" role="status">${html}</div>`;
+  document.getElementById("close").onclick = closeDetail;
+  document.getElementById("close").focus({ preventScroll: true });
+}
 async function openDetail(cve) {
-  const dr = document.getElementById("drawer");
+  const dr = document.getElementById("drawer"), seq = ++detailSeq;
   if (!dr.contains(document.activeElement) && document.activeElement !== document.body) detailOpener = document.activeElement;
   dr.inert = false;
   setBackgroundInert(true);
-  dr.innerHTML = '<div class="dbody sub">Yükleniyor…</div>';
+  detailMessage(cve, '<span class="sub">Yükleniyor…</span>');
   dr.classList.add("open");
   dr.setAttribute("aria-hidden", "false");
   document.getElementById("backdrop").classList.add("show");
   markRow(cve);
-  const v = await getJSON("/api/vulns/" + encodeURIComponent(cve));
+  try {
+    const v = await getJSON("/api/vulns/" + encodeURIComponent(cve));
+    if (seq === detailSeq) renderDetail(dr, v);
+  } catch (e) {
+    if (seq !== detailSeq) return;
+    if (String(e.message).startsWith("404")) {
+      detailMessage(cve, "Bu CVE Heimdal'da bulunamadı. Numarayı kontrol edin; yeni yayınlandıysa sonraki taramalarda eklenebilir.");
+    } else {
+      detailMessage(cve, `<p>Ayrıntılar alınamadı: ${esc(e.message)}</p><button id="retry">Tekrar dene</button>`);
+      document.getElementById("retry").onclick = () => openDetail(cve);
+    }
+  }
+}
+function renderDetail(dr, v) {
   const evItem = e => `<li><div class="evl"><span class="badge b-${e.confidence === "high" ? esc(e.kind) : "low"}">${esc(SRC[e.source] || e.source)}${e.more?.length ? `<span class="n">×${e.more.length + 1}</span>` : ""}</span>
       <a href="${esc(safeUrl(e.url))}" target="_blank" rel="noopener noreferrer">${esc(e.detail || e.url)}</a></div>
       <div class="sub">${e.source_date && e.source_date !== e.first_seen.slice(0, 10)
@@ -430,7 +454,7 @@ async function openDetail(cve) {
   dr.innerHTML = `<div class="dhead">
       <span class="lvl l${v.e_level}">E${v.e_level}</span>
       <div><h2 id="dcve">${esc(v.cve_id)}</h2><div class="sub">${esc(v.level_label)}</div></div>
-      <button class="close" id="close" title="Kapat (Esc)">✕</button>
+      <button class="close" id="close" title="Kapat (Esc)" aria-label="Kapat">✕</button>
     </div>
     <div class="dbody">
       ${v.record_status === "rejected" ? `<div class="warnbox">⛔ Bu CVE, CVE Program tarafından geri çekildi (REJECTED).
@@ -515,9 +539,10 @@ function signalSection(v) {
     ${recent ? `<div class="sub" style="margin-top:10px">Son bahsetmeler</div><ul class="lst">${recent}</ul>` : ""}`;
 }
 
-function closeDetail() {
+function hideDetail() {
   const dr = document.getElementById("drawer");
   if (!dr.classList.contains("open")) return;
+  detailSeq++;   // yoldaki yanıt kapalı çekmeceyi doldurmasın
   dr.classList.remove("open");
   dr.setAttribute("aria-hidden", "true");
   dr.inert = true;
@@ -526,6 +551,16 @@ function closeDetail() {
   detailOpener = null;
   document.getElementById("backdrop").classList.remove("show");
   markRow(null);
+}
+// Açık kayıt adreste ?cve= ile durur. Listeden açılan kayıt geçmişe eklenir (geri tuşu kapatır);
+// doğrudan bağlantıyla açılanda kapatınca yalnızca cve parametresi silinir.
+function closeDetail() {
+  if (!document.getElementById("drawer").classList.contains("open")) return;
+  hideDetail();
+  if (history.state?.drawer) return history.back();
+  const url = new URL(location.href);
+  url.searchParams.delete("cve");
+  history.replaceState(null, "", url.href);
 }
 
 let timer;
@@ -586,8 +621,13 @@ document.getElementById("stats").addEventListener("click", e => {
 document.addEventListener("click", e => {
   document.querySelectorAll("details.dd[open]").forEach(d => { if (!d.contains(e.target)) d.open = false; });
 });
-document.getElementById("prev").onclick = () => { offset = Math.max(0, offset - PAGE); loadList(); };
-document.getElementById("next").onclick = () => { offset += PAGE; loadList(); };
+async function goPage(next) {
+  offset = Math.max(0, next);
+  await loadList();
+  document.getElementById("vulnTable").scrollIntoView({ block: "start" });
+}
+document.getElementById("prev").onclick = () => goPage(offset - PAGE);
+document.getElementById("next").onclick = () => goPage(offset + PAGE);
 document.getElementById("backdrop").onclick = closeDetail;
 document.getElementById("rows").addEventListener("click", e => {
   if (e.target.closest("[data-reset]")) return applyState(structuredClone(DEFAULT_STATE));
@@ -598,7 +638,16 @@ document.getElementById("rows").addEventListener("click", e => {
   if (a && (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0)) return;
   e.preventDefault();
   if (!a) tr.querySelector("a.cvelink")?.focus({ preventScroll: true });
+  const url = new URL(location.href);
+  url.searchParams.set("cve", tr.dataset.cve);
+  history.pushState({ drawer: true }, "", url.href);
   openDetail(tr.dataset.cve);
+});
+addEventListener("popstate", () => {
+  const p = new URLSearchParams(location.search), st = norm(paramsToState(p));
+  if (!sameState(st, norm(state))) applyState(st, { push: false });
+  if (p.get("cve")) openDetail(p.get("cve"));
+  else hideDetail();
 });
 document.addEventListener("keydown", e => { if (e.key === "Escape") closeDetail(); });
 
@@ -883,7 +932,8 @@ renderPresets();
   }
   applyState(initial || DEFAULT_STATE, { push: urlHasFilters || !!initial });
 }
-if (qp.get("cve")) openDetail(qp.get("cve")).catch(() => toast("CVE bulunamadı"));
+history.replaceState(null, "", location.href);   // yenilemeden kalan "listeden açıldı" işareti geçersiz
+if (qp.get("cve")) openDetail(qp.get("cve"));
 
 loadStats();
 loadSources();

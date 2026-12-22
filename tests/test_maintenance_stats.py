@@ -97,3 +97,21 @@ def test_stats_series_has_kev_lead(conn):
     import api.app as appmod
     d = TestClient(appmod.app).get("/api/stats/series?days=30").json()
     assert d["kev_lead"] == {"total": 0, "earlier": 0, "median_days": None, "by_source": [], "items": []}
+
+
+def test_card_counts_match_list(conn):
+    """Sayaç kartları, tıklanınca açılan listeyle aynı kayıtları sayar (CVE kaydı olmayanlar ve geri çekilenler hariç)."""
+    pytest.importorskip("httpx2")
+    from fastapi.testclient import TestClient
+    from api.app import app, scanner
+    scanner.generation += 1   # önceki testlerin önbelleğe alınmış yanıtı gelmesin
+    now = db.now()
+    for i, status in enumerate(["ok", "missing", "rejected", None]):
+        conn.execute("INSERT INTO vulns (cve_id, title, e_level, record_status, ransomware, published, trending_at, first_seen)"
+                     " VALUES (?, 'x', 3, ?, 1, ?, ?, ?)", (f"CVE-2026-100{i}", status, now, now, now))
+    conn.commit()
+    c = TestClient(app)
+    s = c.get("/api/stats").json()
+    listed = c.get("/api/vulns?levels=3").json()["total"]
+    assert listed == 2
+    assert s["levels"]["3"] == s["total"] == s["ransomware"] == s["trending_48h"] == s["published_exploitable_24h"] == listed
