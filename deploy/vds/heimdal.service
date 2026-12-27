@@ -1,0 +1,32 @@
+[Unit]
+Description=Heimdal zafiyet radari
+After=network-online.target
+Wants=network-online.target
+# Ne kadar sik cokerse coksun denemeyi birakma
+StartLimitIntervalSec=0
+
+[Service]
+User=heimdal
+Group=heimdal
+WorkingDirectory=/opt/heimdal
+EnvironmentFile=/etc/heimdal/heimdal.env
+Environment=HEIMDAL_DATA_DIR=/var/lib/heimdal
+Environment=HEIMDAL_PUBLIC=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+# Yalnizca loopback: disaridan erisim Caddy uzerinden. Tek worker sart (tarama motoru surecin icinde).
+ExecStart=/opt/heimdal/.venv/bin/uvicorn api.app:app --host 127.0.0.1 --port 8000
+# core/scanner.py watchdog'u takilan surecten cikar; systemd yeniden baslatir
+Restart=always
+RestartSec=5
+TimeoutStopSec=30
+
+StateDirectory=heimdal
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

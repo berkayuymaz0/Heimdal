@@ -289,6 +289,10 @@ dosyasındadır; silinirse mevcut abonelikler geçersizleşir. Abonelik yalnızc
 4. ✅ Project Zero 0-day ITW, CERT/CC, JPCERT; KEV yama son tarihi, exploit hızı, istatistik sayfası, günlük yedek, hız sınırı
 5. (Ertelendi) Envanter + eşleştirme, SSVC karar ağacı, Nuclei ile aktif doğrulama
 
+## Kendi sunucuna (VDS) kurulum
+
+Sıfırdan kurulum (Ubuntu 26.04 + systemd + Caddy): [deploy/vds/README.md](deploy/vds/README.md).
+
 ## Railway'e kurulum
 
 1. Railway'de **New Project → Deploy from GitHub repo** ile bu depoyu seç. Başlatma komutu `railway.json` içinde tanımlı.

@@ -385,3 +385,23 @@ def test_poctrust_commits_per_repo_and_recomputes_on_error(tmpdb, monkeypatch):
     assert free == [True] and r["status"] == "error"
     assert conn.execute("SELECT COUNT(*) FROM poc_repos WHERE url LIKE '%one'").fetchone()[0] == 1
     assert conn.execute("SELECT e_level FROM vulns WHERE cve_id='CVE-2024-3333'").fetchone()[0] == 1, r
+
+
+def test_circl_oversized_page_is_split(monkeypatch):
+    """1000'lik sayfa boyut sınırını aşarsa aynı aralık 100'lük parçalarla, eksiksiz ve tekrarsız okunur."""
+    from core import http
+    rows = [{"uuid": str(i), "content": "x"} for i in range(2350)]
+    calls = []
+
+    def fake_get(url, params, timeout):
+        page, size = params["page"], params["per_page"]
+        calls.append((page, size))
+        if size == 1000 and page == 2:
+            raise http.ResponseTooLarge("büyük")
+        body = {"data": rows[(page - 1) * size:page * size], "metadata": {"count": len(rows)}}
+        return type("R", (), {"json": lambda self: body})()
+
+    monkeypatch.setattr("collectors.circl.http.get", fake_get)
+    pages = list(CirclCollector()._pages("seen", "2026-11-27"))
+    assert [s["uuid"] for p in pages for s in p] == [r["uuid"] for r in rows]
+    assert calls == [(1, 1000), (2, 1000)] + [(p, 100) for p in range(11, 21)] + [(3, 1000)]

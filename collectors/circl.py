@@ -89,13 +89,27 @@ class CirclCollector(Collector):
     force_full: set[str] = set()      # bakım: bu tipleri baştan çek
     suppress_events = False           # bakım: yeniden sınıflandırmada bildirim olayı üretme
 
+    def _fetch(self, typ: str, date_from: str | None, page: int, per_page: int) -> dict:
+        params = {"type": typ, "per_page": per_page, "page": page}
+        if date_from:
+            params["date_from"] = date_from
+        return http.get(API, params=params, timeout=120).json()
+
     def _pages(self, typ: str, date_from: str | None):
         page = 1
         while page <= self.max_pages:
-            params = {"type": typ, "per_page": 1000, "page": page}
-            if date_from:
-                params["date_from"] = date_from
-            d = http.get(API, params=params, timeout=120).json()
+            try:
+                d = self._fetch(typ, date_from, page, 1000)
+            except http.ResponseTooLarge:
+                # Bazı bahsetmeler ~70 KB'lık "content" taşır; 1000'lik sayfa sınırı aşabilir (2026-12-28: 70,8 MB).
+                # Aynı aralık 100'lük parçalarla okunur; yoksa ilk çekim her turda aynı sayfada takılır.
+                d = {"data": []}
+                for part in range((page - 1) * 10 + 1, page * 10 + 1):
+                    sub = self._fetch(typ, date_from, part, 100)
+                    d["metadata"] = sub.get("metadata")
+                    d["data"] += [{k: v for k, v in s.items() if k != "content"} for s in sub.get("data") or []]
+                    if len(sub.get("data") or []) < 100:
+                        break
             data = d.get("data") or []
             yield data          # sayfa sayfa: çağıran her sayfadan sonra kaydeder
             if len(data) < 1000 or page * 1000 >= (d.get("metadata") or {}).get("count", 0):
