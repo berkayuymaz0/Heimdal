@@ -53,8 +53,8 @@ function table(cols, rows) {
 }
 
 // ---- dikey zaman çubukları (küçük çoklu; her satırın ölçeği kendine ait ve yazılı) ----
-// opts.utc: günler UTC günüdür (CISA'nın KEV tarihi değildir). opts.empty: hiç değeri olmayan satırın yazısı. opts.recorded: kaydın başladığı gün (null: hiç başlamadı); öncesi
-// taranır, çünkü o günlerin değeri sıfır değil bilinmiyordur
+// opts.utc: günler UTC günüdür (CISA'nın KEV tarihi değildir). opts.empty: hiç değeri olmayan satırın yazısı.
+// opts.recorded: kaydın başladığı gün (null: hiç başlamadı); öncesi taranır, çünkü o günlerin değeri sıfır değil bilinmiyordur
 function timeBars(host, days, rows, opts = {}) {
   host.innerHTML = "";
   const W = host.clientWidth || 1000, labelW = 86, padR = 8, rowH = opts.rowH || 70, gapY = 14, axisH = 20;

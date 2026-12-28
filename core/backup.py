@@ -453,8 +453,8 @@ def _read_record(target: Path) -> dict:
 
 
 def _last_restored(target: Path) -> dict:
-    """Son geri yüklemenin kaydı: işaret dosyası ile veritabanındakinden yeni olanı, eşitse veritabanındaki. İşaret dosyası ne
-    yazılabildiyse ne silinebildiyse önceki geri yüklemeyi gösterir."""
+    """Son geri yüklemenin kaydı: işaret dosyası ile veritabanındakinden yeni olanı, eşitse veritabanındaki. Ne yazılabilen
+    ne silinebilen işaret dosyası önceki geri yüklemeyi gösterir."""
     marker, record = _read_marker(), _read_record(target)
     return record if record and str(record.get("at") or "") >= str(marker.get("at") or "") else marker
 

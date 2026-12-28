@@ -386,8 +386,6 @@ def _repair_text_claims(conn) -> None:
     conn.execute("INSERT INTO feed_items(source, item_key, seen_at) VALUES ('heimdal', 'text-claims:1', ?)", (now(),))
 
 
-
-
 def _repair_last_change(conn) -> None:
     """Tek seferlik onarım: gönderilmiş yükselmesinden sonra ara seviyeye düşen CVE'nin son yükselme tarihi siliniyordu.
     Tarih, core.exploitability._refresh_last_change ile aynı kuralla olaylardan yeniden hesaplanır (olay/bildirim yok)."""
