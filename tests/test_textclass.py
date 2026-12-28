@@ -1,3 +1,4 @@
+import itertools
 import time
 
 import pytest
@@ -287,6 +288,312 @@ def test_singular_reference_binds_to_previous_cve():
         assert r[a][0] == r[b][0] == "active"
 
 
+# ---------------- denetim bulguları (2026-12-28) ----------------
+
+DENIALS = [
+    "There hasn't been any active exploitation of this issue.",
+    "There hasn’t been any active exploitation of this issue.",
+    "There haven't been any reports of active exploitation.",
+    "There have not been any reports of active exploitation.",
+    "There hasn't been any evidence of active exploitation.",
+    "There has not been any active exploitation of this vulnerability.",
+    "Active exploitation hasn't been confirmed.",
+    "Active exploitation hasn't been reported to us.",
+    "Active exploitation has not been publicly reported.",
+    "In-the-wild exploitation hasn't yet been confirmed by the vendor.",
+    "The vulnerability hasn't been publicly disclosed or actively exploited.",
+    "The vulnerability has not been publicly disclosed or actively exploited.",
+    "These issues haven't been publicly disclosed or exploited in the wild.",
+    "It hasn't been subject to active exploitation.",
+    "It hasn't been leveraged in zero-day attacks.",
+    f"{A} hasn't been linked to active exploitation.",
+    "There hasn't been any exploitation in the wild.",
+    "Exploitation hasn't been reported.",
+    "JPCERT/CC has not confirmed attacks exploiting this vulnerability in Japan.",
+    "JPCERT/CC has not confirmed any information on attacks exploiting this vulnerability.",
+    "None were exploited in the wild.",
+    "None has been exploited in the wild, according to Microsoft.",
+    "Neither Acme nor its partners have seen active exploitation.",
+    "Nor has it been exploited in the wild.",
+    "Exploited in the wild: No",
+    "La vulnérabilité n'a jamais été activement exploitée.",
+    # Eski/başka bir açıkla karşılaştırma üreticinin yalanlamasını susturmaz
+    "Last month's bug was exploited in the wild, but this vulnerability has not been exploited.",
+    f"Last month's bug was exploited in the wild, but {A} has not been exploited.",
+    "This is similar to CVE-2025-1111, which was exploited in the wild, but we are not aware of any exploitation of this issue.",
+    f"CVE-2025-1111 was exploited in the wild in 2025, but there is no evidence that {A} has been exploited.",
+]
+
+
+@pytest.mark.parametrize("text", DENIALS)
+def test_vendor_denial_is_never_active(text):
+    assert classify(text)[0] is None
+    assert denial(text)[0] == "denial"
+
+
+def test_comparison_with_older_bug_gives_only_a_denial():
+    text = f"Last month's bug was exploited in the wild, but {A} has not been exploited."
+    assert classify_per_cve(text, {A, B})[A][0] is None
+    d = classify_per_cve(text, {A, B}, fn=denial)
+    assert d[A][0] == "denial" and d[B][0] is None
+
+
+@pytest.mark.parametrize("text", [
+    "Acme hasn't been able to confirm reports of active exploitation.",
+    "The advisory hasn't been updated to reflect active exploitation.",
+    "La vulnérabilité n'est plus activement exploitée.",
+    "L'éditeur n'a pas confirmé que la vulnérabilité est activement exploitée.",
+    "Si cette vulnérabilité est activement exploitée, un attaquant peut prendre le contrôle du système.",
+    "Active Exploitation of this issue is unlikely as it would require active header injection, however the Traefik team "
+    "addressed this issue nonetheless to prevent abuse in e.g.",                                          # CVE-2020-15129
+    "Active exploitation of this issue is unlikely, as it requires that a removed header would lead to a privilege "
+    "escalation, however, the Traefik team has addressed this issue to prevent any potential abuse.",     # CVE-2021-32813
+    # Araştırma sonucu
+    "Exploitation has been confirmed by our team against a vulnerable version 12.1.",
+    "Exploitation has been confirmed by Rapid7 researchers on default configurations.",
+    "Our researchers reproduced the bug and exploitation was confirmed.",
+    "Reliable exploitation was confirmed on FortiOS 7.4.2 during our research.",
+    "Exploitation was confirmed by researchers who built a working exploit.",
+    "Exploitation has been confirmed on a fully patched device by the researcher.",
+    "Exploitation was confirmed on Windows 11 24H2.",
+    "Exploitation of this vulnerability has been seen as difficult.",
+    "Exploitation was confirmed by live test against the official Docker image.",                         # CVE-2026-48051
+    "With this finding at least five ways of vulnerability exploitation have been observed, stably resulting in "
+    "Cross-Site Scripting (XSS), Denial of Service (DoS), and Authentication Bypass attacks in almost every "
+    "Django-Unicorn-based application.",                                                                  # CVE-2025-24370
+    # Başka açıklar ve olasılık varsayımı bitirmez
+    "The flaw could allow an attacker to gain access, and similar flaws have been exploited by ransomware.",
+    "The flaw could allow RCE, and other bugs in the product have been exploited in the wild.",
+    "Successful exploitation could allow code execution; previous vulnerabilities in this product have been exploited by "
+    "ransomware.",
+    "To reduce risk of compromise, assume the device has been exploited.",
+    "It is possible attackers are already exploiting this flaw.",
+    "Security teams should act as though attackers are already exploiting this.",
+    "An attacker could chain bugs that were exploited in the wild with this one.",
+    "This vulnerability could be combined with flaws which have been exploited in the wild previously.",
+])
+def test_undecidable_sentence_is_not_active(text):
+    assert classify(text)[0] is None
+
+
+@pytest.mark.parametrize("text", [
+    "Exploitation of this vulnerability has been observed in the wild.",
+    "Exploitation was observed in the wild against a 2.1.1 deployment.",
+    "Exploitation evidence was observed by the Shadowserver Foundation on 2024-09-13 UTC.",
+    "The flaw could allow RCE, and may have been exploited in the wild.",
+    # Olumsuz taraf sömürüyle ilgili değil
+    "The vulnerability is being actively exploited in the wild, though no public PoC exists.",
+    "The vulnerability is under active attack, but there is no public PoC.",
+    "The vulnerability is under active attack, and there is no public PoC.",
+    "There is no PoC yet, but the vulnerability is being actively exploited in the wild.",
+    "There is no public PoC, but attackers are actively exploiting the flaw.",
+    "There is no known workaround, but the vulnerability is being actively exploited.",
+    "There is no known workaround, and the vulnerability is being actively exploited.",
+    "The vulnerability is being actively exploited, but there is no known workaround.",
+    "The CERT/CC is currently unaware of a practical solution to this problem, but the vulnerability is being actively exploited.",
+    "The vulnerability was exploited as a zero-day, but no reports of ransomware use exist.",
+    "The vulnerability is being actively exploited in the wild, although there are no reports of data theft.",
+    # Pwn2Own'dan söz etmek gerçek beyanı susturmaz
+    "The bug, first shown at Pwn2Own, is now under active attack.",
+    "The flaw reported through Pwn2Own has since been exploited in the wild.",
+    "The exploit, demonstrated at Pwn2Own in October, is now being exploited in the wild.",
+    "First demonstrated at Pwn2Own, the vulnerability has been exploited in the wild since November.",
+])
+def test_plain_claim_stays_active(text):
+    assert classify(text)[0] == "active"
+    assert denial(text)[0] is None
+
+
+@pytest.mark.parametrize("text", [
+    f"{A} could allow RCE, and {B} has been exploited in the wild.",
+    f"{A} could allow an attacker to bypass authentication, while {B} is being actively exploited in the wild.",
+    f"{A} could be used to gain access; {B} is being actively exploited.",
+])
+def test_claim_after_hypothesis_marks_only_its_own_cve(text):
+    for cves in ({A, B}, {A, B, "CVE-2026-1001", "CVE-2026-1002"}):
+        r = classify_per_cve(text, cves)
+        assert r[B][0] == "active" and all(r[c][0] is None for c in cves - {B})
+
+
+@pytest.mark.parametrize("text", [
+    "It has no usages in the original packages in neither the 2.x nor 3.x branch and therefore the vulnerability in "
+    "question can not be exploited when using the original database class.",                               # CVE-2025-25226
+    "The vulnerability can't be exploited remotely, but local attackers have exploited it in attacks.",
+])
+def test_cannot_be_exploited_is_not_a_denial(text):
+    assert denial(text)[0] is None
+
+
+# Denetim sonrası elle yazılıp değerlendirilen çeşitlemeler
+@pytest.mark.parametrize("text", [
+    "There haven’t yet been any confirmed reports of in-the-wild exploitation.",
+    "Active exploitation of these flaws hasn't been independently verified.",
+    "There has not yet been any known exploitation in the wild.",
+    "The bug hasn't been weaponized or used in attacks.",
+    "These bugs had not been publicly known or exploited in the wild before today.",
+    "Neither Acme nor CISA has observed active exploitation.",
+    "None of the four bugs was exploited in the wild.",
+    "Cisco has not confirmed any exploitation of this vulnerability.",
+    "We have seen no active exploitation of this vulnerability.",
+    "There has been no active exploitation.",
+    "There have been no confirmed cases of active exploitation.",
+    "The vendor hasn't been able to rule out active exploitation.",
+    "Details of the attacks have not been disclosed.",
+    "Active exploitation is not known at this time.",
+    "To our knowledge, no one is actively exploiting this in the wild.",
+    "Exploitation in the wild isn't known.",
+    "The vendor said it was not actively exploited.",
+    "Cette faille n'a jamais été exploitée.",
+    "Ces failles n'ont pas été activement exploitées à ce jour.",
+    "L'exploitation active n'a pas été confirmée.",
+    "Exploitation was confirmed on versions 7.0 through 7.4.",
+    "We tested the PoC and exploitation was confirmed.",
+    "Exploitation has been confirmed with default settings.",
+    "Exploitation was observed to fail on patched systems.",
+    "Exploitation has been observed to be unreliable.",
+    "During our analysis, exploitation was observed to crash the service.",
+    "Successful exploitation was observed on ARM devices in our tests.",
+    "Exploitation has been confirmed by the reporter.",
+    "Active exploitation of this flaw remains highly unlikely.",
+    "Widespread active exploitation is considered unlikely.",
+    "Active exploitation is not expected.",
+    "We consider active exploitation unlikely.",
+    "The flaw could allow RCE, and a related bug was exploited by hackers.",
+    "The flaw could allow RCE, and older issues have been exploited in the wild.",
+    "An attacker could combine it with a sandbox escape that was exploited in the wild.",
+    "This could be chained with CVE-2026-0002, which has been exploited in the wild.",
+    "It is likely attackers are already exploiting this.",
+    "Defenders should assume threat actors are now exploiting the bug.",
+    "Attackers could gain access, and the product has been exploited by ransomware in the past.",
+    "An earlier bug has been exploited in the wild, but this one has not been exploited.",
+    "The 2024 flaw has been exploited in the wild, but we are not aware of exploitation of this issue.",
+    "CVE-2025-1111 has been exploited in the wild, but we have no evidence of exploitation of this issue.",
+    "CVE-2025-1111 is now being exploited in the wild, but we are not aware of exploitation of this issue.",
+    "Although CVE-2026-0001 has not been exploited, CVE-2025-1111 was exploited in the wild last year.",
+    "A blog claims the flaw is being exploited in the wild, but we have no evidence of this.",
+    "Media coverage says it is being exploited in the wild, but there is no evidence of this.",
+    "Some say it is being exploited in the wild, but we are not aware of any attacks.",
+    "The bug was successfully exploited during Pwn2Own Berlin.",
+    "The bug was exploited by Team X at Pwn2Own Automotive.",
+    "At Pwn2Own, the flaw was exploited by a researcher.",
+    "The flaw can't be exploited in the wild without credentials.",
+    "This cannot be easily exploited.",
+    "The bug could not be exploited in attacks against default installations.",
+    "If you run version 7, your device was exploited in the wild.",
+    "We have no reports, however, this was exploited in the wild according to a blog.",
+    "Aucune exploitation n'est connue, mais une preuve de concept est disponible.",
+    "We haven't been notified of any active exploitation.",
+    "No active exploitation has been reported, but customers should patch now.",
+    "A security firm says the flaw is being exploited in the wild, but we are not aware of any such activity.",
+    "The flaw is being exploited in the wild on version 5, but version 7 has not been exploited.",
+    "The flaw was exploited in the wild in 2023, but there are no known attacks today.",
+    "A sister product is being exploited in the wild, but there is no known issue in this one.",
+    "The Linux version is being exploited in the wild, but there are no reports for Windows.",
+    "Log4Shell is being actively exploited, but there is no known impact on our products.",
+    "CVE-2025-1111 is being exploited in the wild, but there is no known impact on Acme products.",
+    "The flaw could allow RCE, and this class of bug has been exploited in the wild.",
+    "The flaw could allow RCE, and such bugs are actively exploited.",
+    "The flaw could allow RCE; vulnerabilities in VPN devices are being exploited by ransomware.",
+    "The flaw could allow RCE, and Acme products have been exploited by hackers.",
+    "An attacker would need credentials, but credentials are being exploited in the wild.",
+    "The flaw is not exploitable, but attackers are exploiting weak passwords.",
+    "No patch is available, but attackers are exploiting similar flaws.",
+    "There is no known workaround, but VPN appliances are being actively exploited by ransomware groups.",
+    "Attackers are exploiting human error.",
+    "Exploitation was detected by our scanner in a demo.",
+    "Exploitation has been observed in proof-of-concept form only.",
+    "Exploitation was seen in a honeypot we set up for testing.",
+    "There is no evidence of lateral movement or that this vulnerability is being actively exploited.",
+    "There is no evidence of compromise, and this vulnerability is not being exploited in the wild.",
+    "We are not aware of compromise, but the vulnerability is being exploited in our lab.",
+    "Exploitation in the wild has been observed for similar flaws.",
+    "Exploitation of similar flaws has been observed.",
+    "Exploits for other bugs exist in the wild.",
+    "Exploitation would be confirmed by a crash.",
+    "Security researchers confirmed exploitation has been observed only under rare conditions.",
+    "While exploitation has been confirmed, it needs physical access.",
+    "Exploitation has been confirmed, requiring local access.",
+])
+def test_variation_is_not_active(text):
+    assert classify(text)[0] != "active"
+
+
+@pytest.mark.parametrize("text", [
+    "Exploitation has been confirmed in the wild by CISA.",
+    "Exploitation attempts have been observed since Monday.",
+    "Real-world exploitation has been confirmed.",
+    "Exploitation has been detected against unpatched servers.",
+    "The flaw could allow RCE and has been exploited in the wild since May.",
+    "This bug, which would let attackers log in, was exploited in the wild.",
+    "The issue could allow takeover, but Acme is aware of active exploitation.",
+    "No patch exists, but attackers are exploiting the flaw.",
+    "There are no mitigations, and the flaw is being actively exploited.",
+    "The flaw is being actively exploited in the wild, but there is no patch.",
+    "Technical details have not been disclosed, but the vulnerability is being actively exploited in the wild.",
+    "The flaw is being exploited in the wild, but the attackers have not been identified.",
+    "The flaw has not been patched and is being exploited in the wild.",
+    "Devices that have not been upgraded are being actively exploited.",
+    "The vulnerability is being actively exploited in the wild; no workaround is available.",
+    "There is no evidence of data theft, but the vulnerability has been exploited in the wild.",
+    "No customer data was accessed, but the vulnerability was exploited in the wild.",
+    "A public exploit has not been released, but the flaw is under active attack.",
+    "The bug was exploited at Pwn2Own, and it has since been exploited in the wild.",
+    "Days after Pwn2Own, hackers are exploiting the bug.",
+    "CVE-2026-0001 is being exploited in the wild.",
+    "We have no patch yet, however, the bug is being exploited in the wild.",
+    "Aucun correctif n'est disponible, mais la vulnérabilité est activement exploitée.",
+    "Le correctif n'est pas disponible, mais cette faille est activement exploitée.",
+    "Exploitation was detected in our honeypots.",
+    "Exploitation has been observed by multiple vendors.",
+    "CISA has no further details, but the vulnerability has been exploited in ransomware attacks.",
+    "While there is no patch, the vulnerability is being actively exploited in the wild.",
+    "Although no patch is available, this vulnerability has been exploited in the wild.",
+    "The flaw, which would allow root access, has been exploited by threat actors.",
+    "The vulnerability has been fixed and was exploited in the wild.",
+    "Because the vulnerability is being actively exploited, patch now.",
+    "CISA added the flaw to KEV, meaning it is actively exploited.",
+    "Users who have not updated yet are being actively exploited.",
+    "The patch was not available when the flaw was first exploited in the wild.",
+    "The number of victims has not been determined, but the vulnerability is being exploited in the wild.",
+    "This vulnerability has been exploited in the wild, although exploitation requires credentials.",
+    "We are aware of active exploitation, but only in limited attacks.",
+    "The flaw could lead to RCE. It has been exploited in the wild.",
+    "This vulnerability, which could let an attacker run code, has been exploited in limited attacks.",
+    "Exploitation of CVE-2026-0001 has been seen since May.",
+    "No authentication is required, and the vulnerability is being actively exploited in the wild.",
+    "There is no evidence of lateral movement, however, this vulnerability is being actively exploited.",
+])
+def test_variation_is_active(text):
+    assert classify(text)[0] == "active"
+    assert denial(text)[0] is None
+
+
+def _joined(left, right):
+    """İki yan cümlenin her bağlaçla ve iki sırayla birleşimi."""
+    for a, b, link in itertools.product(left, right, ("; ", ", but ", ", and ", ", although ", ", while ")):
+        for text in (f"{a}{link}{b}.", f"{b}{link}{a}."):
+            yield text[0].upper() + text[1:]
+
+
+THIS_FLAW = ["the vulnerability is being actively exploited in the wild", "it has been exploited in the wild",
+             "attackers are actively exploiting the flaw", "active exploitation has been observed"]
+SOMETHING_ELSE = ["similar flaws have been exploited in the wild", "CVE-2025-1111 was exploited in the wild",
+                  "VPN devices are being actively exploited", "last year's bug has been exploited in attacks",
+                  "an older bug is now being exploited in the wild", "attackers are exploiting weak passwords"]
+
+
+def test_clause_combinations():
+    denied = ["we are not aware of any exploitation of this issue", "this vulnerability has not been exploited",
+              "there hasn't been any active exploitation of this flaw", "there is no evidence of this"]
+    hypothetical = ["the flaw could allow RCE", "an attacker could gain access", "this helps protect against malware"]
+    unrelated = ["there is no public PoC", "there is no known workaround", "no patch is available",
+                 "there are no reports of data theft"]
+    wrong = [t for t in _joined(denied + hypothetical, SOMETHING_ELSE) if classify(t)[0] == "active"]
+    wrong += [t for t in _joined(denied, ["the flaw is being exploited in the wild"]) if classify(t)[0] == "active"]
+    wrong += [t for t in _joined(unrelated + hypothetical[:1], THIS_FLAW) if classify(t)[0] != "active"]
+    assert not wrong
+
+
 # ---------------- süre: bültenler yüzlerce KB olabilir ----------------
 
 @pytest.mark.parametrize("chunk", [
@@ -302,7 +609,7 @@ def test_long_text_is_linear(chunk):
     text = chunk * (500_000 // len(chunk))
     start = time.perf_counter()
     classify(text), denial(text), classify_per_cve(text, {A, B})
-    assert time.perf_counter() - start < 15
+    assert time.perf_counter() - start < 3
 
 
 def test_long_sentence_with_many_cves_is_judged_once():
