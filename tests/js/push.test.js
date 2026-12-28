@@ -15,14 +15,14 @@ const KEY = "AQID", bytes = (...b) => Uint8Array.from(b).buffer;   // "AQID" = 1
 // server: { "/api/push/status": gövde => yanıt, ... }; verilmeyen uç 200 {ok: true} döner
 // browser: sayfa açılışları arasında kalan tarayıcı durumu (abonelik, localStorage, Cache Storage); iki açılışta aynısı verilir
 async function open({ sub = null, permission = "granted", server = {}, stored = {}, register = "ok", subscribe, unsubscribe,
-  storage = "ok", browser = { current: null, n: 0, saved: { ...stored }, cached: {} } } = {}) {
+  storage = "ok", locks, setTimeout: timer = setTimeout, onUnsubscribe, browser = { current: null, n: 0, saved: { ...stored }, cached: {} } } = {}) {
   const els = {}, calls = [], toasts = [], asked = [], { saved, cached } = browser;
   const el = id => els[id] ??= { id, textContent: "", innerHTML: "", disabled: false, value: "3", checked: false, open: false,
     attrs: {}, on: null, setAttribute(k, v) { this.attrs[k] = v; }, classList: { toggle: (c, v) => { el(id).on = v; } } };
   const make = (endpoint, key) => ({ endpoint, options: { applicationServerKey: key }, toJSON: () => ({ endpoint }),
     unsubscribe: async () => {
       if (unsubscribe) return unsubscribe();
-      calls.push(["tarayıcı:iptal", endpoint]); browser.current = null; return true;
+      calls.push(["tarayıcı:iptal", endpoint]); browser.current = null; onUnsubscribe?.({ ...cached }); return true;
     } });
   if (sub) browser.current = { endpoint: sub.endpoint, key: "key" in sub ? sub.key : bytes(1, 2, 3) };
   const reg = { pushManager: {
@@ -34,16 +34,20 @@ async function open({ sub = null, permission = "granted", server = {}, stored = 
       return make(browser.current.endpoint, browser.current.key);
     } } };
   const env = {
-    navigator: { serviceWorker: { ready: Promise.resolve(reg), register: async () => {
+    setTimeout: timer,
+    navigator: { ...(locks && { locks }), serviceWorker: { ready: Promise.resolve(reg), register: async () => {
       if (register !== "ok") throw new Error("SecurityError");
       return reg;
     } } },
     window: { PushManager: {}, Notification: {}, isSecureContext: true },
     Notification: { permission, requestPermission: async () => { asked.push(1); return permission; } },
     document: { getElementById: el },
-    localStorage: storage !== "ok" ? new Proxy({}, { get() { throw new Error("SecurityError"); } })
+    // "dolu": okunur, yazılamaz (kota)
+    localStorage: storage === "dolu" ? { getItem: k => saved[k] ?? null, removeItem: k => { delete saved[k]; },
+        setItem() { throw new Error("QuotaExceededError"); } }
+      : storage !== "ok" ? new Proxy({}, { get() { throw new Error("SecurityError"); } })
       : { getItem: k => saved[k] ?? null, setItem: (k, v) => { saved[k] = String(v); }, removeItem: k => { delete saved[k]; } },
-    caches: { open: async () => ({ put: async (k, r) => { cached[k] = await r.json(); }, delete: async k => delete cached[k] }) },
+    caches: storage === "yok" ? undefined : { open: async () => ({ put: async (k, r) => { cached[k] = await r.json(); }, delete: async k => delete cached[k] }) },
     fetch: async (url, opt = {}) => {
       const body = opt.body ? JSON.parse(opt.body) : undefined;
       calls.push([url, body]);
@@ -57,6 +61,17 @@ async function open({ sub = null, permission = "granted", server = {}, stored = 
   const click = async id => { await el(id).onclick(); await settle(); };
   const to = url => calls.filter(c => c[0] === url).map(c => c[1]);
   return { el, calls, toasts, saved, cached, asked, click, to, state: () => el("pushState").textContent };
+}
+// Sekmelerin ortak kilidi: istekler sırayla çalışır; sinyal beklerken iptal edilebilir, alınan kilit edilemez
+function lockManager() {
+  let tail = Promise.resolve();
+  return { names: [], request(name, { signal }, fn) {
+    this.names.push(name);
+    const turn = tail, cancelled = new Promise((_, no) => signal.addEventListener("abort", () => no(new Error("AbortError"))));
+    const run = Promise.race([turn, cancelled]).then(() => fn());
+    tail = turn.then(() => run).catch(() => {});
+    return run;
+  } };
 }
 // Kayıtları tutan sunucu: rows adres -> eşik; cap kota; fail[uç] = kaç istek 500 alacak
 function backend(rows, { cap = 99 } = {}) {
@@ -196,7 +211,7 @@ const status = (known, min_level = null, notify_trending = false) => () => reply
     "/api/push/unsubscribe": () => { throw new TypeError("ağ yok"); } } });
   await p.click("pushDisable");
   assert.deepStrictEqual(p.calls.slice(-2).map(c => c[0]), ["tarayıcı:iptal", "/api/push/unsubscribe"]);
-  assert.deepStrictEqual([p.el("pushState").textContent, p.toasts, p.cached], ["kapalı", ["Bildirimler kapatıldı"], {}]);
+  assert.deepStrictEqual([p.el("pushState").textContent, p.toasts, p.cached], ["kapalı", ["Bildirimler kapatıldı"], { "/push-kapali": 1 }]);
 
   // 11) Yarım kalan yenileme sonraki açılışta tamamlanır; tercih sunucudaki kayıttan gelir (yereldeki eski değerden değil)
   const oldKey = { endpoint: "a", key: bytes(9) }, dead = async () => { throw new Error("AbortError"); };
@@ -273,6 +288,77 @@ const status = (known, min_level = null, notify_trending = false) => () => reply
     assert.strictEqual(p.state(), "açık (E3 ve üstü)");
     await p.click("pushDisable");
     assert.strictEqual(p.state(), "kapalı");
+  }
+
+  // 15) localStorage okunuyor ama yazılamıyor: yenileme yine de tamamlanır, sonraki açılışlarda yinelenmez
+  for (const [name, sub, rows] of [["anahtar", oldKey, { a: 2 }], ["ölü adres", { endpoint: "a" }, {}]]) {
+    const browser = { ...fresh(), saved: { pushLevel: "2" } }, b = backend(rows);
+    p = await open({ browser, storage: "dolu", sub, server: b.server });
+    assert.deepStrictEqual([b.rows, p.state()], [{ "yeni-1": 2 }, "açık (E2 ve üstü)"], name);
+    p = await open({ browser, storage: "dolu", server: b.server });
+    assert.deepStrictEqual([browser.n, b.rows], [1, { "yeni-1": 2 }], name + ": yinelenmedi");
+    // Yazılamayan tercih, depodaki eskisinin önüne geçer
+    p.el("pushLevel").value = "1";
+    await p.click("pushEnable");
+    await p.click("pushDisable");
+    assert.deepStrictEqual([p.state(), p.el("pushLevel").value], ["kapalı", "1"], name);
+  }
+
+  // 16) "Kapat": service worker'ın göreceği işaret tarayıcı aboneliği bırakılmadan önce yazılır, açılınca silinir
+  {
+    const b = backend({ a: 2 }), seen = [], browser = fresh();
+    p = await open({ browser, sub: { endpoint: "a" }, server: b.server, onUnsubscribe: cached => seen.push("/push-kapali" in cached) });
+    await p.click("pushDisable");
+    assert.deepStrictEqual(seen, [true]);
+    await p.click("pushEnable");
+    assert.ok(!("/push-kapali" in p.cached) && p.cached["/push-abonelik"]);
+    // Tarayıcı aboneliği bırakmazsa bildirimler açık kalır: worker sonraki yenilemeyi yapabilmeli
+    p = await open({ browser, server: b.server, unsubscribe: dead });
+    await p.click("pushDisable");
+    assert.ok(!("/push-kapali" in p.cached) && p.state().startsWith("açık"));
+    assert.deepStrictEqual(p.toasts, ["Bildirimler kapatılamadı: AbortError"]);
+    // Sekme işaretten hemen sonra kapandıysa abonelik sürüyordur: sonraki açılış işareti kaldırır
+    p = await open({ browser, server: b.server, unsubscribe: never });
+    await p.click("pushEnable");
+    p.el("pushDisable").onclick();
+    await settle();
+    assert.ok("/push-kapali" in p.cached);
+    p = await open({ browser, server: b.server });
+    assert.ok(!("/push-kapali" in p.cached) && p.state().startsWith("açık"));
+  }
+
+  // 17) İki sekme: yenileme, açma ve kapatma ortak kilitle sırayla yapılır
+  {
+    const browser = fresh(), b = backend({}), locks = lockManager();
+    browser.current = { endpoint: "a", key: bytes(1, 2, 3) };
+    const [first, second] = await Promise.all([1, 2].map(() => open({ browser, server: b.server, locks })));
+    assert.deepStrictEqual([browser.n, b.rows, first.state(), second.state()], [1, { "yeni-1": 3 }, "açık (E3 ve üstü)", "açık (E3 ve üstü)"]);
+    await first.click("pushDisable");
+    await first.click("pushEnable");
+    assert.deepStrictEqual(locks.names, Array(4).fill("heimdal-push"));
+  }
+  // Kilit alınamazsa (öteki sekme dondu ya da tarayıcı izin vermiyor) iş kilitsiz ve bir kez yapılır; işin hatası gizlenmez
+  for (const locks of [{ request: (_, { signal }) => new Promise((ok, no) => signal.addEventListener("abort", () => no(new Error("AbortError")))) },
+    { request: async () => { throw new Error("SecurityError"); } }, {}]) {
+    const b = backend({});
+    p = await open({ locks, server: b.server, setTimeout: fn => setTimeout(fn, 0) });
+    await p.click("pushEnable");
+    assert.deepStrictEqual([b.rows, p.to("/api/push/subscribe").length], [{ "yeni-1": 3 }, 1]);
+  }
+  p = await open({ locks: lockManager(), server: { "/api/push/subscribe": () => reply(503, { detail: "dolu" }) } });
+  await p.click("pushEnable");
+  assert.deepStrictEqual([p.toasts, p.to("/api/push/subscribe").length], [["Bildirim açılamadı: dolu"], 1]);
+
+  // 18) İlk açma abonelikle kayıt arasında kesilirse seçilen eşik ve gündem tercihi korunur
+  {
+    const browser = { ...fresh(), saved: {} }, b = backend({});
+    p = await open({ browser, server: { ...b.server, "/api/push/subscribe": never } });
+    p.el("pushLevel").value = "1"; p.el("pushTrend").checked = true;
+    p.el("pushEnable").onclick();
+    await settle();
+    assert.strictEqual(browser.current.endpoint, "yeni-1");
+    p = await open({ browser, server: b.server });
+    assert.deepStrictEqual([b.rows, p.to("/api/push/subscribe")[0].notify_trending], [{ [browser.current.endpoint]: 1 }, true]);
   }
   console.log("JS push testleri geçti");
 })().catch(e => { console.error(e); process.exit(1); });

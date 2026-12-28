@@ -438,6 +438,8 @@ tarayıcıdan yeni bir abonelik alınıp kayıtlı eşikle, izin sormadan yenide
 açılışta tamamlanır. Test düğmesinin başarısızlığı 5 tur sayımına girmez. Tarayıcı aboneliği yenilerse (`pushsubscriptionchange`) ya da VAPID anahtarı
 değişmişse yeni adres eskisinin yerine geçer (`POST /api/push/renew`), eşik ve gündem tercihi korunur. Abonelik adresi
 gizli bilgi sayılır: yalnızca istek gövdesinde gönderilir, günlüğe yazılmaz.
+İki sekme aynı anda açıksa yenileme, açma ve kapatma sırayla yapılır (`navigator.locks`; yoksa sırasız). **Kapat** kalıcıdır: tarayıcı
+aboneliğin bırakılmasını yenileme diye bildirse de service worker yeniden abone olmaz.
 
 Web Push yalnızca **HTTPS veya localhost** üzerinde çalışır. Sunucuyu ağda paylaşacaksanız önüne
 TLS sonlandıran bir ters vekil (Caddy, nginx) koyun ve `HEIMDAL_PUBLIC=1` ile çalıştırın. VAPID anahtarı `data/vapid_private.pem`

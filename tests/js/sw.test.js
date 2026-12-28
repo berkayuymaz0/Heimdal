@@ -29,8 +29,10 @@ new Function("self", src)({
   clients: { claim() {}, matchAll: async () => [], openWindow: async url => { opened.push(url); } },
 });
 const sub = endpoint => ({ endpoint, toJSON: () => ({ endpoint }) });
-async function change(event, { saved, current = null, renew = 200, granted = true } = {}) {
+async function change(event, { saved, off = false, current = null, renew = 200, granted = true } = {}) {
   delete cache["/push-abonelik"];
+  delete cache["/push-kapali"];
+  if (off) cache["/push-kapali"] = 1;
   if (saved) cache["/push-abonelik"] = saved;
   Object.assign(push_, { current, granted }); Object.assign(server, { renew, sent: [] });
   let done;
@@ -88,5 +90,8 @@ async function push(payload) {
   assert.deepStrictEqual(await change({ oldSubscription: sub("eski"), newSubscription: sub("yeni") }, { saved: prefs, renew: 500 }), [renewed("eski", "yeni")]);
   assert.deepStrictEqual(cache["/push-abonelik"], prefs);
   assert.deepStrictEqual(await change({ oldSubscription: sub("eski") }, { granted: false }), []);
+  // Kullanıcı bildirimleri kapattıysa aboneliğin bırakılması yenileme sayılmaz
+  push_.made = 0;
+  assert.deepStrictEqual([await change({ oldSubscription: sub("eski") }, { saved: prefs, off: true }), push_.made], [[], 0]);
   console.log("JS service worker testleri geçti");
 })().catch(e => { console.error(e); process.exit(1); });

@@ -895,14 +895,38 @@ async function pushApi(name, body) {
   return data;
 }
 const currentSub = async () => pushReg ? pushReg.pushManager.getSubscription() : null;
-// localStorage kapalıysa (gizlilik ayarı) değerler bu sayfa açık kaldıkça bellekte durur
+// localStorage'a yazılamayan değer (gizlilik ayarı, dolu kota) bu sayfa açık kaldıkça bellekte durur ve depodaki eskisinin önüne geçer
 const pushMemory = {};
 function pushGet(k) {
-  try { return localStorage.getItem(k); } catch { return pushMemory[k] ?? null; }
+  if (k in pushMemory) return pushMemory[k];
+  try { return localStorage.getItem(k); } catch { return null; }
 }
 function pushSet(k, v) {
-  pushMemory[k] = v;
-  try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch { /* bellekte kaldı */ }
+  try {
+    v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v);
+    delete pushMemory[k];
+  } catch { pushMemory[k] = v; }
+}
+// Service worker'ın da okuyabildiği depo (localStorage'ı okuyamaz). Yoksa ya da yazılamıyorsa bildirimler onsuz çalışır.
+// PUSH_OFF: kullanıcı kapattı; tarayıcı aboneliğin bırakılmasını worker'a yenileme diye bildirirse yeniden abone olunmaz.
+const PUSH_SAVED = "/push-abonelik", PUSH_OFF = "/push-kapali";   // sw.js ile aynı
+async function pushCache(use) {
+  try { await use(await caches.open("heimdal-push")); } catch (e) { console.warn("push bilgisi saklanamadı", e); }
+}
+// Yenileme, açma ve kapatma sekmeler arasında sırayla yapılır: hepsi aynı aboneliği ve yenileme işaretini değiştirir.
+// Kilit yoksa ya da LOCK_WAIT içinde alınamazsa (onu tutan sekme donmuş olabilir) kilitsiz sürer.
+const LOCK_WAIT = 15000;
+async function pushExclusive(work) {
+  if (!navigator.locks?.request) return work();
+  const wait = new AbortController(), timeout = setTimeout(() => wait.abort(), LOCK_WAIT);
+  let started = false;
+  const run = () => { started = true; clearTimeout(timeout); return work(); };
+  try {
+    return await navigator.locks.request("heimdal-push", { signal: wait.signal }, run);
+  } catch (e) {
+    if (started) throw e;   // işin kendi hatası
+    return run();
+  }
 }
 // Yenileme işareti: tarayıcı aboneliği bırakılmadan hemen önce yazılan eski adres; yenisi sunucuya kaydedilince silinir.
 // Duruyorsa yenileme yarıda kesilmiştir (sekme kapandı, ağ koptu) ve sonraki sayfa açılışı kaldığı yerden sürdürür.
@@ -911,15 +935,18 @@ function savedPrefs() {
   const level = Number(pushGet("pushLevel"));
   return { min_level: [1, 2, 3].includes(level) ? level : 3, notify_trending: pushGet("pushTrend") === "1" };
 }
-// Tercihler yerelde de durur: sayfa yeniden kaydederken, service worker (localStorage'ı okuyamaz) abonelik yenilenirken kullanır
-async function rememberPush(sub, { min_level, notify_trending }) {
-  pushServer = { known: true, min_level, notify_trending };
+// Tercihler yerelde de durur: sayfa yeniden kaydederken, service worker abonelik yenilenirken kullanır
+function savePrefs({ min_level, notify_trending }) {
   pushSet("pushLevel", String(min_level));
   pushSet("pushTrend", notify_trending ? "1" : "0");
-  try {
-    const c = await caches.open("heimdal-push");
-    await c.put("/push-abonelik", new Response(JSON.stringify({ endpoint: sub.endpoint, min_level, notify_trending })));
-  } catch (e) { console.warn("push tercihi saklanamadı", e); }
+}
+async function rememberPush(sub, { min_level, notify_trending }) {
+  pushServer = { known: true, min_level, notify_trending };
+  savePrefs(pushServer);
+  await pushCache(async c => {
+    await c.delete(PUSH_OFF);
+    await c.put(PUSH_SAVED, new Response(JSON.stringify({ endpoint: sub.endpoint, min_level, notify_trending })));
+  });
 }
 async function registerPush(sub, prefs) {
   await pushApi("subscribe", { subscription: sub.toJSON(), ...prefs });
@@ -932,16 +959,16 @@ async function registerPush(sub, prefs) {
 async function matchingSub(prefs, dead = false) {
   const key = b64ToBytes((await pushApi("key")).publicKey);
   const reg = await navigator.serviceWorker.ready;
-  let sub = await reg.pushManager.getSubscription();
+  let sub = await reg.pushManager.getSubscription(), old = pushGet(RENEWING);
   const used = sub?.options?.applicationServerKey, keyChanged = used && String(new Uint8Array(used)) !== String(key);
-  if (sub && (dead || keyChanged || sub.endpoint === pushGet(RENEWING))) {
+  if (sub && (dead || keyChanged || sub.endpoint === old)) {
     // Önceki yenileme de sürüyorsa ilk adres korunur: sunucudaki kayıt odur
-    pushSet(RENEWING, pushGet(RENEWING) || sub.endpoint);
+    old ||= sub.endpoint;
+    pushSet(RENEWING, old);
     await sub.unsubscribe();
     sub = null;
   }
   sub ??= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
-  const old = pushGet(RENEWING);
   if (!old) return sub;
   try {
     await pushApi("renew", { old_endpoint: old, subscription: sub.toJSON() });
@@ -957,6 +984,10 @@ async function matchingSub(prefs, dead = false) {
 // Sayfa açılışında bir kez: sunucudaki durum sorulur; kayıt silinmişse ya da yenileme yarım kalmışsa sessizce tamamlanır.
 // İzin sorulmaz; izin yoksa abone olunmaz ve yarım kalan yenilemeden vazgeçilir.
 async function syncPush() {
+  await pushExclusive(syncSubscription);
+  return renderPush();
+}
+async function syncSubscription() {
   const granted = Notification.permission === "granted";
   if (!granted) pushSet(RENEWING, null);
   let sub = await currentSub();
@@ -974,7 +1005,6 @@ async function syncPush() {
       if (!await currentSub()) toast("Bildirim aboneliği yenilenemedi; sayfa yeniden açılınca denenecek");
     }
   }
-  return renderPush();
 }
 // keepChoice: seçilmiş ama henüz kaydedilmemiş eşik ve gündem tercihi yerinde kalır
 async function renderPush(keepChoice = false) {
@@ -1011,7 +1041,10 @@ async function enablePush() {
   try {
     if (await Notification.requestPermission() !== "granted") { toast("Bildirim izni verilmedi"); return renderPush(); }
     const wasOn = pushServer?.known === true;
-    await registerPush(await matchingSub(prefs, pushServer?.known === false), prefs);
+    await pushExclusive(async () => {
+      savePrefs(prefs);   // abonelikle kayıt arasında kesilirse sonraki sayfa açılışı seçilen eşikle kaydeder
+      await registerPush(await matchingSub(prefs, pushServer?.known === false), prefs);
+    });
     toast(wasOn ? "Eşik kaydedildi" : "Bildirimler açıldı");
   } catch (e) { toast("Bildirim açılamadı: " + e.message); }
   return renderPush();
@@ -1031,22 +1064,29 @@ async function testPush() {
 }
 async function disablePush() {
   try {
-    const renewing = pushGet(RENEWING);
-    pushSet(RENEWING, null);   // en başta: sonraki adım kesilse de yarım kalan yenileme bildirimleri geri açmaz
-    const sub = await currentSub();
-    if (sub) {
-      // Önce tarayıcı: yalnızca sunucu kaydı silinseydi sonraki sayfa açılışı aboneliği yeniden kaydederdi.
-      // Sunucuya ulaşılamazsa push servisi ilk gönderimde 410 döner ve kayıt o zaman silinir.
-      await sub.unsubscribe();
-    }
-    for (const endpoint of [sub?.endpoint, renewing].filter(Boolean)) {
-      await pushApi("unsubscribe", { endpoint }).catch(e => console.warn("abonelik sunucudan silinemedi", e));
-    }
-    pushServer = null;
-    await caches.open("heimdal-push").then(c => c.delete("/push-abonelik")).catch(() => {});
+    await pushExclusive(removeSubscription);
     toast("Bildirimler kapatıldı");
   } catch (e) { toast("Bildirimler kapatılamadı: " + e.message); }
   return renderPush();
+}
+async function removeSubscription() {
+  const renewing = pushGet(RENEWING);
+  pushSet(RENEWING, null);   // en başta: sonraki adım kesilse de yarım kalan yenileme bildirimleri geri açmaz
+  const sub = await currentSub();
+  if (sub) {
+    await pushCache(c => c.put(PUSH_OFF, new Response("1")));
+    // Önce tarayıcı: yalnızca sunucu kaydı silinseydi sonraki sayfa açılışı aboneliği yeniden kaydederdi.
+    // Sunucuya ulaşılamazsa push servisi ilk gönderimde 410 döner ve kayıt o zaman silinir.
+    try { await sub.unsubscribe(); } catch (e) {
+      await pushCache(c => c.delete(PUSH_OFF));   // abonelik sürüyor
+      throw e;
+    }
+  }
+  for (const endpoint of [sub?.endpoint, renewing].filter(Boolean)) {
+    await pushApi("unsubscribe", { endpoint }).catch(e => console.warn("abonelik sunucudan silinemedi", e));
+  }
+  pushServer = null;
+  await pushCache(c => c.delete(PUSH_SAVED));
 }
 document.getElementById("pushEnable").onclick = enablePush;
 document.getElementById("pushTest").onclick = testPush;
