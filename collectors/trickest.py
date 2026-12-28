@@ -31,7 +31,7 @@ def parse(text: str):
 
 class TrickestCollector(Collector):
     name = "trickest"
-    label = "Trickest CVE (GitHub PoC)"
+    label = "Trickest CVE (GitHub PoC depoları)"
     interval_minutes = 720
 
     def collect(self):

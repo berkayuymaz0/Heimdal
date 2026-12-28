@@ -1,4 +1,4 @@
-"""Hacker News (Y Combinator) tartışmalarında CVE bahsetmeleri — Algolia HN Search API (anahtarsız, ücretsiz).
+"""Hacker News (YC) tartışmalarında CVE bahsetmeleri — Algolia HN Search API (anahtarsız, ücretsiz).
 
 "CVE" geçen hikâye ve yorumlar çekilir, metindeki CVE numaraları CIRCL'ın sosyal medya bahsetmeleriyle aynı yere
 (sightings, type='seen') yazılır: 24 saat / 7 gün sayaçlarına, ani artış (gündem) tespitine ve detaydaki
@@ -23,7 +23,7 @@ def mentions(hit: dict) -> set[str]:
 
 class YcombinatorCollector(Collector):
     name = "ycombinator"
-    label = "Hacker News (Y Combinator) tartışmaları"
+    label = "Hacker News (YC) tartışmaları"
     interval_minutes = 30
     evidence_sources = ()
     snapshot = False

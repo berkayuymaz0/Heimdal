@@ -1,4 +1,4 @@
-"""2026-12-20 güvenlik incelemesi: push SSRF, yerel uç noktalar, Exploit-DB seviyesi, PoC kuyruğu, derleyici E3."""
+"""2026-12-20 güvenlik incelemesi: push SSRF, yerel uç noktalar, Exploit-DB seviyesi, PoC kuyruğu, toplayıcı E3."""
 import base64
 from unittest import mock
 
@@ -158,7 +158,7 @@ def test_detail_marks_unanalyzed_repo(conn):
                   "https://www.exploit-db.com/exploits/9": None}
 
 
-# --- yalnızca derleyiciye dayanan E3 ---
+# --- yalnızca toplayıcıya dayanan E3 ---
 
 def test_e3_basis_and_urgent_sort(conn):
     from fastapi.testclient import TestClient
@@ -178,7 +178,7 @@ def test_e3_basis_and_urgent_sort(conn):
     assert changed == ["CVE-2026-0010", "CVE-2026-0011"]
     assert [i["cve_id"] for i in urgent] == ["CVE-2026-0011", "CVE-2026-0010"]
     assert urgent[1]["e3_basis"] == "VulnCheck"
-    # CISA eklenince derleyici notu kalkar
+    # CISA eklenince toplayıcı notu kalkar
     db.add_evidence(conn, "CVE-2026-0010", "cisa_kev", "active", "k", "KEV")
     recompute(conn, {"CVE-2026-0010"}, emit_events=False)
     assert conn.execute("SELECT e3_basis FROM vulns WHERE cve_id = 'CVE-2026-0010'").fetchone()[0] is None

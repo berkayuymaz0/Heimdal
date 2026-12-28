@@ -184,11 +184,11 @@ def test_exposure_tag_in_messages():
     plain = ev("CVE-2026-0003", 2)
     m = telegram.messages([open_e])[0]
     assert "🌐 <b>İnternetten sömürülebilir</b>" in m and "giriş gerektirmez" not in m   # gerekçe satırı yok
-    assert "İnternetten, hesapla sömürülebilir" in telegram.messages([acc_e])[0]
+    assert "İnternetten · hesap gerekir" in telegram.messages([acc_e])[0]
     assert "🌐" not in telegram.messages([plain])[0]
     summary = telegram.messages([open_e, acc_e] + [ev(f"CVE-2026-01{i:02d}", 2) for i in range(5)])[0]
     assert "<b>CVE-2026-0001</b> 🌐\n" in summary and "<b>CVE-2026-0002</b> 🌐🔑" in summary
-    assert "🌐 internetten, girişsiz · 🌐🔑 internetten, hesapla" in summary
+    assert "🌐 internetten, girişsiz · 🌐🔑 internetten · hesap gerekir" in summary
     trend = telegram.trend_messages([{**open_e, "kind": "trend", "seen_24h": 9}])[0]
     assert "İnternetten sömürülebilir" in trend
 
@@ -478,7 +478,7 @@ def test_compact_format_rules():
     hp = telegram._single_level({**base, "exposure": "open", "exposure_reason": exposure.R_HONEYPOT}, None)
     assert "honeypot'ta görüldü" in hp
     acc = telegram._single_level({**base, "exposure": "account", "exposure_reason": "x"}, None)
-    assert "🌐🔑 <b>İnternetten, hesapla sömürülebilir</b>" in acc
+    assert "🌐🔑 <b>İnternetten · hesap gerekir</b>" in acc
     # Ürün adında tekrar eden vendor atılır
     assert telegram._product({"vendor": "Red Hat", "product": "Red Hat Enterprise Linux 10"}) == "Red Hat Enterprise Linux 10"
     assert telegram._product({"vendor": "open5gs", "product": "open5gs"}) == "open5gs"

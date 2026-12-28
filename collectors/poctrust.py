@@ -112,7 +112,7 @@ class PocTrustCollector(Collector):
         now = datetime.now(timezone.utc)
         cutoff, recent = _iso(now - timedelta(days=REANALYZE_DAYS)), _iso(now - timedelta(days=NEW_DAYS))
         known = {r["url"]: r for r in conn.execute("SELECT url, verdict, analyzed_at, retry_at FROM poc_repos")}
-        # Grup içi sıra: önce seviyesi yalnızca GitHub PoC listelerine dayanan CVE'ler
+        # Grup içi sıra: önce seviyesi yalnızca GitHub PoC depolarına dayanan CVE'ler
         # (sahte/zararlı depo ise seviye tamamen yanlış ve kullanıcı o kodu çalıştırabilir), sonra EPSS ve CVSS
         # yüksek olanlar, sonra en yeniler.
         marks = ",".join("?" * len(POC_SOURCES))

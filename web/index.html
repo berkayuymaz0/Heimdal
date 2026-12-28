@@ -130,8 +130,8 @@
               <option value="xss">XSS</option><option value="ssrf">SSRF</option><option value="path">Dizin geçişi</option></select></label>
           <label title="Aktif sömürü kanıtı varken resmî bir kaynak (vendor PSIRT, CERT, CNA) sonradan sömürüden haberdar olmadığını söylemiş veya sömürü raporlarını düzeltmiş">
             <input type="checkbox" id="conflict"> ⚖ Çelişkili kanıt</label>
-          <label title="Aktif sömürü kanıtı tek bir bağımsız kuruma dayanan E3'ler (ör. yalnızca CISA: KEV ve SSVC aynı kurum sayılır)">
-            <input type="checkbox" id="single_source"> ☝ Tek kaynağa dayanan E3</label>
+          <label title="Aktif sömürü kanıtı tek kuruma dayanan E3'ler (ör. yalnızca CISA: KEV ve SSVC aynı kurum sayılır)">
+            <input type="checkbox" id="single_source"> ☝ Tek kuruma dayanan E3</label>
           <label title="Zero Day Initiative'in üretici yama yayımlamadan açıkladığı (0Day) zafiyetler. Üretici sonradan yamalamış olabilir.">
             <input type="checkbox" id="zdi_0day"> ⏳ Yamasız açıklanmış <span class="sub">(ZDI 0-day)</span></label>
           <label title="Red Hat, Ubuntu veya Debian'dan en az birinin etkilendiğini kabul edip tüm paket ve sürümlerinde henüz düzeltme yayımlamadığı aktif sömürüler. Düzeltilmeyecek ya da incelenen ürünler sayılmaz">
@@ -167,8 +167,8 @@
       <li><span class="badge b-active">KEV</span><span class="badge b-weaponized">MSF</span><span class="badge b-poc">EDB</span>
         kanıtı veren kaynak; rengi kanıtın türü (E3, E2, E1), ×N kanıt sayısı. Üzerine gelince tam adı yazar. Dar ekranda yalnızca ayrıntıda görünür</li>
       <li><span class="badge b-low">kesikli</span> düşük güvenli (haber, topluluk, aktarım, şüpheli PoC): seviyeyi yükseltmez</li>
-      <li><span class="badge b-low">yalnız VulnCheck</span> aktif sömürüyü yalnızca bir derleyici bildiriyor; CISA, üretici veya CERT doğrulamadı</li>
-      <li><span class="badge b-net">🌐 internet</span> dışarıdan, giriş gerektirmeden ve kimse tıklamadan sömürülebilir; "hesap" yazıyorsa kullanıcı hesabı gerekir</li>
+      <li><span class="badge b-low">yalnız VulnCheck</span> aktif sömürüyü yalnızca bir toplayıcı kaynak (başka kurumların raporlarını toplayan) bildiriyor; CISA, üretici veya CERT doğrulamadı</li>
+      <li><span class="badge b-net">🌐 internet</span> dışarıdan, giriş gerektirmeden ve kimse tıklamadan sömürülebilir; <span class="badge b-net">🌐 internetten · hesap gerekir</span> aynısı ama sıradan bir kullanıcı hesabı gerekir</li>
       <li><span class="badge b-ransom">Ransomware</span> ransomware kampanyalarında kullanıldığı biliniyor</li>
       <li><span class="badge b-warn">⚠ şüpheli PoC</span> zararlı olabilecek veya kaldırılmış PoC deposu var; <span class="badge b-ok">✓ güvenilir PoC</span> güven analizinden geçti</li>
       <li><span class="badge b-warn">⏰ yama için N gün</span> CISA KEV yama son tarihine en çok 7 gün kaldı;

@@ -35,15 +35,14 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 ```
 
 Sunucu açılır açılmaz tarama motoru başlar ve **5 dakikada bir** tarar (`HEIMDAL_SCAN_INTERVAL`, saniye).
-Her kaynak kendi en kısa periyoduna uyar (EUVD/MSRC 30 dk; EPSS, VulnCheck, CIRCL KEV katalogları, CERT'ler, vendor blogları, Rapid7, ZDI ve Linux yama durumu 60 dk;
-NVD 2 sa; Apple 3 sa; Android 6 sa; Trickest 12 sa; diğerleri 5 dk).
+Her kaynağın kendi en kısa aralığı vardır ([tablo](#kaynaklar-ve-tarama-aralığı)); süresi dolmamış kaynak o turda atlanır.
 Haber kaynakları (The Hacker News, BleepingComputer, SecurityWeek) yalnızca düşük güvenli kanıt üretir. BleepingComputer ve SecurityWeek
 özetlerinde CVE vermez: başlığı sömürü, 0-day veya KEV'den söz eden yazının sayfası okunur (yalnızca sitenin kendi alan adından). Site sayfayı
 vermezse (ör. bot denetimi) kaynak o tur "warn" durumuna geçer ("N haber sayfası okunamadı") ve yazı özetiyle işlenmiş sayılır.
 NVD kanıt üretmez; CVE kaydında eksik olan CVSS puanını/vektörünü ve vendor/ürün bilgisini (NVD'nin CPE eşleşmesinden) tamamlar. CVE kaydının puanının
 üzerine yazmaz, CVE kaydı da yeniden okununca NVD'nin tamamladığını silmez (ayrıntı: "CVE kaydı ve NVD").
 Bir bültenin ham metninde (bağlantı adresleri dahil) CVE olduğu hâlde hiç CVE çıkarılamazsa kaynak o tur "warn" durumuna geçer ("N öğede CVE okunamadı");
-uydurma numaralar, toplayıcının bilerek atladığı öğeler ve haber/Rapid7 yazılarında yalnızca bağlantıda geçen CVE'ler sayılmaz.
+uydurma numaralar, Heimdal'ın bilerek atladığı öğeler ve haber/Rapid7 yazılarında yalnızca bağlantıda geçen CVE'ler sayılmaz.
 Değişmeyen dosyalar ETag ile tekrar indirilmez. Arayüzdeki **⟳ Şimdi tara** tüm kaynakları hemen çalıştırır.
 
 İlk kurulumda geçmiş veriyi tek seferde doldurmak için (~20 dk):
@@ -56,10 +55,54 @@ Tek süreç/tek worker çalıştırın: tarama motoru API sürecinin içinde bir
 (`DATA_DIR/scan.lock`): sunucu o anda tarıyorsa `scheduler.py --once` bunu söyleyip çıkar, komut tararken sunucu o turu atlar.
 Süreç ölünce kilit kendiliğinden kalkar; 90 dakikayı aşan `--once` da kapatılır (`HEIMDAL_WATCHDOG_MINUTES`).
 
+### Kaynaklar ve tarama aralığı
+
+Hata veren kaynak en geç 60 dakikada bir yeniden denenir, aralığı daha uzun olsa da. Vulnrichment'ın 10080 dakikası bir haftadır.
+
+| Kaynak | Ad | En kısa aralık |
+|---|---|---|
+| `cisa_kev` | CISA KEV | 5 dk |
+| `euvd` | ENISA EUVD | 30 dk |
+| `msrc` | Microsoft MSRC | 30 dk |
+| `vulncheck_kev` | VulnCheck KEV | 60 dk |
+| `circl_kev` | CIRCL KEV katalogları | 60 dk |
+| `fortinet` | Fortinet PSIRT | 5 dk |
+| `cisco` | Cisco PSIRT | 5 dk |
+| `paloalto` | Palo Alto PSIRT | 5 dk |
+| `ivanti` | Ivanti PSIRT | 60 dk |
+| `apple` | Apple güvenlik güncellemeleri | 180 dk |
+| `chrome` | Google Chrome Releases | 60 dk |
+| `android` | Android Güvenlik Bülteni | 360 dk |
+| `zeroday_itw` | Project Zero 0-day ITW | 360 dk |
+| `certcc` | CERT/CC Vulnerability Notes | 60 dk |
+| `jpcert` | JPCERT/CC | 60 dk |
+| `certfr` | CERT-FR (ANSSI) | 60 dk |
+| `cisa_ics` | CISA ICS bildirimleri | 60 dk |
+| `rapid7` | Rapid7 Labs | 60 dk |
+| `metasploit` | Metasploit | 5 dk |
+| `nuclei` | Nuclei | 5 dk |
+| `exploitdb` | Exploit-DB | 5 dk |
+| `poc_github` | PoC-in-GitHub | 5 dk |
+| `trickest` | Trickest CVE (GitHub PoC depoları) | 720 dk |
+| `thehackernews` | The Hacker News | 5 dk |
+| `bleepingcomputer` | BleepingComputer | 5 dk |
+| `securityweek` | SecurityWeek | 5 dk |
+| `circl` | CIRCL Vulnerability-Lookup | 5 dk |
+| `ycombinator` | Hacker News (YC) tartışmaları | 30 dk |
+| `cvemon` | Intruder cvemon (sosyal medya gündemi, X dahil) | 60 dk |
+| `zdi` | Zero Day Initiative | 60 dk |
+| `poc_trust` | PoC güven analizi | 5 dk |
+| `cvelist` | CVE Program (cvelistV5) | 5 dk |
+| `vulnrichment` | CISA Vulnrichment (SSVC arşivi) | 10080 dk |
+| `nvd` | NVD (CVSS tamamlama) | 120 dk |
+| `patchstatus` | Linux yama durumu (Red Hat, Ubuntu, Debian) | 60 dk |
+| `epss` | FIRST EPSS | 60 dk |
+
 ### API anahtarları
 
-Arayüzde **🔑 API anahtarları** bölümünden girilir: GitHub token, VulnCheck token ve bildirim iletişim adresi.
-Her anahtar **Test et** ile ilgili servise karşı denenebilir (kaydetmeden). Anahtarlar `data/heimdal.db` içinde
+Arayüzdeki **🔑 API anahtarları** bölümünden girilir: GitHub, VulnCheck KEV ve NVD anahtarları, Telegram ayarları, sitenin genel adresi
+ve bildirim iletişim adresi ([tabloda](#ortam-değişkenleri) "evet" yazanlar). **Test et** değeri kaydetmeden dener: GitHub, VulnCheck KEV, NVD ve
+bot token'ı ilgili servise sorulur, grup kimliğine deneme mesajı gönderilir; diğer ayarların yalnızca biçimi denetlenir. Anahtarlar `data/heimdal.db` içinde
 saklanır (dosya izni 600), API'den yalnızca maskeli döner ve uç noktalar yalnızca localhost'tan kabul edilir: bağlantı loopback olmalı, `Host`
 başlığı `localhost`/`127.0.0.1`/`[::1]` olmalı ve tarayıcı `Origin` gönderdiyse o da yerel olmalı (DNS rebinding ve
 aynı makinedeki ters vekile karşı). Ters vekil başlığı (`X-Real-IP`, `X-Forwarded-For`, `Forwarded`, `Via`) taşıyan istek de
@@ -70,24 +113,37 @@ veritabanında kalmış eski değerin (ör. yerelden taşınan yedek) önüne ge
 
 ### Ortam değişkenleri
 
-| Değişken | Açıklama |
-|---|---|
-| `HEIMDAL_SCAN_INTERVAL` | Tarama döngüsü (sn), varsayılan 300 |
-| `HEIMDAL_SCANNER=0` | API içindeki tarama motorunu kapatır |
-| `HEIMDAL_STALL_MINUTES` | Bu süreyi aşan tarama `/api/health`'te sorun sayılır (varsayılan 60) |
-| `HEIMDAL_WATCHDOG_MINUTES` | Bu süreyi aşan taramada süreç kapanır ve Railway yeniden başlatır (varsayılan 90) |
-| `GITHUB_TOKEN` | GitHub API limiti (60/saat) yerine 5000/saat (arayüzden de girilebilir) |
-| `VULNCHECK_API_TOKEN` | VulnCheck KEV kaynağını açar (arayüzden de girilebilir) |
-| `NVD_API_KEY` | İsteğe bağlı; NVD CVSS ve vendor/ürün tamamlamasını hızlandırır (arayüzden de girilebilir) |
-| `HEIMDAL_VAPID_SUB` | Web Push iletişim adresi (`mailto:...`, arayüzden de girilebilir) |
-| `HEIMDAL_RATE_LIMIT` | IP başına dakikada en fazla `/api` isteği (varsayılan 120, `0` kapalı) |
-| `HEIMDAL_BACKUP_KEEP` | Saklanacak günlük yedek sayısı (varsayılan 7, en az 1) |
+Son sütun, ayarın 🔑 panelinden de girilip girilemediğini gösterir. "Yalnızca ortam" yazanlar panelde yoktur ve değişince yeniden başlatma gerekir.
+
+| Değişken | Açıklama | Panelden |
+|---|---|---|
+| `GITHUB_TOKEN` | PoC güven analizini hızlandırır: GitHub API sınırı saatte 60 yerine 5000 istek olur | evet |
+| `VULNCHECK_API_TOKEN` | VulnCheck KEV kaynağını açar | evet |
+| `NVD_API_KEY` | İsteğe bağlı; NVD'den CVSS ve vendor/ürün tamamlamasını hızlandırır | evet |
+| `TELEGRAM_BOT_TOKEN` | Telegram botunun token'ı ([kurulum](#telegram-grubu)) | evet |
+| `TELEGRAM_CHAT_ID` | Bildirimlerin gideceği grup veya kanalın kimliği | evet |
+| `TELEGRAM_MIN_LEVEL` | Gruba gidecek en düşük seviye: `3`, `2` veya `1` (varsayılan 2 = E2 ve üstü) | evet |
+| `TELEGRAM_TRENDING` | Gündem olayları da gruba gitsin mi: `1` veya `0` (varsayılan 1) | evet |
+| `TELEGRAM_HEARTBEAT_MINUTES` | Durum mesajı aralığı, dakika (varsayılan 15, panelde en az 5; `0` kapatır) | evet |
+| `TELEGRAM_DIGEST_HOUR` | Günlük özetin saati, Türkiye saatiyle (varsayılan 9; `off` kapatır) | yalnızca ortam |
+| `TELEGRAM_COMMANDS` | Bot komutları (varsayılan 1; `0` kapatır) | yalnızca ortam |
+| `HEIMDAL_PUBLIC_URL` | Telegram mesajlarındaki bağlantıların adresi. Railway'de boşsa Railway alan adı kullanılır, başka yerde boşsa mesajda panel bağlantısı olmaz | evet |
+| `HEIMDAL_VAPID_SUB` | Web Push iletişim adresi (`mailto:...` veya `https://...`) | evet |
+| `HEIMDAL_PUBLIC` | [Herkese açık mod](#herkese-açık-mod): `1` açar, `0` kapatır (boşsa Railway'de açık, başka yerde kapalı) | yalnızca ortam |
+| `HEIMDAL_DATA_DIR` | Veritabanı, yedekler ve VAPID anahtarının klasörü (varsayılan depodaki `data/`) | yalnızca ortam |
+| `HEIMDAL_SCAN_INTERVAL` | Tarama döngüsü, saniye (varsayılan 300) | yalnızca ortam |
+| `HEIMDAL_SCANNER` | `0`: sunucu taramaz; elle tarama, Telegram durum mesajı, günlük özet ve bot komutları da kapanır (varsayılan 1) | yalnızca ortam |
+| `HEIMDAL_STALL_MINUTES` | Bu süreyi aşan tarama `/api/health`'te sorun sayılır (varsayılan 60) | yalnızca ortam |
+| `HEIMDAL_WATCHDOG_MINUTES` | Bu süreyi aşan taramada süreç kapanır; Railway veya systemd yeniden başlatır (varsayılan 90) | yalnızca ortam |
+| `HEIMDAL_RATE_LIMIT` | IP başına dakikada en fazla `/api` isteği (varsayılan 120, `0` kapalı) | yalnızca ortam |
+| `HEIMDAL_MAX_SUBSCRIPTIONS` | En fazla Web Push aboneliği (varsayılan 2000) | yalnızca ortam |
+| `HEIMDAL_BACKUP_KEEP` | Saklanacak günlük yedek sayısı (varsayılan 7, en az 1) | yalnızca ortam |
 
 ## Dayanıklılık
 
 - **`GET /api/health`**: API, veritabanı ve tarama motoru sağlıklıysa 200, değilse 503 ve sorun listesi döner
   (iş parçacığı durmuş, tarama 60 dakikayı aşmış veya art arda 3 tur başarısız). Railway sağlık kontrolü bunu kullanır;
-  dışarıdan bir uptime servisiyle de izlenebilir. 503 vermeyen uyarılar `warnings`'tedir (arayüzde tarama durumunun ipucunda da
+  VDS kurulum betiği de açılışı bununla doğrular; dışarıdan bir uptime servisiyle de izlenebilir. 503 vermeyen uyarılar `warnings`'tedir (arayüzde tarama durumunun ipucunda da
   görünür): bayat kaynak, bir günden uzun süredir hata veren ve hiç başarılı olmamış kaynak, alınamayan veya 48 saatten eski
   yedek, yapılamayan bakım, az disk, Telegram gönderim hatası. Kapalı veya yapılandırılmamış kaynak uyarı vermez. `issues` hepsini
   değişmeyen bir anahtarla (`stale:cisa_kev`, `backup` …) verir. Başarısız yedek ve bakım saatte bir yeniden denenir;
@@ -101,8 +157,8 @@ veritabanında kalmış eski değerin (ör. yerelden taşınan yedek) önüne ge
   indirme aynı süreyi paylaşır: genelde 300 sn, tek bülten ve GitHub isteği 60, CVE kaydı 40, yama durumu belgesi 180, SSVC arşivi
   1.200 sn. Bağlantı kurma ayrıca 10 saniyeyle sınırlıdır (sunucunun her adresi için); 40 saniyedir bağlanılamıyorsa istek
   yeniden denenmez. Yavaş kaynaklar (PoC güven analizi, CVE Program, SSVC arşivi, NVD, yama durumu) kanıt kaynaklarından sonra çalışır,
-  onlardan sonra yalnızca EPSS gelir. Bir tarama yine de 90 dakikayı aşarsa süreç kapanır ve Railway yeniden başlatır
-  (`restartPolicyType: ALWAYS`); kesilen kaynak sonraki turda bir kez en sona alınır.
+  onlardan sonra yalnızca EPSS gelir. Bir tarama yine de 90 dakikayı aşarsa süreç kapanır; Railway (`restartPolicyType: ALWAYS`) veya
+  systemd (`Restart=always`) yeniden başlatır. Elle başlatılan yerel sunucu kapalı kalır. Kesilen kaynak sonraki turda bir kez en sona alınır.
 - **Bildirimler yavaş kaynakları beklemez:** bekleyenler ilk yavaş (ya da önceki turda kesilmiş) kaynaktan önce ve tur bitince
   gönderilir; arada yalnızca yeni bir E3 varsa. Kaydı henüz okunmamış CVE'lerin (en fazla 100) başlığı, ürünü ve
   "kaydı yok/reddedildi" bilgisi gönderimden önce okunur. Yalnızca analiz edilmemiş GitHub depolarına dayanan E1 yükselmesi aynı
@@ -111,7 +167,7 @@ veritabanında kalmış eski değerin (ör. yerelden taşınan yedek) önüne ge
   geçer. Çoğu kaynakta bu, turun tamamıdır; uzun işlerini parça parça kaydedenlerde (CIRCL, CVE Program, NVD, EPSS, CISA Vulnrichment,
   PoC güven analizi) önceki parçalar kalır.
 - Tam liste kaynaklarında bir turda kayıtların %20'sinden (en az 50) fazlası kaybolursa silme atlanır ve kaynak
-  "uyarı" durumuna geçer; yarım gelen bir dosya seviyeleri düşürüp sahte bildirim üretemez. EUVD, VulnCheck ve
+  "uyarı" durumuna geçer; yarım gelen bir dosya seviyeleri düşürüp sahte bildirim üretemez. EUVD, VulnCheck KEV ve
   CIRCL KEV sayfalaması eksik kalırsa tur hata sayılır.
 - Değişmeyen kaynak (304) son işlenen içeriğin durumunu korur: "uyarı", içerik düzelene kadar sürer; araya giren ağ hatasından
   sonra o durum geri gelir (CERT-FR'nin iki beslemesinde okunamayan öğeler besleme başına izlenir). ETag yalnızca içerik işlenip kaydedilince saklandığından işlenememiş içerik "çalışıyor" görünmez.
@@ -143,9 +199,10 @@ veritabanında kalmış eski değerin (ör. yerelden taşınan yedek) önüne ge
   (turda kaynak başına en fazla 40 bülten; Apple ve Android'de tek turda, kaynağın son başarılı turundan sonra yayımlananlar
   hariç) seviyeyi sessizce günceller. Sessiz okunan eski beyan yükseltme gününü değil, bültenin yayın gününü
   (CERT-FR'de revizyonunkini) alır. Gönderilmeden iptal edilen yükselme özet ve istatistiklerde sayılmaz. Her olay onu tetikleyen kaynağı saklar (`/api/events`).
-- Son 14 günde aynı veya daha yüksek bir seviyeye yükselişi bildirilmiş bir CVE'nin geri yükselmesi bildirilmez.
-  Yükselişi bildirilmemiş (ilk tarama, eski tarihli kanıt) bir CVE'de yalnızca seviyeyi düşüren kaynağın kendi kaydını
-  geri eklemesi susturulur; başka bir kaynağın yükseltmesi bildirilir. Yanlış seviyeyi kaldıran onarım düşüşleri
+- Son 14 günde aynı veya daha yüksek bir seviyeye yükselmesi bildirilmiş bir CVE'nin geri yükselmesi bildirilmez.
+  Yükselmesi bildirilmemiş (ilk tarama, eski tarihli kanıt) bir CVE'de yalnızca seviyeyi düşüren kaynağın kendi kaydını
+  geri eklemesi susturulur; başka bir kaynağın yükseltmesi bildirilir. Yükselmesi 14 günden
+  önce bildirilmiş bir CVE'nin seviyesini düşüren kaynak kaydını 14 gün içinde geri eklerse bu geri yükselme de bildirilmez. Yanlış seviyeyi kaldıran onarım düşüşleri
   sayılmaz. Seviye, yükselme bildirimi gönderilmeden düşerse bildirim (varsa çelişki uyarısıyla) iptal edilir ve
   "son yükselme" tarihi hâlâ geçerli olan önceki yükselmeye döner. CVE yine de başladığı seviyenin üstünde kaldıysa
   (E0 → E3 bekliyordu, E2'ye düştü) onun yerine kalan yükselme (E0 → E2) bildirilir. İptal edilen yükselme hiç duyulmadığı için sonraki
@@ -154,7 +211,7 @@ veritabanında kalmış eski değerin (ör. yerelden taşınan yedek) önüne ge
   haftada bir yeniden kontrol edilir. 90 günden eski sosyal medya bahsetmeleri silinir.
 - Arayüz sunucuya ulaşamazsa uyarı bandı gösterir ve bağlantı gelince kendiliğinden yenilenir.
 - **Yanıt boyutu sınırı**: Toplu listeler en fazla 64 MB, tek advisory veya sayfa en fazla 20 MB indirilir (açılmış veri).
-  Aşan yanıt kesilir ve o kaynağın turu hata sayılır; böylece bozuk veya sonsuz bir yanıt Railway'de belleği dolduramaz.
+  Aşan yanıt kesilir ve o kaynağın turu hata sayılır; böylece bozuk veya sonsuz bir yanıt sunucuda belleği dolduramaz.
 - **Güvenlik başlıkları**: Sayfalar `Content-Security-Policy` ile sunulur. Yalnızca kendi kaynaklarımıza izin verilir;
   satır içi script'e izin yoktur (tüm JS ayrı dosyalardadır); `frame-ancestors 'none'` ve
   `object-src 'none'` uygulanır. Tüm yanıtlarda `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin` ve
@@ -221,14 +278,14 @@ Her grafiğin altında tablo görünümü vardır.
   dönemin ilk gününün başından şu ana kadar.
 - **Kayıt başlangıcı.** Yükselmeleri Heimdal kaydeder: kaydın başladığı günden öncesi grafikte taralıdır, çünkü o günlerin sayısı
   sıfır değil bilinmiyordur. Grafik yükselmenin olduğu günü gösterir (CVE sonradan düşse de); "son 24 saatte" sayıları yalnızca seviyesini koruyanları sayar.
-- **Tek kuruma dayanan E3**, *Diğer → Tek kaynağa dayanan E3* filtresiyle aynı tanımdır: kaynaklar değil kurumlar sayılır (CISA KEV + CISA SSVC = CISA).
+- **Tek kuruma dayanan E3**, *Diğer → Tek kuruma dayanan E3* filtresiyle aynı tanımdır: kaynaklar değil kurumlar sayılır (CISA KEV + CISA SSVC = CISA).
 - **Exploit hızı.** İlk sömürü tüm zamanları, ilk public exploit seçilen dönemde yayımlanan CVE'leri kapsar. Kayıttan önceki PoC "0-day" değil
   "CVE kaydından önce" diye yazılır: eski kayıtlarda CVE numarası sonradan verilmiştir.
 
 ## Exploit hızı ve KEV yama son tarihi
 
 - Kanıt tarihi, Heimdal'ın bulduğu an değil, **kaynağın iddiayı yayımladığı andır**:
-  - Kataloglar: KEV `dateAdded`, EUVD `exploitedSince`, VulnCheck `date_added`, Exploit-DB yayın tarihi,
+  - Kataloglar: KEV `dateAdded`, EUVD `exploitedSince`, VulnCheck KEV `date_added`, Exploit-DB yayın tarihi,
     Project Zero keşif tarihi, CIRCL bildirim zamanı.
   - RSS/Atom bültenleri ve haberler (Cisco, Fortinet, Palo Alto, Chrome, Ivanti, CERT/CC, JPCERT, CERT-FR, Rapid7,
     haber siteleri): öğenin yayın tarihi. Bülten güncellenirse (sürümü, tarihi veya beslemedeki metni değişirse) yeniden
@@ -247,13 +304,13 @@ Her grafiğin altında tablo görünümü vardır.
     (Apple ve Android'de yükseltmeden sonraki ilk turda da) bültenin yayın tarihi; sonraki turlarda
     yeni beliren sömürü notu Heimdal'ın gördüğü gün (not iki okuma arasında eklenmiştir). Sayfanın "son güncelleme"
     tarihi kullanılmaz: Android Mart bülteni Aralık'ta güncellenmiş görünür ama sömürü notu Mart'tan beri oradadır.
-  - Tarih vermeyen kaynaklar (Metasploit, Nuclei, GitHub PoC, Trickest): ilk taramadan sonra gelen kanıtın görüldüğü
-    gün; ilk taramadaki tarihsiz kanıtlar sayılmaz. GitHub PoC için exploit hızında deponun oluşturulma tarihi kullanılır.
+  - Tarih vermeyen kaynaklar (Metasploit, Nuclei, PoC-in-GitHub, Trickest): ilk taramadan sonra gelen kanıtın görüldüğü
+    gün; ilk taramadaki tarihsiz kanıtlar sayılmaz. PoC-in-GitHub için exploit hızında deponun oluşturulma tarihi kullanılır.
   - Kaynak tarihi bugünden ileri olamaz (saat dilimi / hatalı besleme).
 - Bu tarih "bildirim gönderilsin mi" (30 günden eski kanıtla yükselme bildirilmez), exploit hızı ve "KEV'den önce"
   istatistiğinde kullanılır. Bildirim, zaman çizelgesindeki yükselme anı ve "son 24 saatte yükselen" sayısı ise
   Heimdal'ın yükselmeyi gördüğü andır.
-- Detay panelinde "Exploit hızı": ilk kamuya açıklamadan ilk public exploit'e, ilk silaha ve ilk sömürüye kaç gün
+- Detay panelinde "Exploit hızı": ilk kamuya açıklamadan ilk public exploit'e, ilk silahlanmış exploit'e ve ilk sömürüye kaç gün
   geçtiği. Yalnızca açıklamadan önceki **sömürü** "0-day" diye yazılır; CVE kaydından önceki PoC "CVE kaydından N gün önce"dir
   (eski kayıtlarda numara sonradan verilmiştir). İlk açıklama: CVE kaydının yayını, üretici/CERT bülteni (MSRC,
   Apple, Chrome, Android, Fortinet, Cisco, Palo Alto, Ivanti, CISA ICS), ZDI advisory'si ve Project Zero'nun yama
@@ -267,7 +324,7 @@ Her grafiğin altında tablo görünümü vardır.
 `http://localhost:8000/nasil.html` (üst bardaki "❓ Nasıl çalışır"): karar akışı, seviye ve güven kuralları, kaynak tablosu (canlı),
 tarama döngüsü, gündem ve PoC güven analizi. **Karar inceleyici** bir CVE için seviyenin hangi kanıtlarla, hangi adımlarla
 belirlendiğini gösterir; detay panelindeki "Bu karar nasıl verildi?" bağlantısı da buraya gelir. E3'te kanıt kaydı ile bağımsız kurum
-sayısını ayrı yazar; geri çekilmiş, CVE Program'da kaydı olmayan, çelişkili ve yalnız derleyiciye dayanan CVE'de uyarır. Kayıt
+sayısını ayrı yazar; geri çekilmiş, CVE Program'da kaydı olmayan, çelişkili ve yalnızca toplayıcı kaynağa dayanan CVE'de uyarır. Kayıt
 yüklenemezse nedeni (izlenmiyor, hız sınırı, sunucu ya da ağ hatası) yazar.
 
 Düşük güvenli her kanıtın yanında (inceleyicide, çekmecede ve API'de `low_reason`) nedeni yazar: *haber kaynağı*, *topluluk bildirimi*,
@@ -323,9 +380,10 @@ hız sınırına (429) takılan sayfa sunucunun istediği kadar bekleyip kendili
 Hazır görünüm seçilince arama ve vendor filtresi korunur. Sayaç kartlarına tıklamak da ilgili görünümü açar; kart, sayısının
 tamamını gösterdiği için aramayı ve vendor'ı temizler.
 
-## Çelişkili kanıt, bağımsız kaynaklar ve bağlam
+## Çelişkili kanıt, bağımsız kurumlar ve bağlam
 
-Bu bölümdeki özellikler örnek VulnRadar projesinden uyarlandı. **Hiçbiri seviyeyi değiştirmez.**
+Çelişki, bağımsız kurum sayısı, CWE, düzeltildiği sürüm, geçici çözüm, ZDI ve Linux yama durumu **seviyeyi değiştirmez**. CVE kaydından ve
+Vulnrichment arşivinden okunan SSVC `active`/`poc` kararı ise kanıttır. Bu özelliklerin bir bölümü VulnRadar projesinden uyarlandı.
 
 - **⚖ Çelişkili kanıt**: Resmî kaynakların (vendor PSIRT, CERT, CVE kaydındaki CNA beyanı) "sömürüden haberdar değiliz" ve
   "sömürü raporları yanlıştı" cümleleri `context` tablosuna kaydedilir. Aşağıdaki iki durumda CVE çelişkili sayılır:
@@ -338,13 +396,13 @@ Bu bölümdeki özellikler örnek VulnRadar projesinden uyarlandı. **Hiçbiri s
   çelişki üretmez. Liste ve detayda rozet, *Diğer → Çelişkili kanıt* filtresi ve istatistik kartı vardır. Bir E3
   çelişkiye düşerse (yalanlama sonradan gelir ya da yalanlaması olan CVE sonradan E3'e çıkarsa) Telegram'a CVE başına
   bir kez "⚖ Çelişkili kanıt" mesajı gider; Web Push'a gitmez.
-- **Bağımsız kaynak grupları**: Aynı kurumun kayıtları tek grup sayılır. Örneğin CISA KEV, CISA SSVC, CISA ICS ve CIRCL'deki
-  CISA KEV kopyası tek bir "CISA" grubudur. CVE kaydındaki CNA beyanı üreticinin kendi PSIRT'idir (Cisco bülteniyle aynı
-  grup). Üretici bülteni ve Rapid7'nin kendi gözlemi, metinde CISA veya başka bir üretici anılsa da kendi grubundadır.
-  ENISA, CISA KEV verisini EUVD'ye aktardığı için CISA varken ayrı sayılmaz. CERT'lerin üretici beyanı aktarması
-  ("Cisco indique que…", "According to Microsoft…") üreticinin grubundadır. VulnCheck KEV, CIRCL kataloğu ve Project Zero listesi derlemedir; yalnızca
-  başka grup yoksa sayılırlar. Detayda "N bağımsız kaynak grubu (CISA, Microsoft)" yazar. Filtre: *Diğer → Tek kaynağa dayanan E3*.
-  Yalnızca derleyiciye dayanan E3'ler (`vulns.e3_basis`) listede "yalnız VulnCheck" rozetiyle işaretlenir ve 🚨 Acil
+- **Bağımsız kurumlar**: Kaynaklar değil kurumlar sayılır. CISA KEV, CISA SSVC, CISA ICS ve CIRCL'deki CISA KEV kopyası tek kurumdur
+  (CISA). CVE kaydındaki CNA beyanı üreticinin kendi beyanıdır (Cisco bülteniyle aynı kurum). Üretici bülteni ve Rapid7'nin kendi
+  gözlemi, metinde CISA veya başka bir üretici anılsa da kendi kurumunun sayılır. ENISA, CISA KEV verisini EUVD'ye aktardığı için CISA
+  varken ayrı sayılmaz. CERT'lerin aktardığı üretici beyanı ("Cisco indique que…", "According to Microsoft…") üreticinin sayılır.
+  Detayda "N bağımsız kurum: CISA, Microsoft" yazar. Filtre: *Diğer → Tek kuruma dayanan E3*.
+- **Toplayıcı kaynaklar**: VulnCheck KEV, CIRCL kataloğu ve Project Zero listesi başka kurumların raporlarını toplar; yalnızca başka kurum
+  yoksa sayılırlar. Yalnızca toplayıcıya dayanan E3'ler (`vulns.e3_basis`) listede "yalnız VulnCheck" gibi bir rozetle işaretlenir ve 🚨 Acil
   listesinde (`sort=urgent`) bağımsız doğrulananlardan sonra gelir.
 - **CWE**: CVE kaydındaki ilk CWE saklanır (önce CNA, sonra CISA ADP) ve detayda gösterilir. *Diğer → Zafiyet türü* filtresi
   vardır: komut/kod enjeksiyonu, deserialization, dosya yükleme, bellek bozulması, kimlik doğrulama atlatma, yetki yükseltme,
@@ -421,7 +479,7 @@ en çok konuşulan 10 CVE'yi 0–100 "hype" puanıyla verir. Listede 📣 rozeti
 ## PoC güven analizi
 
 GitHub PoC depolarının ~%2'si zararlıdır (El Yadmani ve ark., *Beyond the Surface*; SecurePoC, USENIX WOOT 2025).
-Her PoC deposu statik sinyallerle **Güvenilir / Belirsiz / Şüpheli / Kaldırılmış** olarak etiketlenir:
+İncelenen her depo statik sinyallerle **Güvenilir / Belirsiz / Şüpheli / Kaldırılmış** olarak etiketlenir:
 
 - Güçlü sinyal (tek başına şüpheli): çalıştırılabilir dosya (`.exe .dll .scr .msi .hta .lnk .vbs .apk .docm .iso`), çözülüp
   çalıştırılan gizlenmiş kod, uzun base64 bloğu ve çözücü birlikte, `powershell -enc`, veri sızdırma uç noktaları
@@ -435,11 +493,13 @@ Her PoC deposu statik sinyallerle **Güvenilir / Belirsiz / Şüpheli / Kaldır�
 - Depo başına en fazla 12 dosya okunur: önce README, kurulum dosyaları ve adında `cve`, `exploit` veya `poc` geçen kod.
 - Güvenilir: ≥20 yıldız, ≥1 yıllık hesap ve hiç sinyal yok.
 
-Yalnızca PoC deposu olan URL'ler analiz edilir (projenin kendi advisory/issue sayfaları değil). Analiz depo başına
+**Yalnızca doğrudan GitHub deposu bağlantıları incelenir:** PoC-in-GitHub ve Trickest depoları ile CIRCL'in bildirdiği, adı PoC'ye benzeyen
+depolar. VulnCheck XDB, Exploit-DB, Packet Storm, gist ve projelerin advisory/issue sayfaları incelenmez; oradaki PoC'ler için güven
+etiketi yoktur. Analiz depo başına
 3 GitHub API isteği kullanır: **tokensız saatte ~15 depo**, `GITHUB_TOKEN` ile tur başına en fazla 150 depo. Bir tur 60 saniyeyi
 aşınca durur (hata sayılmaz), kalan depolar sonraki turlara kalır. 30 günde bir yenilenir.
 Turun yarısı son 14 günde görülen yeni depolara, %40'ı birikmiş analiz edilmemiş depolara, %10'u süresi dolanlara ayrılır;
-boş kalan pay sıradakine geçer. İlk iki grupta sıra: önce seviyesi yalnızca GitHub PoC listelerine dayanan CVE'ler, sonra
+boş kalan pay sıradakine geçer. İlk iki grupta sıra: önce seviyesi yalnızca GitHub PoC depolarına dayanan CVE'ler, sonra
 EPSS ve CVSS'i yüksek olanlar; süresi dolanlarda en eski analiz veya deneme önce. Kaynak durumu bekleyen depo sayısını ve yaklaşık
 günü yazar. Analiz edilmemiş depolar detayda "henüz güven analizi yapılmadı" uyarısıyla gösterilir.
 
@@ -459,7 +519,6 @@ yükseldiğinde bildirim gelir; sekme kapalıyken de (tarayıcı uygulaması ark
 Bir gönderimde 3'ten fazla olay varsa tek özet bildirim gider (bir taramada genelde en fazla iki gönderim olur: yavaş
 kaynaklardan önce ve tur bitince); tıklayınca son 24 saatte yükselenler, özetteki
 seviyelerle listelenir. Aktif sömürü (E3) içeren yükselme bildirimi ekranda kalır (sunucu `urgent` ile işaretler).
-Bir kaynağın ilk çalıştırması (bootstrap) bildirim üretmez.
 
 Panel sunucudaki durumu gösterir. Sayfa açılışında abonelik sunucuya sorulur (`POST /api/push/status`); kayıt silinmişse
 tarayıcıdan yeni bir abonelik alınıp kayıtlı eşikle, izin sormadan yeniden yapılır; yarıda kesilen yenileme sonraki
@@ -478,28 +537,34 @@ Aynı nedenle gönderimde yönlendirme izlenmez (başarısız sayılır); anahta
 
 ## Yapı
 
-- `collectors/` kaynak başına modül; `feeds.py` RSS tabanlı vendor PSIRT ve haber kaynakları.
-- `core/exploitability.py` E-level hesabı ve seviye yükselme olayları.
-- `core/textclass.py` vendor/haber metninden exploitation sınıflandırması (olumsuz cümleleri ayıklar; resmî yalanlama/düzeltme ve haber belirsizliği).
-- `core/vendors.py` üretici adlarının ortak anahtarı (`vulns.vendor_key`; vendor yazılınca kendiliğinden güncellenir, açılışta denetlenir).
-- `core/provenance.py` bağımsız kaynak grupları; `collectors/rapid7.py`, `collectors/zdi.py`, `collectors/patchstatus.py` yeni kaynaklar.
-- `core/scanner.py` 5 dakikalık tarama motoru, `core/notifier.py` Web Push.
-- `core/backup.py` günlük yedek, `core/maintenance.py` günlük bakım ve disk durumu; `api/guard.py` hız sınırı ve önbellek.
-- `api/app.py` FastAPI uygulamasını kurar (middleware, güvenlik başlıkları, router'lar, statik dosyalar). Uç noktalar `api/routes/`:
-  `stats.py` (`/api/config`, `/api/stats`, `/api/stats/series`), `vulns.py` (`/api/vulns`, `/api/vulns/{cve}`, `/api/facets/vendors`,
-  `/api/events`), `system.py` (`/api/sources`, `GET /api/scan`, `/api/health`), `push.py` (`/api/push/*`),
-  `admin.py` (yalnızca yerelde: `/api/settings/*`, `POST /api/scan`).
-- `web/index.html` arayüz, `web/istatistik.html` grafikler, `web/nasil.html` açıklama; her sayfanın JS/CSS'i aynı adlı
-  `.js`/`.css` dosyasında (CSP satır içi script'e izin vermez). `web/sw.js` push service worker.
-- `.github/workflows/tests.yml` her push'ta pytest ve JS testlerini çalıştırır.
+- `collectors/`: kaynak başına bir modül; adları [kaynak tablosundakilere](#kaynaklar-ve-tarama-aralığı) yakındır. `feeds.py` RSS okuyan
+  kaynakların hepsini içerir (Fortinet, Cisco, Palo Alto, Ivanti, Chrome, CERT'ler, CISA ICS, haber siteleri), `base.py` ortak
+  tarama ve kaydetme kurallarını.
+- `core/`:
+  - Karar: `exploitability.py` seviye hesabı ve yükselme olayları, `textclass.py` bülten ve haber metninden sömürü beyanı çıkarma,
+    `provenance.py` bağımsız kurum sayısı, `exposure.py` 🌐 etiketi, `poctrust.py` PoC deposunun güven kuralları, `trend.py` gündem,
+    `fixed_versions.py` düzeltildiği sürüm, `vendors.py` üretici yazımlarını birleştirme, `vendor_search.py` üretici arama ve öneri.
+  - Bildirim: `notifier.py` gönderilecek olayların seçimi ve Web Push, `telegram.py` Telegram mesajları ve kuyruğu, `telegram_bot.py` bot
+    komutları ve günlük özet, `heartbeat.py` durum mesajı.
+  - Altyapı: `scanner.py` tarama motoru, `db.py` veritabanı şeması ve göçler, `http.py` süre ve boyut sınırlı indirme, `settings.py` ayarlar,
+    `backup.py` yedek ve geri yükleme, `maintenance.py` günlük bakım ve disk durumu.
+- `api/`: `app.py` uygulamayı kurar (güvenlik başlıkları, statik dosyalar), `filters.py` liste filtreleri, `guard.py` hız sınırı ve
+  önbellek. Uç noktalar `api/routes/` içindedir:
+  - `stats.py`: `/api/config`, `/api/stats`, `/api/stats/series`
+  - `vulns.py`: `/api/vulns`, `/api/vulns/{cve}`, `/api/facets/vendors`, `/api/events`
+  - `system.py`: `/api/sources`, `GET /api/scan`, `/api/health`
+  - `push.py`: `/api/push/*`
+  - `admin.py` (yalnızca yerelde): `/api/settings/*`, `POST /api/scan`
+- `scheduler.py`: komut satırı (tek tarama, yedek alma, geri yükleme).
+- `web/`: `index.html` radar, `istatistik.html` grafikler, `nasil.html` açıklama; her sayfanın JS ve CSS'i aynı adlı dosyadadır.
+  `sw.js` push bildirimlerini gösterir.
+- `deploy/vds/`: kendi sunucuna kurulum betikleri ve systemd servisi. `railway.json`: Railway ayarları.
+- `tests/`: Python ve arayüz (`tests/js/`) testleri; `.github/workflows/tests.yml` her push'ta ikisini de çalıştırır.
+  `tests/test_docs.py` bu dosyadaki tabloları ve terimleri kodla karşılaştırır.
 
-## Yol haritası
+## Kapsam dışı
 
-1. ✅ MVP: KEV, SSVC, Metasploit, Nuclei, Exploit-DB, PoC-in-GitHub, EPSS, cvelistV5
-2. ✅ Web Push, 5 dk otomatik tarama, manuel tarama; EUVD, MSRC, Fortinet, Cisco, Palo Alto, THN, BleepingComputer, VulnCheck KEV
-3. ✅ CIRCL sightings (Shadowserver honeypot, gündem) ve KEV katalogları, PoC güven analizi
-4. ✅ Project Zero 0-day ITW, CERT/CC, JPCERT; KEV yama son tarihi, exploit hızı, istatistik sayfası, günlük yedek, hız sınırı
-5. (Ertelendi) Envanter + eşleştirme, SSVC karar ağacı, Nuclei ile aktif doğrulama
+Envanter ve varlık eşleştirme, SSVC karar ağacı ve aktif doğrulama (hedefe istek atma) yoktur ve planlanmıyor.
 
 ## Kendi sunucuna (VDS) kurulum
 
@@ -515,10 +580,10 @@ Güncelleme her zaman depodaki `deploy/vds/setup.sh` ile yapılır; anahtarlar `
    - `HEIMDAL_DATA_DIR=/data`
    - İsteğe bağlı API anahtarları: `GITHUB_TOKEN`, `VULNCHECK_API_TOKEN` vb. (arayüzdeki anahtar paneli yalnızca localhost'tan çalışır; sunucuda anahtarlar ortam değişkeniyle verilir)
    - `HEIMDAL_VAPID_SUB=mailto:<adresin>` (push bildirimleri için iletişim adresi)
-   - İsteğe bağlı Telegram grubu: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `TELEGRAM_MIN_LEVEL` (varsayılan 2 = E2 ve üstü), `TELEGRAM_TRENDING` (varsayılan 1), `TELEGRAM_HEARTBEAT_MINUTES` (varsayılan 15), `TELEGRAM_DIGEST_HOUR` (varsayılan 9, `off` kapatır), `TELEGRAM_COMMANDS` (varsayılan 1). Aşağıya bakın.
+   - İsteğe bağlı Telegram grubu: `TELEGRAM_BOT_TOKEN` ve `TELEGRAM_CHAT_ID` ([kurulum](#telegram-grubu); diğer ayarlar [tabloda](#ortam-değişkenleri))
 4. **Settings → Networking → Generate Domain** ile HTTPS adresi al. Push bildirimleri HTTPS gerektirir.
 
-### 🌐 İnternetten sömürülebilirlik etiketi
+## 🌐 İnternetten sömürülebilirlik etiketi
 
 Dışarıdaki bir IP'nin internete açık yüzeylere (web, VPN, mail gateway, API) doğrudan istekle sömürebileceği zafiyetler listede, çekmecede, tarayıcı bildiriminde ve Telegram mesajlarında etiketlenir (`core/exposure.py`):
 
@@ -529,25 +594,27 @@ Dışarıdaki bir IP'nin internete açık yüzeylere (web, VPN, mail gateway, AP
 
 İç ağ/yerel (`AV:A/L/P`), kullanıcı etkileşimi (`UI:R`, v4'te `UI:P/A`, ör. phishing) ve yüksek yetki (`PR:H`) etiket almaz. CVSS vektörü yoksa: Shadowserver honeypot'larında internetten sömürü girişimi gözlendiyse veya CISA SSVC `Automatable: yes` ise 🌐 verilir; honeypot gözlemi vektörden de üstündür. Vektörü olmayan eski kayıtlar NVD tamamlaması ilerledikçe sınıflanır. Filtre: `exposure=open` (giriş gerektirmeyen) veya `exposure=any` (hesap gerekenler dahil); eski `remote_noauth=1` bağlantıları `exposure=open` sayılır.
 
-### Telegram grubu
+## Telegram grubu
 
-Seviye yükselmeleri (varsayılan E2 ve üstü) ve gündem olayları bir Telegram grubuna da gönderilebilir. Mesajlarda etkilenen üretici/ürün seviye başlığının hemen altında kalın yazılır (🏢, birden fazla ürün etkileniyorsa "+N ürün"); özet satırları ürünle başlar. Gündemden yalnızca en az PoC'u olan (E1+) veya 🌐 internetten sömürülebilir zafiyetler gider; aynı gönderimde hem yükselen hem gündeme giren CVE tek mesaj alır (🔥 satırıyla). Düşüşler, geri yükselmeler ve eski tarihli kanıtla yükselmeler gönderilmez; 5'ten fazla olay tek özet mesaj olur ve bağlantısı son 24 saatte yükselenleri özetteki seviyelerle açar. Yalnızca derleyici kaynağa (ör. VulnCheck) dayanan E3 "⚠️ resmî doğrulama yok", CVE Program'da kaydı olmayan ID "👻 kaydı yok" uyarısıyla gider (push bildiriminde de; push özetinde yer almaz). Telegram o anda yanıt vermezse mesajlar kuyrukta bekler ve 6 saate kadar yeniden denenir; bu sırada bütün kuyruk bekler (429'da Telegram'ın istediği süre kadar). Telegram bir mesajın biçimini reddederse mesaj düz metin olarak bir kez daha denenir, yine reddedilirse silinir ve arkasındakileri bekletmez. Tanınmayan bir rette sıradaki mesaj denenir: o giderse ilki silinir, gitmezse sorun sohbettedir. Grup kimliği veya izin gibi sohbet sorunlarında mesajlar silinmez, aynı 6 saat içinde sorunun düzelmesini bekler; panelden yeni token veya grup kimliği kaydedilince bekleme kalkar ve mesajlar sonraki turda gider. Silinen mesajın ilk satırı ve CVE'leri sunucu günlüğüne yazılır. Verisi bozuk bir olayın ayrıntılı metni hazırlanamazsa yalnızca seviye, CVE ve bağlantı gönderilir, diğer bildirimler etkilenmez; grup süper gruba taşındıysa yeni kimlik sağlık uyarısında yazar.
+Seviye yükselmeleri (varsayılan E2 ve üstü) ve gündem olayları bir Telegram grubuna da gönderilebilir. Mesajlarda etkilenen üretici/ürün seviye başlığının hemen altında kalın yazılır (🏢, birden fazla ürün etkileniyorsa "+N ürün"); özet satırları ürünle başlar. Gündemden yalnızca en az PoC'u olan (E1+) veya 🌐 internetten sömürülebilir zafiyetler gider; aynı gönderimde hem yükselen hem gündeme giren CVE tek mesaj alır (🔥 satırıyla). Düşüşler, geri yükselmeler ve eski tarihli kanıtla yükselmeler gönderilmez; 5'ten fazla olay tek özet mesaj olur ve bağlantısı son 24 saatte yükselenleri özetteki seviyelerle açar. Yalnızca toplayıcı kaynağa (ör. VulnCheck KEV) dayanan E3 "⚠️ resmî doğrulama yok", CVE Program'da kaydı olmayan ID "👻 kaydı yok" uyarısıyla gider (push bildiriminde de; push özetinde yer almaz). Telegram o anda yanıt vermezse mesajlar kuyrukta bekler ve 6 saate kadar yeniden denenir; bu sırada bütün kuyruk bekler (429'da Telegram'ın istediği süre kadar). Telegram bir mesajın biçimini reddederse mesaj düz metin olarak bir kez daha denenir, yine reddedilirse silinir ve arkasındakileri bekletmez. Tanınmayan bir rette sıradaki mesaj denenir: o giderse ilki silinir, gitmezse sorun sohbettedir. Grup kimliği veya izin gibi sohbet sorunlarında mesajlar silinmez, aynı 6 saat içinde sorunun düzelmesini bekler; panelden yeni token veya grup kimliği kaydedilince bekleme kalkar ve mesajlar sonraki turda gider. Silinen mesajın ilk satırı ve CVE'leri sunucu günlüğüne yazılır. Verisi bozuk bir olayın ayrıntılı metni hazırlanamazsa yalnızca seviye, CVE ve bağlantı gönderilir, diğer bildirimler etkilenmez; grup süper gruba taşındıysa yeni kimlik sağlık uyarısında yazar.
 
 **Durum mesajı:** Sistem 15 dakikada bir kendini kontrol eder ve gruba sessiz bir "✅ Heimdal aktif" mesajı yazar (telefon titremez). Yeni bir sorun çıkınca (veritabanı veya tarama motoru arızası, bayat ya da bir gündür hiç çalışmayan kaynak, alınamayan yedek, yapılamayan bakım, az disk) ve sorunların hepsi düzelince sesli mesaj gelir. Süren sorun, bildirilmiş bir tam kesinti sürerken kaynakların tek tek bayatlaması ve sorunların bir kısmının düzelmesi sessiz yazılır; Telegram'ın kendi gönderim hatası yalnızca `/api/health`'te görünür. Gruba ulaşmayan uyarı bildirilmiş sayılmaz, sonraki kontrolde yeniden sesli gönderilir. Veritabanı okunamıyorsa bot ayarları ortam değişkenlerinden alınır. Her açılışta "🔄 başlatıldı" yazılır; süren bir sorun açılıştan sonra bir kez daha sesli bildirilebilir. Durum mesajları kesilirse sunucu durmuş demektir. Aralık `TELEGRAM_HEARTBEAT_MINUTES` ile değişir (0 = kapalı).
 
 **Günlük özet:** Her sabah (Türkiye saati `TELEGRAM_DIGEST_HOUR`, varsayılan 09:00) tek mesaj: son 24 saatte yükselip seviyesini koruyanların sayısı (sonradan düşen CVE güncel seviyesiyle sayılır, başladığı seviyeye dönen sayılmaz), 🌐 internetten sömürülebilir E2+ zafiyetler önde olmak üzere liste, gündemdeki ilk 5 (E1+ veya 🌐) ve toplamlar. Günde bir kez gider; sunucu o saatte kapalıysa en fazla iki saat gecikmeyle gönderilir, daha geç gönderilmez (saat 23 ise bu süre 01:00'de biter; gece yarısından sonra giden özet önceki günün tarihini taşır). `off` kapatır.
 
-**Bot komutları:** Grupta `/cve CVE-2024-3400` (seviye, neden, erişim etiketi, risk; 🔥 Gündemde yalnızca son 48 saatte gündeme girdiyse, yoksa bahseden kişi sayısı), `/vendor fortinet` (üreticinin son 30 günde E2+'ya yükselen zafiyetleri, 🌐 önde, ve toplamlar; üretici adı paneldeki vendor filtresi gibi eşleşir, yani aynı üreticinin farklı yazımları birlikte bulunur. Bu adda üretici yoksa ürün adlarına bakılır ve benzer üreticiler önerilir), `/durum` (sistem durumu + son 24 saat), `/ozet` (günlük özetin şu anki hâli), `/help` (komut listesi). Bot yalnızca `TELEGRAM_CHAT_ID` grubundaki komutlara cevap verir. 10 dakikadan eski komutlar (ör. sunucu kapalıyken yazılanlar), başka bota yazılanlar (`/help@BaskaBot`) ve bir dakikada altıdan sonrakiler cevapsız kalır, sonradan da cevaplanmaz. Bot kendi adını Telegram'dan henüz öğrenemediyse grupta adıyla yazılan komutları (`/durum@BotAdı`) cevaplamaz, adsız yazılanlar çalışır. Komutlar `getUpdates` ile alınır; aynı token'la ikinci bir Heimdal kopyası (ör. yerel geliştirme) çalışırsa ikisi çakışır, komutlar için tek kopya açık olmalı. `TELEGRAM_COMMANDS=0` kapatır.
+**Bot komutları:** Grupta `/cve CVE-2024-3400` (seviye, neden, erişim etiketi, risk; 🔥 Gündemde yalnızca son 48 saatte gündeme girdiyse, yoksa bahseden kişi sayısı), `/vendor fortinet` (üreticinin son 30 günde E2+'ya yükselen zafiyetleri, 🌐 önde, ve toplamlar; üretici adı paneldeki vendor filtresi gibi eşleşir, yani aynı üreticinin farklı yazımları birlikte bulunur. Bu adda üretici yoksa ürün adlarına bakılır ve benzer üreticiler önerilir), `/durum` (sistem durumu + son 24 saat), `/ozet` (günlük özetin şu anki hâli), `/help` (komut listesi). Bot yalnızca `TELEGRAM_CHAT_ID` grubundaki komutlara cevap verir. 10 dakikadan eski komutlar (ör. sunucu kapalıyken yazılanlar), başka bota yazılanlar (`/help@BaskaBot`) ve bir dakikada altıdan sonrakiler cevapsız kalır, sonradan da cevaplanmaz. Bot kendi adını Telegram'dan henüz öğrenemediyse grupta adıyla yazılan komutları (`/durum@BotAdı`) cevaplamaz, adsız yazılanlar çalışır. `TELEGRAM_COMMANDS=0` kapatır.
+
+**Tek kopya çalıştır:** Aynı bot token'ı ve grup kimliğiyle ikinci bir Heimdal (ör. yerel deneme) açılırsa bildirimler, durum mesajları ve günlük özet iki kez gelir; bot komutları da çakışır, bir kısmı cevapsız kalabilir. İkinci kopyaya token verme ya da ayrı bir bot ve grup kullan.
 
 Geri çekilmiş (REJECTED) CVE'ler listede, sayılarda, istatistiklerde ve bildirimlerde gösterilmez; doğrudan bağlantıyla açılırsa detayda uyarı görünür.
 
 1. Telegram'da **@BotFather** → `/newbot` ile bot oluştur, verdiği token'ı al.
 2. Grup oluştur, botu gruba ekle ve grupta herhangi bir mesaj yaz.
 3. Tarayıcıda `https://api.telegram.org/bot<TOKEN>/getUpdates` aç; `"chat":{"id":-100…}` değeri grup kimliğidir.
-4. `TELEGRAM_BOT_TOKEN` ve `TELEGRAM_CHAT_ID` değişkenlerini Railway'e (yerelde 🔑 paneline) gir. Panelde grup kimliğinin "Dene" düğmesi gruba deneme mesajı yollar.
-5. İsteğe bağlı: `TELEGRAM_MIN_LEVEL` (3/2/1), `TELEGRAM_TRENDING` (1/0), `TELEGRAM_HEARTBEAT_MINUTES`, `TELEGRAM_DIGEST_HOUR`, `TELEGRAM_COMMANDS` ve mesajlardaki bağlantılar için `HEIMDAL_PUBLIC_URL` (Railway'de boşsa Railway alan adı kullanılır).
+4. `TELEGRAM_BOT_TOKEN` ve `TELEGRAM_CHAT_ID` değerlerini Railway'de **Variables**'a, VDS'te `deploy/vds/set-keys.sh` ile, yerelde 🔑 paneline gir. Panelde grup kimliğinin **Test et** düğmesi gruba deneme mesajı yollar.
+5. İsteğe bağlı: eşik, gündem, durum mesajı aralığı, özet saati, komutlar ve bağlantı adresi [ortam değişkenleri tablosundadır](#ortam-değişkenleri).
 
-### Herkese açık mod
+## Herkese açık mod
 
 Railway'de (`RAILWAY_ENVIRONMENT` tanımlıyken) veya `HEIMDAL_PUBLIC=1` ile çalışınca:
 

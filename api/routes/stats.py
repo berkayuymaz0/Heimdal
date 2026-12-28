@@ -82,10 +82,10 @@ def _speed_buckets(conn, col: str, before: str, published_since: str = "") -> li
 
 
 def _single_group_e3(conn) -> dict:
-    """Aktif sömürü kanıtı tek bir kuruma dayanan E3'ler ("Tek kaynağa dayanan E3" süzgeci) ve o kurumlar
+    """Aktif sömürü kanıtı tek bir kuruma dayanan E3'ler ("Tek kuruma dayanan E3" süzgeci) ve o kurumlar
     (core/provenance.py; ör. CIRCL'in aktardığı CISA KEV kaydı CISA'dır)."""
     single = f"v.e_level = 3 AND v.e3_groups = 1 AND {db.LISTED}"
-    # Yalnız derleyiciye dayananların kurumu e3_basis'te saklıdır; ötekilerinki kanıtlarından bulunur
+    # Yalnız toplayıcıya dayananların kurumu e3_basis'te saklıdır; ötekilerinki kanıtlarından bulunur
     by_group = Counter(dict(conn.execute(
         f"SELECT v.e3_basis, COUNT(*) FROM vulns v WHERE {single} AND v.e3_basis IS NOT NULL GROUP BY v.e3_basis").fetchall()))
     evidence: dict[tuple, list] = {}

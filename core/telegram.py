@@ -197,7 +197,7 @@ def _open_link(cve: str, base: str | None) -> str | None:
 
 
 EXPOSURE_TEXT = {exposure.OPEN: "🌐 <b>İnternetten sömürülebilir</b>",
-                 exposure.ACCOUNT: "🌐🔑 <b>İnternetten, hesapla sömürülebilir</b>"}
+                 exposure.ACCOUNT: "🌐🔑 <b>İnternetten · hesap gerekir</b>"}
 
 
 def _exposure_lines(e) -> list[str]:
@@ -260,7 +260,7 @@ def _legend(events: list) -> list[str]:
     if exposure.OPEN in tags:
         parts.append("🌐 internetten, girişsiz")
     if exposure.ACCOUNT in tags:
-        parts.append("🌐🔑 internetten, hesapla")
+        parts.append("🌐🔑 internetten · hesap gerekir")
     return ["", "<i>" + " · ".join(parts) + "</i>"]
 
 

@@ -18,7 +18,7 @@ SPECS = {
     "GITHUB_TOKEN": {
         "label": "GitHub token",
         "secret": True,
-        "help": "PoC güven analizi ve PoC-in-GitHub için. Limit saatte 60'tan 5000 isteğe çıkar. "
+        "help": "PoC güven analizi için. GitHub API sınırı saatte 60'tan 5000 isteğe çıkar; token yoksa saatte ~15 depo incelenir. "
                 "github.com → Settings → Developer settings → Fine-grained token (yalnızca 'Public repositories' okuma yeterli).",
         "pattern": r"^(gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,})$",
         "url": "https://github.com/settings/personal-access-tokens/new",
@@ -34,7 +34,7 @@ SPECS = {
     "NVD_API_KEY": {
         "label": "NVD API anahtarı",
         "secret": True,
-        "help": "İsteğe bağlı. NVD'den eksik CVSS tamamlamayı hızlandırır (ilk tam tarama anahtarsız ~1 gün, anahtarla ~1 saat). "
+        "help": "İsteğe bağlı. NVD'den eksik CVSS puanını ve üretici/ürün bilgisini tamamlamayı hızlandırır (ilk tam tarama anahtarsız ~1 gün, anahtarla birkaç saat). "
                 "Ücretsiz: e-posta ile istenir.",
         "pattern": r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
         "url": "https://nvd.nist.gov/developers/request-an-api-key",
@@ -53,7 +53,7 @@ SPECS = {
         "help": "Grup için eksi ile başlayan sayı (ör. -1001234567890), herkese açık kanal için @kanaladi. "
                 "Kimliği öğrenmek için botu gruba ekleyip grupta bir mesaj yaz, sonra "
                 "https://api.telegram.org/bot<TOKEN>/getUpdates adresindeki chat.id değerine bak. "
-                "'Dene' gruba deneme mesajı gönderir.",
+                "'Test et' gruba deneme mesajı gönderir.",
         "pattern": r"^(-?\d{5,20}|@[A-Za-z][A-Za-z0-9_]{4,31})$",
     },
     "TELEGRAM_MIN_LEVEL": {

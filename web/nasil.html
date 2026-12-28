@@ -50,7 +50,7 @@
       <div class="principles">
         <div class="card"><b>📎 Her karar bir kanıta dayanır</b><p>Her seviye, tıklanıp açılabilen somut bir kaynağa (katalog kaydı, exploit modülü, PoC deposu, vendor bülteni) bağlıdır.</p></div>
         <div class="card"><b>🔒 Yalnızca güvenilir kanıt sayılır</b><p>Haber ve topluluk bildirimleri gösterilir ama seviyeyi yükseltmez. Şüpheli PoC depoları da sayılmaz.</p></div>
-        <div class="card"><b>🔔 Değişim bildirilir</b><p>Bir zafiyetin seviyesi yükseldiği an olay kaydedilir; eşiğinize uyuyorsa tarayıcı bildirimi gelir.</p></div>
+        <div class="card"><b>🔔 Değişim bildirilir</b><p>Bir zafiyetin seviyesi yükseldiği an olay kaydedilir; kanıt yeni tarihliyse ve eşiğinize uyuyorsa bildirim gelir.</p></div>
       </div>
     </section>
 
@@ -58,10 +58,10 @@
       <h2>Karar akışı</h2>
       <p class="lead">Her 5 dakikada bir şu zincir çalışır:</p>
       <div class="flow">
-        <div class="step"><span class="n">1</span><b>Kaynaklar taranır</b><span class="d">KEV, EUVD, MSRC, PSIRT'ler, Apple, Chrome, Android, CERT'ler, Metasploit, Nuclei, Exploit-DB, GitHub PoC, CIRCL…</span></div>
-        <div class="step"><span class="n">2</span><b>Kanıt kaydedilir</b><span class="d">CVE · kaynak · tür (aktif / silah / PoC) · güven · bağlantı</span></div>
+        <div class="step"><span class="n">1</span><b>Kaynaklar taranır</b><span class="d">KEV, EUVD, MSRC, PSIRT'ler, Apple, Chrome, Android, CERT'ler, Metasploit, Nuclei, Exploit-DB, PoC-in-GitHub, CIRCL…</span></div>
+        <div class="step"><span class="n">2</span><b>Kanıt kaydedilir</b><span class="d">CVE · kaynak · tür (aktif / silahlanmış / PoC) · güven · bağlantı</span></div>
         <div class="step"><span class="n">3</span><b>Güven süzgeci</b><span class="d">Düşük güvenli kanıtlar seviye hesabından çıkarılır</span></div>
-        <div class="step key"><span class="n">4</span><b>Seviye = en güçlü kanıt</b><span class="d">Aktif → E3, silah → E2, PoC → E1, yoksa E0</span></div>
+        <div class="step key"><span class="n">4</span><b>Seviye = en güçlü kanıt</b><span class="d">Aktif → E3, silahlanmış → E2, PoC → E1, yoksa E0</span></div>
         <div class="step"><span class="n">5</span><b>Yükseldiyse olay</b><span class="d">Eski ve yeni seviye zamanıyla kaydedilir</span></div>
         <div class="step"><span class="n">6</span><b>Bildirim ve liste</b><span class="d">Eşiğe uyan olaylar push ve Telegram ile gönderilir; çelişki uyarısı yalnızca Telegram'a</span></div>
       </div>
@@ -70,7 +70,7 @@
 
     <section id="seviyeler">
       <h2>Seviyeler (E-level)</h2>
-      <p class="lead">Dört seviye, saldırganın elinde ne olduğunu anlatır: hiçbir şey, bir kavram kanıtı, kullanıma hazır bir silah ya da sahada gerçekleşmiş saldırılar.</p>
+      <p class="lead">Dört seviye, saldırganın elinde ne olduğunu anlatır: hiçbir şey, bir kavram kanıtı, kullanıma hazır bir exploit ya da sahada gerçekleşmiş saldırılar.</p>
       <div class="ladder">
         <div class="rung r3"><span class="lvl l3">E3</span><div><b>Aktif sömürü</b><div class="sub"><span class="n" data-n="3"></span></div></div>
           <div class="sub">Gerçek saldırılarda kullanıldığı doğrulanmış: CISA KEV, VulnCheck KEV, ENISA EUVD, Microsoft "Exploited: Yes", vendor PSIRT'in "aktif sömürü" ifadesi, Shadowserver honeypot gözlemi, CISA SSVC <code>active</code>.</div></div>
@@ -83,7 +83,7 @@
       </div>
       <div class="rule"><b>Kural:</b> Bir CVE'nin seviyesi, ona ait <b>yüksek güvenli</b> kanıtlar içindeki en güçlü türdür. Kanıtlar toplanmaz veya puanlanmaz:
         on tane PoC bir CVE'yi E2 yapmaz; tek bir KEV kaydı E3 yapar.</div>
-      <p>Bir kaynak kaydı listesinden kaldırırsa (ör. KEV'den düşen hatalı kayıt) o kanıt da silinir ve seviye kendiliğinden düşebilir. Düşüşler bildirim üretmez, yalnızca yükselmeler üretir.</p>
+      <p>Bir kaynak kaydı listesinden kaldırırsa (ör. KEV'den düşen hatalı kayıt) o kanıt da silinir ve seviye kendiliğinden düşebilir. Seviye düşüşü bildirilmez.</p>
     </section>
 
     <section id="guven">
@@ -131,7 +131,7 @@
           <tbody id="srcRows"><tr><td colspan="6" class="sub">Yükleniyor…</td></tr></tbody>
         </table>
       </div>
-      <p class="sub" style="margin-top:10px">Ek olarak CISA SSVC kararları CVE Programı kaynağıyla birlikte okunur (CISA Vulnrichment arşivi haftada bir taranarak kaydı başka yoldan hiç okunmamış eski CVE'lerin kararları da tamamlanır) ve Shadowserver honeypot gözlemleri CIRCL üzerinden gelir. Kanıt sayıları da o satırlarda toplanır; kanıt yazmayan kaynaklarda "–" görünür. CIRCL'in aktardığı KEV katalogları ayrı bir kaynaktır: yalnız CIRCL seçili kayıtlı bir filtreye onu da ekleyin.</p>
+      <p class="sub" style="margin-top:10px">Ek olarak CISA SSVC kararları CVE Program kaynağıyla birlikte okunur (CISA Vulnrichment arşivi haftada bir taranarak kaydı başka yoldan hiç okunmamış eski CVE'lerin kararları da tamamlanır) ve Shadowserver honeypot gözlemleri CIRCL üzerinden gelir. Kanıt sayıları da o satırlarda toplanır; kanıt yazmayan kaynaklarda "–" görünür. CIRCL'in aktardığı KEV katalogları ayrı bir kaynaktır: yalnız CIRCL seçili kayıtlı bir filtreye onu da ekleyin.</p>
     </section>
 
     <section id="metin">
@@ -168,12 +168,12 @@
           </ul>
           Sömürü başlamadan önceki "henüz sömürü yok" beyanı çelişki değildir; detayda "Resmî beyan" olarak görünür.
           Vendor yalnızca kendi ürünleri için konuşur: başka üreticinin CVE'si hakkındaki etki bülteni sayılmaz.</li>
-        <li><b>Bağımsız kaynak grupları.</b> Aynı kurumun kayıtları tek grup sayılır. CISA KEV, CISA SSVC, CISA ICS ve CIRCL'deki
-          CISA KEV kopyası tek bir "CISA" grubudur. CNA beyanı üreticinin kendi PSIRT'idir; üretici bülteni ve Rapid7'nin kendi gözlemi CISA'yı ansa da kendi grubundadır; ENISA, CISA KEV'i aktardığı için CISA
-          varken ayrı sayılmaz; CERT'lerin üretici beyanı aktarması üreticinin grubundadır. VulnCheck KEV, CIRCL kataloğu ve Project Zero listesi başka kurumların beyanlarını
-          derler; yalnızca başka grup yoksa sayılırlar. Tek gruba dayanan E3'ler detayda uyarı alır ve "Tek kaynağa dayanan E3"
-          filtresiyle listelenebilir. Aktif sömürü yalnızca bir derleyiciye dayanıyorsa listede <span class="badge b-low">yalnız VulnCheck</span>
-          gibi bir rozet çıkar: VulnCheck "kamuya açık olarak sömürüldüğü bildirilen" her açığı alır, kriteri CISA'dan geniştir.
+        <li><b>Bağımsız kurumlar.</b> Kaynaklar değil kurumlar sayılır. CISA KEV, CISA SSVC, CISA ICS ve CIRCL'deki
+          CISA KEV kopyası tek kurumdur (CISA). CNA beyanı üreticinin kendi PSIRT'idir; üretici bülteni ve Rapid7'nin kendi gözlemi CISA'yı ansa da kendi kurumunun beyanıdır; ENISA, CISA KEV'i aktardığı için CISA
+          varken ayrı sayılmaz; CERT'lerin aktardığı üretici beyanı üreticinin sayılır. VulnCheck KEV, CIRCL kataloğu ve Project Zero listesi <b>toplayıcıdır</b>: başka kurumların beyanlarını
+          toplar, yalnızca başka kurum yoksa sayılırlar. Tek kuruma dayanan E3'ler detayda uyarı alır ve "Tek kuruma dayanan E3"
+          filtresiyle listelenebilir. Aktif sömürü yalnızca toplayıcı kaynağa dayanıyorsa listede <span class="badge b-low">yalnız VulnCheck</span>
+          gibi bir rozet çıkar: VulnCheck KEV "kamuya açık olarak sömürüldüğü bildirilen" her açığı alır, kriteri CISA'dan geniştir.
           Seviye yine E3'tür ama 🚨 Acil listesinde CISA, üretici veya CERT'in doğruladıklarından sonra sıralanır.</li>
         <li><b>Bağlam.</b> Detay panelinde şunlar gösterilir:
           <ul>
@@ -189,7 +189,7 @@
     <section id="tarama">
       <h2>Tarama döngüsü</h2>
       <ul class="plain">
-        <li>Tarayıcı her <b>5 dakikada</b> bir uyanır. Her kaynağın kendi en kısa aralığı vardır (ör. EUVD ve MSRC 30 dk, EPSS, VulnCheck ve CIRCL KEV katalogları 60 dk); süresi dolmamış kaynak o turda atlanır.</li>
+        <li>Tarama motoru her <b>5 dakikada</b> bir çalışır. Her kaynağın kendi en kısa aralığı vardır (ör. EUVD ve MSRC 30 dk, EPSS, VulnCheck KEV ve CIRCL KEV katalogları 60 dk); süresi dolmamış kaynak o turda atlanır.</li>
         <li><b>Koşullu istek:</b> Sunucu <code>ETag</code>/<code>Last-Modified</code> destekliyorsa dosya değişmediğinde hiç indirilmez; kaynağın önceki uyarısı içerik düzelene kadar sürer.</li>
         <li><b>Tam liste kaynakları</b> (KEV, CIRCL'in KEV katalogları, Metasploit, Nuclei…) her seferinde tüm listeyi verir; listeden çıkan kayıtların kanıtı silinir. Liste eksik gelirse (ör. sayfalama yarıda kesilirse) hiçbir şey silinmez. Ek güvenlik: bir turda kayıtların %20'sinden (en az 50) fazlası birden kaybolursa liste bozuk sayılır, silme atlanır ve kaynak "uyarı" durumuna geçer (CIRCL'in aktardığı kurumsal KEV kataloglarında bu sınır katalog başınadır, en az 10; seviyeyi etkilemeyen düşük güvenli kataloglarda yoktur). Böylece yarım bir dosya seviyeleri düşürüp ertesi tur sahte "yükseldi" bildirimi üretemez.</li>
         <li><b>Kendini toparlama:</b> Bir tarama turu hata verirse motor durmaz; art arda hatalarda (ör. ağ kesintisinde hiçbir kaynak okunamazsa) aralık 5'ten 30 dakikaya kadar uzar. Her isteğin toplam süre sınırı vardır; bir tarama yine de 90 dakikayı aşarsa süreç yeniden başlatılır ve takılan kaynak bir kez en sona alınır. Durum <code>/api/health</code> adresinden izlenebilir.</li>
@@ -218,7 +218,7 @@
 
     <section id="poc">
       <h2>PoC güven analizi</h2>
-      <p class="lead">GitHub'daki "PoC" depolarının bir kısmı sahtedir ve araştırmacıları hedef alan zararlı yazılım içerir. Heimdal PoC depolarını kodunu çalıştırmadan, statik olarak inceler.</p>
+      <p class="lead">GitHub'daki "PoC" depolarının bir kısmı sahtedir ve araştırmacıları hedef alan zararlı yazılım içerir. Heimdal PoC depolarını kodunu çalıştırmadan, statik olarak inceler. Yalnızca PoC-in-GitHub, Trickest ve CIRCL'in verdiği doğrudan GitHub deposu bağlantıları incelenir; VulnCheck XDB, Exploit-DB, Packet Storm, gist ve advisory/issue sayfaları incelenmez.</p>
       <div class="two">
         <div class="card"><h3>Güçlü işaretler (tek başına yeterli)</h3>
           <ul class="plain">
@@ -273,13 +273,13 @@
         <li>Bir CVE'nin seviyesi <b>eşiğinize veya üstüne yükseldiğinde</b> bildirim gelir (E3, E2+ veya E1+).</li>
         <li>Bir gönderimde 3'ten fazla olay varsa tek bir <b>özet bildirim</b> gider; tıklayınca son 24 saatte seviyesi yükselenlerin listesi, özetteki seviyelerle açılır.</li>
         <li>Aktif sömürü (E3) içeren bildirim siz kapatana kadar ekranda kalır (tarayıcı destekliyorsa).</li>
-        <li><b>Uyarı satırları:</b> E3 yalnızca derleyici bir kaynağa (ör. VulnCheck) dayanıyorsa bildirimde "resmî doğrulama yok", CVE Program'da kaydı olmayan bir ID ise "CVE Program'da kaydı yok" yazar.</li>
+        <li><b>Uyarı satırları:</b> E3 yalnızca toplayıcı kaynağa (ör. VulnCheck KEV) dayanıyorsa bildirimde "resmî doğrulama yok", CVE Program'da kaydı olmayan bir ID ise "CVE Program'da kaydı yok" yazar.</li>
         <li>Web Push kullanılır: sekme kapalıyken de gelir (tarayıcının arka planda açık olması yeterli).</li>
         <li><b>Abonelik kendini onarır.</b> Panel sunucudaki durumu gösterir; kaydınız sunucudan silinmişse sayfayı açtığınızda aynı eşikle, izin sormadan yeniden yapılır. Bildirimler art arda 5 turda ulaşmazsa veya tarayıcı aboneliği iptal ettiyse kayıt silinir.</li>
         <li><b>Bildirim yeni gelişme içindir, CVE'nin yaşına bakılmaz.</b> 2015 tarihli bir açık bugün KEV'e eklenirse bildirilir. Ama yükselmeyi tetikleyen kanıt 30 günden eski tarihliyse (ör. 2024'teki bir sömürü bildiriminin bugün bulunması, geriye dönük tarama veya yeniden sınıflandırma) seviye güncellenir, zaman çizelgesine yazılır, bildirim gitmez.</li>
-        <li><b>Kanıtın tarihi kaynağın yayın tarihidir</b>, Heimdal'ın bulduğu an değil: KEV'e eklenme günü, bültenin/haberin yayın tarihi, SSVC kararının zamanı. Yayımlandıktan sonra bültene eklenen sömürü notu Heimdal'ın gördüğü gün (CERT-FR'de ilgili revizyonun, MSRC'de varsa sömürüyü bildiren revizyonun günü) sayılır; Heimdal'ın yükseltmesinden sonraki ilk sessiz yeniden okumada bulunan eski not ise bültenin yayın gününü (CERT-FR'de yine revizyonun gününü) alır. Tarih vermeyen kaynaklarda (Metasploit, Nuclei, GitHub PoC) görüldüğü gün kullanılır.</li>
+        <li><b>Kanıtın tarihi kaynağın yayın tarihidir</b>, Heimdal'ın bulduğu an değil: KEV'e eklenme günü, bültenin/haberin yayın tarihi, SSVC kararının zamanı. Yayımlandıktan sonra bültene eklenen sömürü notu Heimdal'ın gördüğü gün (CERT-FR'de ilgili revizyonun, MSRC'de varsa sömürüyü bildiren revizyonun günü) sayılır; Heimdal'ın yükseltmesinden sonraki ilk sessiz yeniden okumada bulunan eski not ise bültenin yayın gününü (CERT-FR'de yine revizyonun gününü) alır. Tarih vermeyen kaynaklarda (Metasploit, Nuclei, PoC-in-GitHub, Trickest) görüldüğü gün kullanılır.</li>
         <li>Bir CVE için aynı yükselme 14 gün içinde iki kez bildirilmez; seviye düşüşleri bildirilmez.</li>
-        <li><b>🌐 İnternetten sömürülebilir</b> etiketi bildirimde ayrıca belirtilir: dışarıdaki bir IP'nin internete açık yüzeylere (web, VPN, mail gateway, API) doğrudan istekle sömürebileceği zafiyetler. CVSS'e göre ağ üzerinden ve kullanıcı etkileşimi gerektirmeyenler; giriş gerekmiyorsa <b>🌐 İNTERNETTEN SÖMÜRÜLEBİLİR</b>, sıradan bir hesap yetiyorsa <b>🌐🔑 HESAP GEREKİR</b>. Vektör yoksa Shadowserver honeypot gözlemi veya CISA SSVC "Automatable: yes" kullanılır. Etiket bildirim eşiğini değiştirmez, yalnızca önceliği gösterir.</li>
+        <li><b>🌐 İnternetten sömürülebilir</b> etiketi bildirimde ayrıca belirtilir: dışarıdaki bir IP'nin internete açık yüzeylere (web, VPN, mail gateway, API) doğrudan istekle sömürebileceği zafiyetler. CVSS'e göre ağ üzerinden ve kullanıcı etkileşimi gerektirmeyenler; giriş gerekmiyorsa <b>🌐 İNTERNETTEN SÖMÜRÜLEBİLİR</b>, sıradan bir hesap yetiyorsa <b>🌐🔑 İNTERNETTEN · HESAP GEREKİR</b>. Vektör yoksa Shadowserver honeypot gözlemi veya CISA SSVC "Automatable: yes" kullanılır. Etiket bildirim eşiğini değiştirmez, yalnızca önceliği gösterir.</li>
         <li>Telegram grubu ayarlıysa E2 ve üstü yükselmeler ile gündem olayları (yalnızca E1+ veya 🌐 olanlar; aynı CVE için tek mesaj) oraya da gider. Telegram'a ulaşılamazsa mesajlar 6 saate kadar yeniden denenir. Sistem 15 dakikada bir kendini kontrol edip gruba sessiz bir "aktif" mesajı yazar; yeni bir sorun çıkınca ve sorunların hepsi düzelince sesli uyarı gelir, süren sorun sessizce hatırlatılır. Her sabah 09:00'da günlük özet gelir; grupta <code>/cve CVE-…</code>, <code>/vendor fortinet</code>, <code>/durum</code>, <code>/ozet</code> komutları kullanılabilir (10 dakikadan eski, başka bota yazılmış ve bir dakikada altıdan sonraki komutlar cevaplanmaz).</li>
       </ul>
     </section>
@@ -292,7 +292,7 @@
         <li><b>Kaynak gecikmesi.</b> Resmi kataloglar sömürüyü genellikle gerçekleştikten sonra kaydeder; bu yüzden düşük güvenli haber ve gündem sinyalleri de gösterilir.</li>
         <li><b>Metin sınıflandırma kurallara dayanır.</b> Alışılmadık bir ifade kaçabilir; hatalı eşleşmeler olumsuz cümle süzgecine rağmen nadiren olabilir. Her kanıtın kaynak cümlesi bu yüzden görünürdür.</li>
         <li><b>Envanter yok.</b> Heimdal sizin sistemlerinizde ne çalıştığını bilmez; "bizi etkiliyor mu" sorusu için vendor filtresini kullanın (aynı üreticinin "Microsoft" ve "Microsoft Corporation" gibi yazımları birlikte süzülür). Hazır görünüm değiştirince vendor filtresi ve arama yerinde kalır.</li>
-        <li><b>Bazı kaynaklar anahtar ister.</b> VulnCheck için token, PoC güven analizinin hızlı çalışması için GitHub token gerekir (yerel kurulumda 🔑 API anahtarları paneli, sunucuda ortam değişkenleri).</li>
+        <li><b>Bazı kaynaklar anahtar ister.</b> VulnCheck KEV için token, PoC güven analizinin hızlı çalışması için GitHub token gerekir (yerel kurulumda 🔑 API anahtarları paneli, sunucuda ortam değişkenleri).</li>
       </ul>
     </section>
   </article>

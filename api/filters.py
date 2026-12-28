@@ -63,7 +63,7 @@ LAST_CHANGE = "v.last_change"
 SORTS = {
     "level": f"v.e_level DESC, {LAST_CHANGE} DESC NULLS LAST, COALESCE(v.epss, 0) DESC",
     "changed": f"{LAST_CHANGE} DESC NULLS LAST, v.e_level DESC",
-    # Acil: aynı yenilikte önce bağımsız bir kurumun (CISA, üretici, CERT) doğruladığı E3'ler, yalnızca derleyiciye
+    # Acil: aynı yenilikte önce bağımsız bir kurumun (CISA, üretici, CERT) doğruladığı E3'ler, yalnızca toplayıcıya
     # (VulnCheck vb.) dayananlar sonra
     "urgent": f"v.e3_basis IS NOT NULL, {LAST_CHANGE} DESC NULLS LAST, v.e_level DESC",
     "published": "v.published DESC NULLS LAST, v.e_level DESC",
@@ -133,7 +133,7 @@ class Filters:
     kev_due: str | None = None         # "N" (N gün içinde dolan) | "overdue" | None
     fast: int | None = None            # ilk kamuya açıklamadan sonraki N gün içinde sömürü kanıtı
     conflict: bool = False             # ⚖ resmî yalanlama/düzeltme ile çelişen sömürü kanıtı
-    single_source: bool = False        # yalnızca tek bağımsız kaynak grubuna dayanan E3
+    single_source: bool = False        # yalnızca tek kuruma dayanan E3
     zdi_0day: bool = False             # ZDI'ın yamasız (0Day) açıkladıkları
     distro_pending: bool = False       # Linux dağıtımlarından en az birinde yaması bekleyen E3
     cwe_type: str | None = None        # CWE_TYPES anahtarı
@@ -340,7 +340,7 @@ def build(f: Filters, include_levels: bool = True, now: datetime | None = None) 
         applied.append({"key": "conflict", "label": "⚖ Çelişkili kanıt"})
     if f.single_source:
         where.append("v.e_level = 3 AND v.e3_groups = 1")
-        applied.append({"key": "single_source", "label": "Tek kaynağa dayanan E3"})
+        applied.append({"key": "single_source", "label": "Tek kuruma dayanan E3"})
     if f.zdi_0day:
         where.append("EXISTS (SELECT 1 FROM context c WHERE c.cve_id = v.cve_id AND c.kind = 'zdi_0day')")
         applied.append({"key": "zdi_0day", "label": "⏳ Yamasız açıklanmış (ZDI 0-day)"})

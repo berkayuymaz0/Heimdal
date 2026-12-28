@@ -2,7 +2,7 @@
 
 Aynı kurumdan veya aynı kayda dayanan kanıtlar tek grup sayılır: CISA KEV, CISA SSVC ve CIRCL'deki CISA KEV
 kopyası "CISA"dır. Toplayıcı kaynaklar (VulnCheck KEV, CIRCL kataloğu, Project Zero ITW listesi) başka
-kurumların beyanlarını derler; yalnızca başka grup yoksa sayılırlar, yoksa teyit sayısını şişirirlerdi.
+kurumların beyanlarını toplar; yalnızca başka grup yoksa sayılırlar, yoksa teyit sayısını şişirirlerdi.
 Yalnızca yüksek güvenli aktif sömürü kanıtları sayılır.
 """
 import re
@@ -114,15 +114,15 @@ def cve_groups(conn, cve: str) -> list[str]:
 
 
 def aggregator_basis(g: list[str]) -> str | None:
-    """Aktif sömürü yalnızca derleyicilere (VulnCheck, CIRCL, Project Zero) dayanıyorsa onların adları, yoksa None.
-    Derleyiciler başkasının raporunu toplar; kriterleri CISA'dan geniştir (VulnCheck: "kamuya açık olarak sömürüldüğü
+    """Aktif sömürü yalnızca toplayıcılara (VulnCheck, CIRCL, Project Zero) dayanıyorsa onların adları, yoksa None.
+    Toplayıcılar başkasının raporunu toplar; kriterleri CISA'dan geniştir (VulnCheck: "kamuya açık olarak sömürüldüğü
     bildirilen" her açık). Seviye E3 kalır ama arayüz bunu ayırt eder ve Acil listesinde sona alır."""
     return ", ".join(g) if g and set(g) <= AGGREGATORS else None
 
 
 def refresh_groups(conn, cve_ids=None) -> None:
-    """vulns.e3_groups: aktif sömürü kanıtının bağımsız grup sayısı; vulns.e3_basis: yalnız derleyiciye dayanıyorsa
-    derleyici adları (E3 değilse ikisi de NULL)."""
+    """vulns.e3_groups: aktif sömürü kanıtının bağımsız grup sayısı; vulns.e3_basis: yalnız toplayıcıya dayanıyorsa
+    toplayıcı adları (E3 değilse ikisi de NULL)."""
     if cve_ids is None:
         cve_ids = [r[0] for r in conn.execute("SELECT cve_id FROM vulns WHERE e_level = 3")]
         conn.execute("UPDATE vulns SET e3_groups = NULL, e3_basis = NULL WHERE e_level != 3"

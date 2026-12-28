@@ -82,9 +82,9 @@ const failing = async r => {
   assert.ok(p.text.includes("2 bağımsız kurum: CISA, Microsoft") && p.text.includes("CISA KEV kaydı yok"));
   p = await show({ e_level: 1, evidence: [ev("poc_github", "poc"), ev("exploitdb", "poc")] });
   assert.ok(p.text.includes("2 kanıt kaydı") && !p.text.includes("bağımsız kurum"), "kurum sayısı yalnızca E3'te hesaplanır");
-  // Yalnız derleyici: kurum teyidi diye sayılmaz
+  // Yalnız toplayıcı: kurum teyidi diye sayılmaz
   p = await show({ evidence: [ev("vulncheck_kev"), ev("circl_kev")], independent_groups: ["CIRCL", "VulnCheck"], e3_basis: "CIRCL, VulnCheck" });
-  assert.ok(!/\d bağımsız kurum/.test(p.text) && p.text.includes("yalnızca derleyici") && p.text.includes("CIRCL, VulnCheck"), p.text);
+  assert.ok(!/\d bağımsız kurum/.test(p.text) && p.text.includes("yalnızca toplayıcı") && p.text.includes("CIRCL, VulnCheck"), p.text);
 
   // 4) Uyarı satırları; olağan kayıtta hiçbiri yoktur
   const warned = async v => ((await show({ evidence: [ev("cisa_kev")], independent_groups: ["CISA"], ...v })).html.match(/class="note warn"/g) || []).length;

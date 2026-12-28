@@ -11,9 +11,9 @@ const SRC_NAME = { cisa_kev: "CISA KEV", cisa_ssvc: "CISA SSVC", metasploit: "Me
   poc_github: "PoC-in-GitHub", euvd: "ENISA EUVD", msrc: "Microsoft MSRC", vulncheck_kev: "VulnCheck KEV", fortinet: "Fortinet PSIRT",
   cisco: "Cisco PSIRT", paloalto: "Palo Alto PSIRT", thehackernews: "The Hacker News", bleepingcomputer: "BleepingComputer",
   circl: "CIRCL Vulnerability-Lookup", circl_kev: "CIRCL KEV katalogları", shadowserver: "Shadowserver honeypot", cvemon: "Intruder cvemon",
-  ycombinator: "Hacker News (Y Combinator)", zeroday_itw: "Project Zero 0-day ITW", certcc: "CERT/CC", jpcert: "JPCERT/CC", ivanti: "Ivanti PSIRT",
+  ycombinator: "Hacker News (YC)", zeroday_itw: "Project Zero 0-day ITW", certcc: "CERT/CC", jpcert: "JPCERT/CC", ivanti: "Ivanti PSIRT",
   apple: "Apple güvenlik bülteni", chrome: "Google Chrome Releases", android: "Android güvenlik bülteni", certfr: "CERT-FR", cisa_ics: "CISA ICS",
-  trickest: "Trickest CVE (GitHub PoC)", cna_exploits: "CNA beyanı (CVE kaydı)", securityweek: "SecurityWeek", therecord: "The Record",
+  trickest: "Trickest CVE (GitHub PoC depoları)", cna_exploits: "CNA beyanı (CVE kaydı)", securityweek: "SecurityWeek", therecord: "The Record",
   helpnetsecurity: "Help Net Security", rapid7: "Rapid7 Labs", cvelist: "CVE Program", vulnrichment: "CISA Vulnrichment",
   poc_trust: "PoC güven analizi", nvd: "NVD", epss: "FIRST EPSS", zdi: "Zero Day Initiative", patchstatus: "Linux yama durumu",
   onarım: "Heimdal düzeltmesi" };
@@ -93,7 +93,7 @@ async function loadStats() {
   const L = s.levels, E = s.events_24h, total = s.total || 1;
   const LV = [[3, "Aktif sömürü", "KEV, EUVD, MSRC, vendor PSIRT, honeypot"],
               [2, "Silahlanmış exploit", "Metasploit, Nuclei"],
-              [1, "Public PoC", "GitHub PoC, Exploit-DB, SSVC poc"]];
+              [1, "Public PoC", "PoC-in-GitHub, Exploit-DB, SSVC poc"]];
   const main = LV.map(([l, t, src]) => `<button class="stat lvcard v${l}" data-act="level${l}" title="${esc(src)} · tıkla: yalnızca E${l}">
       <div class="k"><span class="lvl l${l}">E${l}</span>${esc(t)}</div>
       <b>${fmt(L[l])}</b>
@@ -125,7 +125,7 @@ const DEFAULT_STATE = { levels: [3, 2, 1], q: "", vendor: "", sources: [], date_
   conflict: false, single_source: false, zdi_0day: false, distro_pending: false, cwe_type: "", sort: "published" };
 const PRESETS = [
   { id: "all", label: "↺ Varsayılan", tip: "Tüm exploitable (E1+) zafiyetler, en yeni yayınlanan üstte (arama ve vendor kalır; hepsini silmek için Temizle)", set: {} },
-  { id: "urgent", label: "🚨 Acil", tip: "Son 7 günde aktif sömürüye (E3) geçenler veya KEV'e eklenenler; CISA, üretici veya CERT'in doğruladıkları önce, yalnız derleyiciye (VulnCheck) dayananlar sonra",
+  { id: "urgent", label: "🚨 Acil", tip: "Son 7 günde aktif sömürüye (E3) geçenler veya KEV'e eklenenler; CISA, üretici veya CERT'in doğruladıkları önce, yalnızca toplayıcı kaynağa (ör. VulnCheck KEV) dayananlar sonra",
     set: { levels: [3], date_field: "any", days: "7", sort: "urgent" } },
   { id: "early", label: "⚡ Erken uyarı", tip: "Son 30 günde: silahlanmış exploit var ama henüz sömürü kanıtı ve KEV kaydı yok (EPSS'e göre)",
     set: { levels: [2], kev: "no", days: "30", date_field: "any", sort: "epss" } },
@@ -312,7 +312,7 @@ function renderActive(d) {
 const KIND_ORDER = { active: 0, weaponized: 1, poc: 2, low: 3 };
 const KIND_TEXT = { active: "aktif sömürü", weaponized: "silahlanmış exploit", poc: "public PoC", low: "düşük güvenli (haber, topluluk, aktarım, şüpheli PoC)" };
 // Detayda aynı türün kanıtları: önce resmî kataloglar, sonra üretici (PSIRT/CNA), CERT'ler, honeypot, exploit
-// depoları, derleyiciler (VulnCheck, CIRCL, Project Zero) ve en son haber/blog. Aynı sıradakiler tarihe göre kalır.
+// depoları, toplayıcılar (VulnCheck KEV, CIRCL, Project Zero) ve en son haber/blog. Aynı sıradakiler tarihe göre kalır.
 const SRC_TIER = [
   ["cisa_kev", "msrc", "euvd", "cisa_ssvc"],
   ["fortinet", "cisco", "paloalto", "ivanti", "chrome", "android", "apple", "cna_exploits"],
@@ -352,7 +352,7 @@ function speedText(v) {
     return `<b>${[after, beforeRecord].filter(Boolean).join(", ") || `açıklamadan ${-d} gün önce`}</b>`;
   };
   const part = (label, at, kind) => at ? `${label}: ${when(at, kind === "active")}` : has(kind) ? `${label}: tarihi bilinmiyor` : null;
-  return [part("ilk public exploit", v.first_poc_at, "poc"), part("ilk silah", v.first_weapon_at, "weaponized"),
+  return [part("ilk public exploit", v.first_poc_at, "poc"), part("ilk silahlanmış exploit", v.first_weapon_at, "weaponized"),
           part("ilk sömürü", v.first_active_at, "active")].filter(Boolean).join(" · ");
 }
 // Son sütun etkin sıralamanın tarihidir: [başlık, tarih, ek bilgi]. Tarih yoksa "–" yazılır, yerine başka tarih konmaz.
@@ -379,7 +379,7 @@ function dateCell(v) {
 const EXPO = {
   open: { badge: "🌐 internet", label: "İNTERNETTEN SÖMÜRÜLEBİLİR",
           tip: "Dışarıdaki bir IP, internete açık yüzeye doğrudan istekle sömürebilir: giriş gerektirmez, kimsenin tıklaması gerekmez" },
-  account: { badge: "🌐 internet · hesap", label: "İNTERNETTEN · HESAP GEREKİR",
+  account: { badge: "🌐 internetten · hesap gerekir", label: "İNTERNETTEN · HESAP GEREKİR",
              tip: "Dışarıdan sömürülebilir ama sıradan bir kullanıcı hesabı gerekir (ör. müşteri hesabı); kullanıcı etkileşimi gerekmez" },
 };
 const expoBadge = t => EXPO[t] ? `<span class="badge b-net" title="${esc(EXPO[t].tip)}">${EXPO[t].badge}</span>` : "";
@@ -398,7 +398,7 @@ function rowHtml(v) {
   const bad = (v.poc_trust.supheli || 0) + (v.poc_trust.kaldirilmis || 0);
   const sig = [
     expoBadge(v.exposure),
-    v.e_level === 3 && v.e3_basis && `<span class="badge b-low" title="Aktif sömürü kanıtı yalnızca derleyici kaynağa (${esc(v.e3_basis)}) dayanıyor; CISA, üretici veya CERT henüz doğrulamadı. Derleyiciler başka raporları toplar, kriterleri daha geniştir.">yalnız ${esc(v.e3_basis)}</span>`,
+    v.e_level === 3 && v.e3_basis && `<span class="badge b-low" title="Aktif sömürü kanıtı yalnızca toplayıcı kaynağa (${esc(v.e3_basis)}) dayanıyor; CISA, üretici veya CERT henüz doğrulamadı. Toplayıcılar başka kurumların raporlarını toplar, kriterleri daha geniştir.">yalnız ${esc(v.e3_basis)}</span>`,
     v.ransomware && '<span class="badge b-ransom">Ransomware</span>',
     v.hype != null && `<span class="badge b-trend" title="Intruder cvemon: sosyal medyada (X dahil) son 24 saatin en çok konuşulan CVE'leri arasında, sıra #${esc(v.hype_rank)}. Hype puanı 0–100, yılın en çok konuşulanlarına göre.">📣 sosyal · ${esc(v.hype)}</span>`,
     v.trending ? `<span class="badge b-trend" title="${v.seen_24h ? `24 saatte ${esc(v.seen_24h)} farklı kişi bahsetti (otomatik CVE hesapları hariç)` : "Son 48 saatte gündeme girdi"}">🔥 Gündemde${v.seen_24h ? ` · ${esc(v.seen_24h)}` : ""}</span>`
@@ -569,15 +569,15 @@ function renderDetail(dr, v) {
     else { const x = { ...e, more: [] }; byKey.set(k, x); grouped.push(x); }
   }
   const hi = grouped.filter(e => e.confidence === "high"), lo = grouped.filter(e => e.confidence !== "high");
-  // Aktif sömürünün kaç bağımsız kuruma dayandığı (aynı kurumun kayıtları, ör. CISA KEV + SSVC, tek grup);
-  // tek gruba dayanıyorsa uyar, kaynak bir metin sınıflandırmasıysa (vendor/CERT metni) cümleyi kontrol ettir
+  // Aktif sömürünün kaç bağımsız kuruma dayandığı (aynı kurumun kayıtları, ör. CISA KEV + SSVC, tek kurum);
+  // tek kuruma dayanıyorsa uyar, kaynak bir metin sınıflandırmasıysa (vendor/CERT metni) cümleyi kontrol ettir
   const activeSrc = [...new Set(hi.filter(e => e.kind === "active").map(e => e.source))];
   const groups = v.independent_groups || [];
   const singleNote = v.e_level === 3 && groups.length === 1
-    ? `<div class="warnbox">Aktif sömürü kanıtı tek bir bağımsız kaynağa dayanıyor: <b>${esc(groups[0])}</b>${activeSrc.length > 1
-        ? ` (${activeSrc.map(x => esc(srcName(x))).join(", ")} aynı kurumun kayıtları veya derlemeleri)` : ""}. Başka bir kurum henüz doğrulamadı.${
+    ? `<div class="warnbox">Aktif sömürü kanıtı tek kuruma dayanıyor: <b>${esc(groups[0])}</b>${activeSrc.length > 1
+        ? ` (${activeSrc.map(x => esc(srcName(x))).join(", ")} aynı kurumun kayıtları veya toplayıcı kaynaklar)` : ""}. Başka bir kurum henüz doğrulamadı.${
         activeSrc.length === 1 && TEXT_SOURCES.has(activeSrc[0]) ? " Bu kanıt bülten metninin otomatik sınıflandırılmasına dayanır; aşağıdaki kaynak cümlesini kontrol edin." : ""}${
-        v.e3_basis ? ` <b>${esc(v.e3_basis)}</b> bir derleyicidir: kamuya açık sömürü raporlarını toplar ve CISA'dan daha geniş bir kriterle listeler. Atıf yaptığı kaynağı aşağıdaki bağlantıdan kontrol edin.` : ""}</div>`
+        v.e3_basis ? ` <b>${esc(v.e3_basis)}</b> bir toplayıcıdır: kamuya açık sömürü raporlarını toplar ve CISA'dan daha geniş bir kriterle listeler. Atıf yaptığı kaynağı aşağıdaki bağlantıdan kontrol edin.` : ""}</div>`
     : "";
   const ctx = v.context || [];
   const denials = ctx.filter(c => c.kind === "denial" || c.kind === "correction");
@@ -594,8 +594,8 @@ function renderDetail(dr, v) {
     ? `<dt>Resmî beyan</dt><dd>${denials.map(c => `<div>${extLink(c.url, esc(srcName(c.source)))}: <span class="sub">${esc(c.value)} · ${esc(day(c.source_date || c.seen_at))}</span></div>`).join("")}</dd>`
     : "";
   const groupsRow = v.e_level === 3 && groups.length
-    ? `<dt>Bağımsız kaynak</dt><dd><b>${groups.length}</b> bağımsız kaynak grubu: ${groups.map(esc).join(", ")}
-        <div class="sub">Aynı kurumun kayıtları (ör. CISA KEV ve SSVC) tek grup; VulnCheck ve CIRCL gibi derlemeler başka grup yoksa sayılır.</div></dd>`
+    ? `<dt>Bağımsız kurum</dt><dd><b>${groups.length}</b> bağımsız kurum: ${groups.map(esc).join(", ")}
+        <div class="sub">Aynı kurumun kayıtları (ör. CISA KEV ve SSVC) tek kurum sayılır; VulnCheck KEV ve CIRCL gibi toplayıcılar yalnızca başka kurum yoksa sayılır.</div></dd>`
     : "";
   const cweRow = v.cwe
     ? `<dt>Zafiyet türü</dt><dd><a href="https://cwe.mitre.org/data/definitions/${esc(v.cwe.slice(4))}.html" target="_blank" rel="noopener">${esc(v.cwe)}</a>${v.cwe_name ? ` · ${esc(v.cwe_name)}` : ""}${v.cwe_type_label ? ` <span class="badge">${esc(v.cwe_type_label)}</span>` : ""}</dd>`

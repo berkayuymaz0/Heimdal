@@ -275,7 +275,7 @@ def _payloads(events: list) -> list[dict]:
     top = max(e["new_level"] for e in events)
     ids = ", ".join(e["cve_id"] for e in events[:5])
     return [{
-        "title": f"{len(events)} zafiyetin exploitability seviyesi yükseldi (en yüksek E{top})",
+        "title": f"{len(events)} zafiyetin seviyesi yükseldi (en yüksek E{top})",
         "body": ids + (" …" if len(events) > 5 else ""),
         # Aynı etiketli bildirim öncekinin yerine geçer: ekranda kalan E3 özetini sonraki E1/E2 özeti kapatmasın
         "tag": "heimdal-summary-e3" if top == 3 else "heimdal-summary", "url": telegram.events_url(events),

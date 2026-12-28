@@ -215,7 +215,7 @@ function render() {
 
   timeBars($("ups"), days, [
     { label: "E3 aktif", color: "var(--e3)", get: get("3") },
-    { label: "E2 silah", color: "var(--e2)", get: get("2") },
+    { label: "E2 silahlanmış", color: "var(--e2)", get: get("2") },
     { label: "E1 PoC", color: "var(--e1)", get: get("1") },
   ], { aria: "Günlük seviye yükselmeleri", empty: "Bu dönemde yükselme yok", recorded: data.events_since });
   $("upsNote").textContent = data.events_since
@@ -248,7 +248,7 @@ function render() {
   $("vendorsT").innerHTML = table([{ h: "Vendor", html: r => `<a href="/?levels=3&vendor=${encodeURIComponent(r.vendor)}">${esc(r.vendor)}</a>` }, { h: "E3", n: 1, v: r => r.count }], data.vendors);
 
   histogram($("speedA"), "İlk aktif sömürü", data.speed.active, "var(--e3)", "tüm zamanlar");
-  histogram($("speedP"), "İlk public exploit (PoC veya silah)", data.speed.poc_recent, "var(--e1)", `son ${data.days} günde yayımlananlar`);
+  histogram($("speedP"), "İlk public exploit (PoC veya silahlanmış)", data.speed.poc_recent, "var(--e1)", `son ${data.days} günde yayımlananlar`);
   $("speedT").innerHTML = table([{ h: "Süre", v: r => r.label }, { h: "İlk sömürü (tüm zamanlar)", n: 1, v: r => r.a },
     { h: `İlk exploit (son ${data.days} günde yayımlananlar)`, n: 1, v: r => r.p }],
     data.speed.active.map((b, i) => ({ label: b.before ? `${b.label} / ${data.speed.poc_recent[i].label}` : b.label,

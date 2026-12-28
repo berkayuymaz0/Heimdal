@@ -72,7 +72,7 @@ Değerler `/etc/heimdal/heimdal.env` içindedir (izin 600). Bir değeri silmek v
 ssh -t -i ~/.ssh/heimdal_vds root@SUNUCU_IP 'nano /etc/heimdal/heimdal.env && systemctl restart heimdal'
 ```
 
-Aynı Telegram botunu iki kopya kullanamaz; önce diğer kopyayı durdur.
+Aynı Telegram bot token'ı ve grubuyla iki kopya çalıştırma: bildirimler, durum mesajları ve günlük özet iki kez gelir, bot komutları da çakışır. Önce diğer kopyayı durdur.
 
 ## 4. Yedek
 

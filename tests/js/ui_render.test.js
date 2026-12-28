@@ -34,7 +34,7 @@ assert.ok(speedText({ ...cve, first_poc_at: "2015-04-13" }).includes("CVE kaydı
 assert.ok(speedText({ ...cve, first_active_at: "2015-04-13" }).includes("0-day"));
 const speed = v => text(speedText(v));
 assert.strictEqual(speed({ ...cve, first_active_at: "2015-04-13" }), "ilk sömürü: açıklamadan 35 gün önce (0-day)");
-assert.strictEqual(speed({ ...cve, first_weapon_at: "2015-05-17" }), "ilk silah: CVE kaydından 1 gün önce");
+assert.strictEqual(speed({ ...cve, first_weapon_at: "2015-05-17" }), "ilk silahlanmış exploit: CVE kaydından 1 gün önce");
 assert.strictEqual(speed({ ...cve, first_active_at: "2015-05-18" }), "ilk sömürü: açıklamayla aynı gün");
 assert.strictEqual(speed({ ...cve, first_poc_at: "2015-05-20" }), "ilk public exploit: açıklamadan 2 gün sonra");
 // Bülten kayıttan önce: PoC ikisinin arasında; sömürü bültenden önce / sonra

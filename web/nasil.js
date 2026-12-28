@@ -22,7 +22,7 @@ const KIND_LEVEL = { active: 3, weaponized: 2, poc: 1 };
 const KIND_TXT = { active: "aktif sömürü", weaponized: "silahlanmış exploit", poc: "public PoC" };
 const LEVEL_TXT = { 3: "Aktif sömürü", 2: "Silahlanmış exploit", 1: "Public PoC", 0: "Kanıt yok" };
 const SRC = { cisa_kev: "CISA KEV", cisa_ssvc: "CISA SSVC", metasploit: "Metasploit", nuclei: "Nuclei", exploitdb: "Exploit-DB",
-  poc_github: "GitHub PoC", euvd: "ENISA EUVD", msrc: "Microsoft MSRC", vulncheck_kev: "VulnCheck", fortinet: "Fortinet",
+  poc_github: "PoC-in-GitHub", euvd: "ENISA EUVD", msrc: "Microsoft MSRC", vulncheck_kev: "VulnCheck KEV", fortinet: "Fortinet",
   cisco: "Cisco", paloalto: "Palo Alto", thehackernews: "The Hacker News", bleepingcomputer: "BleepingComputer",
   circl: "CIRCL", circl_kev: "CIRCL KEV katalogları", cvemon: "Intruder cvemon", ycombinator: "Hacker News (YC)", shadowserver: "Shadowserver", zeroday_itw: "Project Zero 0-day ITW", certcc: "CERT/CC", jpcert: "JPCERT/CC",
   ivanti: "Ivanti", apple: "Apple", chrome: "Google Chrome", android: "Android", certfr: "CERT-FR", cisa_ics: "CISA ICS",
@@ -31,7 +31,7 @@ const SRC = { cisa_kev: "CISA KEV", cisa_ssvc: "CISA SSVC", metasploit: "Metaspl
   patchstatus: "Linux yama durumu", vulnrichment: "CISA Vulnrichment",
   cvelist: "CVE Program", poc_trust: "PoC güven analizi", epss: "FIRST EPSS", onarım: "Heimdal düzeltmesi" };
 
-// Kaynak -> ürettiği kanıt (koddaki toplayıcılarla aynı)
+// Kaynak -> ürettiği kanıt (collectors/ ile aynı)
 const B = (k, t) => `<span class="badge b-${k}">${t}</span>`;
 const ROLE = {
   cisa_kev: [B("active", "aktif sömürü"), "yüksek", "Resmi katalog; ransomware kullanımı da buradan"],
@@ -61,9 +61,9 @@ const ROLE = {
   bleepingcomputer: [B("active", "aktif") + B("poc", "PoC"), "düşük", "Haber metninden sınıflandırma; özetinde CVE yoksa ve başlığı sömürüden söz ediyorsa yazının sayfası okunur"],
   circl: [B("active", "aktif") + B("poc", "PoC") + B("trend", "gündem"), "karışık", "Shadowserver honeypot yüksek; topluluk bildirimleri düşük"],
   circl_kev: [B("active", "aktif sömürü"), "karışık", "CIRCL'in aktardığı KEV kataloglarının tam listesi: CISA, ENISA, Shadowserver ve CIRCL yüksek; Previdian, SiberKapan ve şüpheli kayıtlar düşük"],
-  ycombinator: [B("trend", "gündem"), "–", "Hacker News'te CVE geçen hikâye ve yorumlar (Algolia API); bahsetme sayısına ve gündem tespitine katılır, seviyeyi etkilemez"],
+  ycombinator: [B("trend", "gündem"), "–", "Hacker News'te CVE geçen hikâye ve yorumlar (Algolia API); bahseden kişi sayısına ve gündem tespitine katılır, seviyeyi etkilemez"],
   cvemon: [B("trend", "gündem"), "–", "Intruder'ın sosyal medya (X dahil) gündem listesi: saatlik ilk 10 ve hype puanı; seviyeyi etkilemez"],
-  poc_trust: [B("info", "güven analizi"), "–", "Şüpheli PoC kanıtlarını düşük güvene indirir"],
+  poc_trust: [B("info", "güven analizi"), "–", "PoC-in-GitHub, Trickest ve CIRCL'in doğrudan GitHub deposu bağlantılarını inceler; şüpheli ya da kaldırılmış depo kanıtını düşük güvene indirir"],
   cvelist: [B("info", "metadata") + B("active", "SSVC / CNA"), "yüksek", "Başlık, ürün, CVSS, CISA SSVC kararları ve CNA'nın kayıttaki exploit beyanı (ör. Juniper)"],
   vulnrichment: [B("active", "SSVC") + B("poc", "PoC"), "yüksek", "CISA'nın tüm SSVC arşivi; CVE kaydı başka yoldan hiç okunmamış eski CVE'lerin poc/active kararlarını tamamlar, mevcut kararı değiştirmez"],
   epss: [B("info", "skor"), "–", "Sömürülme olasılığı; seviyeyi etkilemez"],
@@ -122,7 +122,7 @@ function warnings(v) {
     v.record_status === "missing" && `👻 CVE Program'da bu ID için kayıt bulunamadı: henüz yayınlanmamış ya da kaynaktaki hatalı bir ID olabilir.`,
     v.conflict && `⚖ <b>Çelişkili kanıt.</b> Aktif sömürü kanıtı varken resmî bir kaynak sömürüden haberdar olmadığını bildirdi veya sömürü raporlarını
       düzeltti. Seviye bundan değişmez; beyanı radardaki ayrıntılarda okuyup karşılaştırın.`,
-    v.e3_basis && `Aktif sömürü kanıtı yalnızca derleyici kaynağa dayanıyor: <b>${esc(v.e3_basis)}</b>. Derleyici başkalarının raporlarını toplar, kriteri
+    v.e3_basis && `Aktif sömürü kanıtı yalnızca toplayıcı kaynağa dayanıyor: <b>${esc(v.e3_basis)}</b>. Toplayıcı, başka kurumların raporlarını toplar, kriteri
       CISA'dan geniştir; CISA, üretici veya CERT henüz doğrulamadı.`,
   ].filter(Boolean).map(t => `<div class="note warn">${t}</div>`).join("");
 }
@@ -132,10 +132,10 @@ function decisiveText(v, decisive) {
   const names = [...new Set(decisive.map(e => SRC[e.source] || e.source))].map(esc).join(", ");
   const orgs = v.independent_groups || [];
   const count = `${fmt(decisive.length)} kanıt kaydı`;
-  const head = v.e3_basis ? `${count}, hepsi derleyici kaynaktan`
+  const head = v.e3_basis ? `${count}, hepsi toplayıcı kaynaktan`
     : orgs.length ? `${count}, ${fmt(orgs.length)} bağımsız kurum: ${orgs.map(esc).join(", ")}` : count;
   return `Bunu belirleyen <b>${head}</b>. Kaynaklar: ${names}.${decisive.length > 1 ? " Tek kayıt bile yeterdi." : ""}${orgs.length && !v.e3_basis && decisive.length > orgs.length
-    ? ' <span class="sub">Aynı kurumun kayıtları, aktarımlar ve derlemeler ayrı teyit sayılmaz.</span>' : ""}`;
+    ? ' <span class="sub">Aynı kurumun kayıtları, aktarımlar ve toplayıcı kaynaklar ayrı teyit sayılmaz.</span>' : ""}`;
 }
 
 const LEVEL_EVENT = {
