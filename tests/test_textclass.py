@@ -198,6 +198,8 @@ def test_unrelated_negation_keeps_the_claim(text):
     "There is no evidence, however, that this has been exploited in the wild.",
     "We have no evidence, at this time, this has been exploited in the wild.",
     f"There is no evidence that {A} has been exploited, {B} has been exploited, or data was stolen, but patch now.",
+    "There are no known cases where CVE-2025-1111 and this vulnerability were exploited.",
+    "There is no evidence that the old flaw and this vulnerability have been exploited in the wild.",
     "We are not aware of attacks, malicious activity, or active exploitation, but recommend patching.",
     "We are not aware of exploitation, but similar vulnerabilities have been exploited by threat actors.",
     "We are not aware of exploitation, but it is possible that this has been exploited in the wild.",
@@ -309,6 +311,9 @@ DENIALS = [
     f"{A} hasn't been linked to active exploitation.",
     "There hasn't been any exploitation in the wild.",
     "Exploitation hasn't been reported.",
+    "It hasn't been exploited in the wild.",
+    "The flaw hasn’t been widely exploited in attacks.",
+    "We haven't been notified of any active exploitation.",
     "JPCERT/CC has not confirmed attacks exploiting this vulnerability in Japan.",
     "JPCERT/CC has not confirmed any information on attacks exploiting this vulnerability.",
     "None were exploited in the wild.",
@@ -349,6 +354,7 @@ def test_comparison_with_older_bug_gives_only_a_denial():
     "Active exploitation of this issue is unlikely, as it requires that a removed header would lead to a privilege "
     "escalation, however, the Traefik team has addressed this issue to prevent any potential abuse.",     # CVE-2021-32813
     # Araştırma sonucu
+    "Exploitation has been detected against unpatched servers.",
     "Exploitation has been confirmed by our team against a vulnerable version 12.1.",
     "Exploitation has been confirmed by Rapid7 researchers on default configurations.",
     "Our researchers reproduced the bug and exploitation was confirmed.",
@@ -422,6 +428,82 @@ def test_claim_after_hypothesis_marks_only_its_own_cve(text):
 ])
 def test_cannot_be_exploited_is_not_a_denial(text):
     assert denial(text)[0] is None
+
+
+# ---------------- ikinci denetim turu ----------------
+
+@pytest.mark.parametrize("text", [
+    "This vulnerability has been exploited in the wild, but customer data has not been accessed in the attacks.",
+    "Customer data has not been accessed in the attacks, but this vulnerability has been exploited in the wild.",
+    "The vulnerability has been exploited in the wild, but details have not been shared about the attacks.",
+    "The vulnerability has been exploited in the wild, but details haven't been shared about the attacks.",
+    "The vulnerability is being actively exploited in the wild, but the attackers have not been linked to earlier attacks.",
+    "A patch has not been released for this actively exploited zero-day.",
+    "A fix has not been released for the zero-day exploited in the wild.",
+    "Customers have not been impacted by the active exploitation of this vulnerability.",
+    "Devices that have not been rebooted remain exposed to active exploitation.",
+    "There is no public PoC and it is being actively exploited.",
+    f"There is no public PoC and {A} is being actively exploited.",
+    "The vulnerability is being actively exploited and there is no public PoC.",
+])
+def test_unrelated_not_been_keeps_the_claim(text):
+    assert classify(text)[0] == "active"
+    assert denial(text)[0] is None
+
+
+@pytest.mark.parametrize("text", [
+    "Technical details have not been published to prevent further exploitation.",
+    "Additional details have not been disclosed to avoid further exploitation.",
+    "Details of the vulnerability have not been disclosed due to ongoing exploitation.",
+    "This product has not been affected by the exploited vulnerability.",
+    "Customer environments have not been compromised in these attacks.",
+])
+def test_unrelated_not_been_is_not_a_denial(text):
+    assert denial(text)[0] is None
+
+
+@pytest.mark.parametrize("text", [
+    # Araştırma sonucu
+    "Successful exploitation was observed in version 1.2.3.",
+    "Successful exploitation was observed on Ubuntu 22.04.",
+    "Successful exploitation was observed with default settings.",
+    "Exploitation has been observed on default configurations.",
+    "Exploitation was observed against version 7.4.2.",
+    "Exploitation of this issue was observed on x86-64 systems with ASLR disabled.",
+    "Exploitation of this vulnerability has been observed only with physical access.",
+    "Exploitation of this vulnerability was detected during an internal audit.",
+    "Exploitation of this vulnerability was detected during a security assessment.",
+    "Exploitation was detected by our static analysis tool.",
+    # Başka ürünün açığı
+    "The flaw could allow RCE, and the vulnerability in Citrix has been exploited in the wild.",
+    f"{A} could allow RCE; the Citrix vulnerability has been exploited in the wild.",
+    "The bug could allow RCE, and the flaw in WebKit has been exploited in the wild.",
+    "Successful exploitation could allow code execution, and the vulnerabilities in the KEV catalog have been exploited by "
+    "ransomware.",
+    "There is no known workaround, but the SharePoint flaw has been exploited in the wild.",
+    "There is no known workaround, but the bug in the Ivanti product has been exploited in the wild.",
+    # Sömüren araştırmacı
+    "The flaw could allow RCE; it was exploited by the reporter to gain root.",
+    "The flaw could allow RCE, but it has been exploited only by researchers.",
+    "The flaw could allow RCE; it has been exploited, but only by researchers.",
+    "A remote attacker could gain access, and it has been exploited in the lab.",
+    "The vulnerability could allow RCE, and this flaw was exploited by our red team.",
+    "No PoC is available, but this vulnerability has been exploited by the reporter in a demo environment.",
+])
+def test_not_a_real_attack_on_this_flaw(text):
+    assert classify(text)[0] != "active"
+    assert all(r[0] != "active" for r in classify_per_cve(text, {A, B}).values())
+
+
+@pytest.mark.parametrize("text", [
+    "We are not aware of active exploitation of this vulnerability, but the SharePoint flaw is now being exploited in the wild.",
+    "No active exploitation of this issue is known, but the flaw in Citrix is now being exploited in the wild.",
+    "There is no evidence of active exploitation of this flaw, but the zero-day in Chrome is now being exploited in the wild.",
+    "There is no evidence of exploitation, but it is now being exploited by researchers.",
+])
+def test_other_flaw_now_exploited_keeps_the_denial(text):
+    assert classify(text)[0] is None
+    assert denial(text)[0] == "denial"
 
 
 # Denetim sonrası elle yazılıp değerlendirilen çeşitlemeler
@@ -522,7 +604,6 @@ def test_variation_is_not_active(text):
     "Exploitation has been confirmed in the wild by CISA.",
     "Exploitation attempts have been observed since Monday.",
     "Real-world exploitation has been confirmed.",
-    "Exploitation has been detected against unpatched servers.",
     "The flaw could allow RCE and has been exploited in the wild since May.",
     "This bug, which would let attackers log in, was exploited in the wild.",
     "The issue could allow takeover, but Acme is aware of active exploitation.",
