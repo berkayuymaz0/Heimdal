@@ -45,6 +45,15 @@ def _low_reason(e, suspicious: set[str]) -> str:
     return "başkasından aktarım"
 
 
+# Exploit-DB'nin E2 → E1 göçünün (core/db.py, _demote_exploitdb) düşüşü: kanıt kaldırılmadı, türü değişti. Aynı kaynağın gerçek
+# düşüşlerinden iki şeyle ayrılır: olay göç işaretiyle aynı anda (en çok birkaç dakika önce) yazılmıştır ve göçün
+# "doğrulanmış" notuyla PoC'ye çevirdiği kanıt o andan önce vardır. `e`: events
+RECLASSIFIED_SQL = """(e.kind = 'drop' AND e.source = 'exploitdb' AND e.old_level = 2 AND e.new_level = 1
+    AND EXISTS (SELECT 1 FROM feed_items f WHERE f.source = 'heimdal' AND f.item_key = 'edb-poc:1'
+                AND julianday(f.seen_at) - julianday(e.at) BETWEEN 0 AND 0.01)
+    AND EXISTS (SELECT 1 FROM evidence x WHERE x.cve_id = e.cve_id AND x.source = 'exploitdb' AND x.kind = 'poc'
+                AND x.detail LIKE '% · doğrulanmış' AND x.first_seen <= e.at))"""
+
 _SEPARATORS = " -_,"
 _WORD_START = re.compile(r"(?:^|(?<=[ \-_,])|(?<![^\W_])(?=[^\W_])).")
 
@@ -126,12 +135,13 @@ def vulns(request: Request, limit: int = Query(50, ge=1, le=500), offset: int = 
         facets.update({str(r[0]): r[1] for r in conn.execute(
             f"SELECT v.e_level, COUNT(*) FROM vulns v WHERE {' AND '.join(fw)} GROUP BY v.e_level", fargs)})
     total = sum(facets[str(lv)] for lv in f.effective_levels)
+    fresh = iso_since(filters.TRENDING_HOURS)
     rows = conn.execute(
         f"""SELECT v.cve_id, v.title, v.vendor, v.product, v.cvss, v.cvss_vector, v.epss, v.epss_pct, v.published,
                    v.e_level, v.e_changed_at, v.kev_date, v.ransomware, v.ssvc_exploitation, v.ssvc_automatable,
                    v.seen_24h, v.seen_7d, v.trending_at, v.record_status, v.kev_due, v.first_poc_at, v.first_weapon_at, v.first_active_at, v.disclosed_at,
                    {filters.LAST_CHANGE} AS last_change, {exposure.EXPOSURE_SQL} AS exposure,
-                   v.cwe, v.e3_groups, v.e3_basis, v.hype, v.hype_rank, v.hype_at, {CONFLICT_SQL} AS conflict,
+                   v.cwe, v.e3_groups, v.e3_basis, v.hype, v.hype_rank, v.hype_at, {CONFLICT_SQL} AS conflict, {filters.TRENDING_SQL} AS trending,
                    EXISTS (SELECT 1 FROM context c WHERE c.cve_id = v.cve_id AND c.kind = 'zdi_0day') AS zdi_0day,
                    (SELECT GROUP_CONCAT(source || ':' || n || ':' || k) FROM
                        (SELECT source, COUNT(*) n,
@@ -144,7 +154,7 @@ def vulns(request: Request, limit: int = Query(50, ge=1, le=500), offset: int = 
                        (SELECT verdict, COUNT(*) n FROM poc_repos p WHERE p.cve_id = v.cve_id
                         OR p.url IN (SELECT e.url FROM evidence e WHERE e.cve_id = v.cve_id) GROUP BY verdict)) AS pt
             FROM vulns v WHERE {w} ORDER BY {filters.SORTS[f.sort]} LIMIT ? OFFSET ?""",
-        [*args, limit, offset],
+        [fresh, fresh, *args, limit, offset],
     ).fetchall()
     rises = last_rises(conn, [r["cve_id"] for r in rows])
     note = _exact_note(conn, f.exact) if f.exact and not total else None
@@ -157,13 +167,11 @@ def vulns(request: Request, limit: int = Query(50, ge=1, le=500), offset: int = 
         d = dict(r)
         d["evidence"], d["evidence_kind"] = _evidence(d.pop("ev"))
         d["poc_trust"] = _pairs(d.pop("pt"))
-        fresh = iso_since(filters.TRENDING_HOURS)
-        d["trending"] = bool(d["trending_at"] and d["trending_at"] >= fresh)
         if not (d["hype_at"] and d["hype_at"] >= fresh):      # cvemon puanı yalnızca son 48 saatte listelendiyse
             d["hype"] = d["hype_rank"] = None
         d["old_level"], d["new_level"] = rises.get(d["cve_id"], (None, None))
         d["level_label"] = LEVEL_LABEL[d["e_level"]]
-        d["conflict"], d["zdi_0day"] = bool(d["conflict"]), bool(d["zdi_0day"])
+        d["conflict"], d["zdi_0day"], d["trending"] = bool(d["conflict"]), bool(d["zdi_0day"]), bool(d["trending"])
         d["cwe_type"] = filters.cwe_type(d["cwe"])
         items.append(d)
     return {"total": total, "items": items, "facets": {"levels": facets}, "applied": applied,
@@ -185,7 +193,8 @@ def vendor_facets(q: str = "", limit: int = Query(20, ge=1, le=100)):
 
 @router.get("/api/vulns/{cve_id}")
 def vuln_detail(cve_id: str, request: Request):
-    """Kaydın tamamı. Düşük güvenli kanıtlarda low_reason (_low_reason) vardır, yüksek güvenlilerde yoktur."""
+    """Kaydın tamamı. Düşük güvenli kanıtlarda low_reason (_low_reason) vardır, yüksek güvenlilerde yoktur.
+    Olaylarda reclassified: düşüş, Exploit-DB kaydının türü değiştiği için (RECLASSIFIED_SQL)."""
     conn = db.connect()
     cve_id = cve_id.upper()
     v = conn.execute("SELECT * FROM vulns WHERE cve_id = ?", (cve_id,)).fetchone()
@@ -196,8 +205,8 @@ def vuln_detail(cve_id: str, request: Request):
                       " ORDER BY CASE kind WHEN 'active' THEN 0 WHEN 'weaponized' THEN 1 ELSE 2 END, source",
                       (cve_id,)).fetchall()
     aff = conn.execute("SELECT vendor, product, versions, cpes FROM affected WHERE cve_id = ?", (cve_id,)).fetchall()
-    events = conn.execute("SELECT old_level, new_level, at, kind, source FROM events WHERE cve_id = ? ORDER BY at",
-                          (cve_id,)).fetchall()
+    events = conn.execute(f"SELECT old_level, new_level, at, kind, source, {RECLASSIFIED_SQL} AS reclassified FROM events e"
+                          " WHERE cve_id = ? ORDER BY at, id", (cve_id,)).fetchall()
     # PoC deposuna giden kanıt (kök ya da klasör bağlantısı) -> deponun adresi
     roots = {e["url"]: poctrust.repo_root(e["url"]) for e in ev if e["source"] in ("poc_github", "trickest", "circl")
              and poctrust.is_poc_repo_url(e["url"], from_poc_list=e["source"] != "circl")}
@@ -242,7 +251,7 @@ def vuln_detail(cve_id: str, request: Request):
         if e["confidence"] != "high":
             e["low_reason"] = _low_reason(e, suspicious)
     d["affected"] = [dict(a) for a in aff]
-    d["events"] = [dict(e) for e in events]
+    d["events"] = [dict(e) | {"reclassified": bool(e["reclassified"])} for e in events]
     d["poc_repos"] = [dict(r) | {"reasons": json.loads(r["reasons"] or "[]"),
                                  "error": error_text(r["error"], request.app.state.public)} for r in repos]
     d["sightings"] = {"counts": sightings, "recent_seen": [dict(r) | {"automated": bool(r["automated"])}

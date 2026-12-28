@@ -310,7 +310,7 @@ function renderActive(d) {
 }
 
 const KIND_ORDER = { active: 0, weaponized: 1, poc: 2, low: 3 };
-const KIND_TEXT = { active: "aktif sömürü", weaponized: "silahlanmış exploit", poc: "public PoC", low: "düşük güvenli (haber, topluluk, şüpheli PoC)" };
+const KIND_TEXT = { active: "aktif sömürü", weaponized: "silahlanmış exploit", poc: "public PoC", low: "düşük güvenli (haber, topluluk, aktarım, şüpheli PoC)" };
 // Detayda aynı türün kanıtları: önce resmî kataloglar, sonra üretici (PSIRT/CNA), CERT'ler, honeypot, exploit
 // depoları, derleyiciler (VulnCheck, CIRCL, Project Zero) ve en son haber/blog. Aynı sıradakiler tarihe göre kalır.
 const SRC_TIER = [
@@ -401,7 +401,7 @@ function rowHtml(v) {
     v.e_level === 3 && v.e3_basis && `<span class="badge b-low" title="Aktif sömürü kanıtı yalnızca derleyici kaynağa (${esc(v.e3_basis)}) dayanıyor; CISA, üretici veya CERT henüz doğrulamadı. Derleyiciler başka raporları toplar, kriterleri daha geniştir.">yalnız ${esc(v.e3_basis)}</span>`,
     v.ransomware && '<span class="badge b-ransom">Ransomware</span>',
     v.hype != null && `<span class="badge b-trend" title="Intruder cvemon: sosyal medyada (X dahil) son 24 saatin en çok konuşulan CVE'leri arasında, sıra #${esc(v.hype_rank)}. Hype puanı 0–100, yılın en çok konuşulanlarına göre.">📣 sosyal · ${esc(v.hype)}</span>`,
-    v.trending ? `<span class="badge b-trend" title="24 saatte ${esc(v.seen_24h)} farklı kişi bahsetti (otomatik CVE hesapları hariç)">🔥 Gündemde · ${esc(v.seen_24h)}</span>`
+    v.trending ? `<span class="badge b-trend" title="${v.seen_24h ? `24 saatte ${esc(v.seen_24h)} farklı kişi bahsetti (otomatik CVE hesapları hariç)` : "Son 48 saatte gündeme girdi"}">🔥 Gündemde${v.seen_24h ? ` · ${esc(v.seen_24h)}` : ""}</span>`
       : v.seen_24h ? `<span class="badge" title="24 saatte bahseden farklı kişi (otomatik CVE hesapları hariç)">💬 ${esc(v.seen_24h)}</span>` : "",
     bad && `<span class="badge b-warn" title="Şüpheli veya kaldırılmış PoC deposu">⚠ şüpheli PoC ×${bad}</span>`,
     v.poc_trust.guvenilir && `<span class="badge b-ok">✓ güvenilir PoC ×${v.poc_trust.guvenilir}</span>`,
@@ -614,7 +614,7 @@ function renderDetail(dr, v) {
     : "";
   const ev = hi.sort((a, b) => (KIND_ORDER[a.kind] ?? 2) - (KIND_ORDER[b.kind] ?? 2)
       || srcRank(a.source) - srcRank(b.source)).map(evItem).join("")
-    + (lo.length ? `<li><details class="more"><summary>${fmt(lo.reduce((n, e) => n + 1 + e.more.length, 0))} düşük güvenli kanıt (haber, topluluk, şüpheli PoC · seviyeyi yükseltmez)</summary>
+    + (lo.length ? `<li><details class="more"><summary>${fmt(lo.reduce((n, e) => n + 1 + e.more.length, 0))} düşük güvenli kanıt (haber, topluluk, aktarım, şüpheli PoC · seviyeyi yükseltmez)</summary>
         <ul class="lst">${lo.map(evItem).join("")}</ul></details></li>` : "");
   const aff = v.affected.map(a => {
     const vers = JSON.parse(a.versions || "[]").map(x => {
@@ -636,9 +636,10 @@ function renderDetail(dr, v) {
       const by = e.source ? ` · ${srcName(e.source)}` : "";
       if (e.kind === "trend") return ["🔥 Gündeme girdi", e.at, "up"];
       if (e.kind === "conflict") return [`⚖ Çelişki: resmî kaynak sömürüyü reddetti veya düzeltti${by}`, e.at, "down"];
-      if (e.kind === "drop") return [`Seviye düştü: E${e.old_level} → E${e.new_level}${by} (kanıt kaldırıldı veya güveni düşürüldü)`, e.at, "down"];
+      if (e.kind === "drop") return [`Seviye düştü: E${e.old_level} → E${e.new_level}${by} (${e.reclassified ? "Exploit-DB kaydı artık silahlanmış exploit değil, public PoC sayılıyor"
+        : "kanıt kaldırıldı, güveni düşürüldü ya da türü değişti"})`, e.at, "down"];
       if (e.kind === "late") return [`Seviye E${e.old_level} → E${e.new_level}${by} (tetikleyen kanıt 30 günden eski tarihli; yeni bir gelişme olmadığı için bildirilmedi)`, e.at, "up"];
-      if (e.kind === "restore") return [`Seviye geri yükseldi: E${e.old_level} → E${e.new_level}${by} (son 14 günde zaten bu seviyede olduğu için bildirilmedi)`, e.at, "up"];
+      if (e.kind === "restore") return [`Seviye geri yükseldi: E${e.old_level} → E${e.new_level}${by} (önceki 14 günde zaten bu seviyede olduğu için bildirilmedi)`, e.at, "up"];
       return [`Seviye E${e.old_level} → E${e.new_level}${by}`, e.at, "up"];
     }),
   ].filter(Boolean).sort((a, b) => timeKey(a[1]).localeCompare(timeKey(b[1])));

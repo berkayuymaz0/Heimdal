@@ -141,9 +141,10 @@ function decisiveText(v, decisive) {
 const LEVEL_EVENT = {
   level: "Yükseldi", restore: "Geri yükseldi", late: "Geç bulunan kanıt", drop: "Düştü",
 };
+const RECLASSIFIED = "Exploit-DB kaydı artık silahlanmış exploit değil, public PoC sayılıyor";
 const EVENT_NOTE = {
-  restore: "son 14 günde zaten bu seviyedeydi, bildirilmedi", late: "kanıt 30 günden eski tarihli, bildirilmedi",
-  drop: "kanıt kaldırıldı veya güveni düşürüldü",
+  restore: "önceki 14 günde zaten bu seviyedeydi, bildirilmedi", late: "kanıt 30 günden eski tarihli, bildirilmedi",
+  drop: "kanıt kaldırıldı, güveni düşürüldü ya da türü değişti",
 };
 function historyStep(v) {
   const shown = (v.events || []).filter(e => e.kind === "conflict" || LEVEL_EVENT[e.kind]);
@@ -151,7 +152,7 @@ function historyStep(v) {
   const rows = shown.map(e => {
     const what = e.kind === "conflict" ? "⚖ Çelişki: resmî kaynak sömürüyü reddetti veya düzeltti"
       : `${LEVEL_EVENT[e.kind]}: E${esc(e.old_level)} → E${esc(e.new_level)}`;
-    const notes = [new Date(e.at).toLocaleString("tr-TR", { dateStyle: "short", timeStyle: "short" }), e.source && (SRC[e.source] || e.source), EVENT_NOTE[e.kind]];
+    const notes = [new Date(e.at).toLocaleString("tr-TR", { dateStyle: "short", timeStyle: "short" }), e.source && (SRC[e.source] || e.source), e.reclassified ? RECLASSIFIED : EVENT_NOTE[e.kind]];
     return `<li>${what} <span class="sub">(${esc(notes.filter(Boolean).join(" · "))})</span></li>`;
   });
   // Kaynağın ilk turu, toplu yeniden okuma ve onarım olay yazmaz
@@ -178,7 +179,7 @@ function verdictHtml(v) {
     ${fmt(low.length)} kanıt seviye hesabına katılmadı. Nedeni: ${esc(lowReasons.join(", "))}.
     <div class="evgrid">${group(low)}</div></li>`);
   if (sus.length) steps.push(`<li><b class="t">PoC güven analizi</b>
-    ${fmt(sus.length)} PoC deposu şüpheli veya kaldırılmış bulundu; ${lowered ? `bunlara dayanan ${fmt(lowered)} kanıt düşük güvene indirildi` : "seviyeyi belirleyen kanıtlar arasında bunlara dayanan yok"}.
+    ${fmt(sus.length)} PoC deposu şüpheli veya kaldırılmış bulundu; ${lowered ? `bunlara dayanan ${fmt(lowered)} kanıt düşük güvene indirildi` : "bu yüzden hiçbir kanıtın güveni düşürülmedi"}.
     <ul class="muted-list">${sus.slice(0, 4).map(r => `<li>${esc(r.url.replace("https://github.com/", ""))}: ${VERDICT[r.verdict]}${r.reasons?.[0] ? ` · ${esc(r.reasons[0])}` : ""}</li>`).join("")}${sus.length > 4 ? `<li>… ve ${fmt(sus.length - 4)} depo daha</li>` : ""}</ul></li>`);
   if (high.length) steps.push(`<li><b class="t">Yüksek güvenli kanıtlar türe göre gruplandı</b>
     <div class="evgrid">${group(high)}</div></li>`);
@@ -206,23 +207,35 @@ function errorHtml(cve, e) {
   return `<p class="err" role="alert">${esc(text)}</p><button type="button" data-retry="1">Yeniden dene</button>`;
 }
 
-let inspectSeq = 0, lastCve = null;   // yalnızca son isteğin yanıtı gösterilir
-async function inspect(input) {
+let inspectSeq = 0, lastCve = null;   // yalnızca son isteğin yanıtı gösterilir; lastCve: gösterilen ya da beklenen CVE
+async function inspect(input, keepAddress = false) {
   const box = document.getElementById("verdict"), seq = ++inspectSeq;
   const cve = (input || "").trim().toUpperCase();
   if (!/^CVE-\d{4}-\d{4,}$/.test(cve)) {
+    lastCve = null;
     history.replaceState(null, "", location.pathname + "#inceleyici");
     box.innerHTML = '<p class="err" role="alert">Geçerli bir CVE ID girin (ör. CVE-2021-44228).</p>';
     return;
   }
   document.getElementById("cveInput").value = lastCve = cve;
-  history.replaceState(null, "", `?cve=${cve}#inceleyici`);
+  if (!keepAddress) history.replaceState(null, "", `?cve=${cve}#inceleyici`);
   box.innerHTML = '<p class="sub">İnceleniyor…</p>';
   let html;
   try { html = verdictHtml(await getJSON("/api/vulns/" + encodeURIComponent(cve))); }
   catch (e) { html = errorHtml(cve, e); }
   if (seq === inspectSeq) box.innerHTML = html;
 }
+
+const addressCve = () => (new URLSearchParams(location.search).get("cve") || "").trim().toUpperCase();
+// Geri/ileri tuşu: adresteki CVE gösterilir. Sayfa içi bağlantılar da bu olayı doğurur; CVE aynıysa bir şey değişmez
+addEventListener("popstate", () => {
+  const cve = addressCve();
+  if (cve === (lastCve || "")) return;
+  if (cve) return void inspect(cve, true);
+  inspectSeq++;
+  lastCve = null;
+  document.getElementById("cveInput").value = document.getElementById("verdict").innerHTML = "";
+});
 
 const EXAMPLES = [["E3 · KEV'de", "levels=3&kev=yes&sort=epss"], ["E3 · KEV'de değil", "levels=3&kev=no&sort=epss"],
   ["E2 · erken uyarı", "levels=2&kev=no&days=30&date_field=any&sort=epss"], ["E1 · şüpheli PoC'li", "levels=1&poc=suspicious"],
@@ -250,5 +263,5 @@ document.querySelectorAll("article > section").forEach(s => obs.observe(s));
 loadStats().catch(() => {});
 loadSources().catch(() => { document.getElementById("srcRows").innerHTML = '<tr><td colspan="6" class="err">Kaynak durumu alınamadı</td></tr>'; });
 loadExamples().catch(() => {});
-const q = new URLSearchParams(location.search).get("cve");
-if (q) inspect(q).then(() => document.getElementById("inceleyici").scrollIntoView());
+// Animasyonsuz: arka planda açılan sekmede yumuşak kaydırma ilerlemez, sayfa başta kalırdı
+if (addressCve()) inspect(addressCve()).then(() => document.getElementById("inceleyici").scrollIntoView({ behavior: "instant" }));

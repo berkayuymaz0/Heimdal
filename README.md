@@ -279,7 +279,7 @@ katalog kayıtları). `/api/vulns/{cve}` yanıtındaki `trending`, gündem filtr
 - **Son sütun etkin sıralamanın tarihidir**, tarih yoksa "–" yazar: seviye, son yükselme ve acil sıralamasında *Yükselme* (son yükselmenin
   seviyeleriyle, ör. "E1 → E3"; API'de `last_change`, `old_level`, `new_level`), KEV'de *KEV'e eklenme*, KEV yama tarihinde *Son tarih*,
   exploit hızında *İlk sömürü* (açıklamaya göre gün farkıyla). Yayın, EPSS, CVSS ve gündem sıralamasında *Yayın*.
-- Kaynak rozetinin üzerine gelince kaynağın tam adı, kanıt türü ve sayısı yazar. Kesikli rozet düşük güvenlidir (haber, topluluk, şüpheli
+- Kaynak rozetinin üzerine gelince kaynağın tam adı, kanıt türü ve sayısı yazar. Kesikli rozet düşük güvenlidir (haber, topluluk, aktarım, şüpheli
   PoC). Bütün seviye ve rozetlerin açıklaması tablonun üstündeki "Seviyeler ve rozetler ne anlama geliyor?" bölümündedir.
 - 860 px ve altında satırlar karttır: sinyal rozetleri (🌐, ransomware, ⚖, ⚠…) görünür, kaynak rozetleri yalnızca çekmecededir. Üst barda yer
   olmadığı için tarama arızası bant olarak çıkar.
@@ -415,8 +415,8 @@ geliyordu; ham sayımda yeni bir CVE'yi beş bot paylaşınca gündem oluşuyord
 **X (Twitter) ve diğer kapalı platformlar.** X'in okuma API'si ücretli (2026'dan beri gönderi başına), Nitter kapatıldı;
 LinkedIn'in ücretsiz arama API'si yok; Reddit yeni API erişimini ve RSS'i 2026 sonunda kapattı. X'teki gündem dolaylı
 alınır: Intruder **cvemon**'un saatlik "trending" akışı (`collectors/cvemon.py`) sosyal medyada (Intruder'a göre X dahil)
-en çok konuşulan 10 CVE'yi 0–100 "hype" puanıyla verir. Listede 📣 rozeti olur, *🔥 Gündemde* filtresine dahildir
-(48 saat), seviyeyi etkilemez. Intruder hangi platformu hangi ağırlıkla kullandığını açıklamaz.
+en çok konuşulan 10 CVE'yi 0–100 "hype" puanıyla verir. Listede 📣 rozeti olur ve CVE 48 saat boyunca
+*🔥 Gündemde* sayılır (rozet, filtre ve detay aynı ölçüttür), seviyeyi etkilemez. Intruder hangi platformu hangi ağırlıkla kullandığını açıklamaz.
 
 ## PoC güven analizi
 

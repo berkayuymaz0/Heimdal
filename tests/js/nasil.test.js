@@ -11,20 +11,23 @@ const reply = (status, body, headers = {}) => ({ ok: status < 400, status, heade
 async function open({ search = "", on = () => null } = {}) {
   const els = {}, asked = [];
   const $ = id => els[id] ??= { id, innerHTML: "", textContent: "", value: "", on: {}, scrolled: 0,
-    addEventListener(type, fn) { this.on[type] = fn; }, scrollIntoView() { this.scrolled++; } };
+    addEventListener(type, fn) { this.on[type] = fn; }, scrollIntoView(o) { this.scrolled++; this.behavior = o?.behavior; } };
+  const location = { search, pathname: "/nasil.html" }, page = {};
   const address = { now: "/nasil.html" + search };
+  const visit = url => { address.now = url; location.search = (url.match(/\?[^#]*/) || [""])[0]; };
   const fetch = async url => {
     asked.push(url);
     const r = await on(url);
     if (r instanceof Error) throw r;
     return r || reply(200, url.startsWith("/api/vulns?") ? { items: [] } : url === "/api/stats" ? { total: 0, levels: {} } : []);
   };
-  new Function("document", "location", "history", "fetch", "IntersectionObserver", src)(
-    { getElementById: $, querySelectorAll: () => [] }, { search, pathname: "/nasil.html" },
-    { replaceState: (_, __, url) => { address.now = url; } }, fetch, class { observe() {} });
+  new Function("document", "location", "history", "fetch", "IntersectionObserver", "addEventListener", src)(
+    { getElementById: $, querySelectorAll: () => [] }, location,
+    { replaceState: (_, __, url) => visit(url) }, fetch, class { observe() {} }, (type, fn) => { page[type] = fn; });
   await tick();
   const click = (id, attr, value) => $(id).on.click({ target: { closest: sel => sel === `[data-${attr}]` ? { dataset: { [attr]: value } } : null } });
-  return { $, asked, address, click, ask: async cve => { $("cveInput").value = cve; $("inspectForm").on.submit({ preventDefault() {} }); await tick(); },
+  const back = async url => { visit(url); page.popstate?.(); await tick(); };   // tarayıcı adresi değiştirir, sonra olay gelir
+  return { $, asked, address, click, back, ask: async cve => { $("cveInput").value = cve; $("inspectForm").on.submit({ preventDefault() {} }); await tick(); },
     get html() { return $("verdict").innerHTML; }, get text() { return text($("verdict").innerHTML); } };
 }
 const CVE = "CVE-2026-1001";
@@ -102,6 +105,8 @@ const failing = async r => {
   for (const r of ["başkasından aktarım", "topluluk bildirimi", "şüpheli/kaldırılmış PoC deposu"])
     assert.strictEqual(p.text.split(r).length - 1, 2, r + ": özet ve satır");
   assert.ok(p.text.includes("1 PoC deposu şüpheli") && p.text.includes("gizlenmiş kod") && !p.text.includes("a/c"));
+  p = await show({ e_level: 1, evidence: [ev("nuclei", "poc")], poc_repos: [{ url: "https://github.com/a/b", verdict: "supheli", reasons: [] }] });
+  assert.ok(p.text.includes("hiçbir kanıtın güveni") && !p.text.includes("dayanan yok"), p.text);
   p = await show({ e_level: 1, evidence: [ev("poc_github", "poc", { unanalyzed: true })] });
   assert.ok(p.text.includes("henüz güven analizi yapılmadı"));
 
@@ -112,6 +117,9 @@ const failing = async r => {
   for (const label of ["Geç bulunan kanıt: E0 → E1", "Yükseldi: E1 → E3", "Çelişki", "Düştü: E3 → E1", "Geri yükseldi: E1 → E3", "CVE Program"])
     assert.ok(p.text.includes(label), label + " / " + p.text);
   assert.ok(!p.text.includes("E3 → E3") && !p.text.includes("sessizce"));
+  assert.ok(p.text.includes("kanıt kaldırıldı, güveni düşürüldü ya da türü değişti") && p.text.includes("önceki 14 günde"), p.text);
+  p = await show({ e_level: 1, evidence: [ev("exploitdb", "poc")], events: [{ ...event("drop", 2, 1), source: "exploitdb", reclassified: true }] });
+  assert.ok(p.text.includes("Exploit-DB kaydı artık silahlanmış exploit değil, public PoC sayılıyor") && !p.text.includes("kaldırıldı"), p.text);
   // İlk tur ve onarım olay yazmaz: seviyenin geçmişi yoksa nedeni söylenir
   p = await show({ evidence: [ev("cisa_kev")], independent_groups: ["CISA"], events: [event("conflict", 3, 3)] });
   assert.ok(p.text.includes("sessizce"));
@@ -140,6 +148,23 @@ const failing = async r => {
   assert.ok(p.text.includes("Geçerli bir CVE ID") && !p.address.now.includes("cve="), p.address.now);
   p = await open({ search: "?cve=<img src=x>" });
   assert.ok(!p.address.now.includes("cve=") && !p.html.includes("<img") && p.$("inceleyici").scrolled === 1);
+
+  // İlk açılışta inceleyiciye animasyonsuz gidilir: görünmeyen sekmede yumuşak kaydırma hiç ilerlemez
+  assert.strictEqual(p.$("inceleyici").behavior, "instant");
+  // Geri tuşu: adresteki CVE gösterilir ve adres değişmez; aynı CVE yeniden istenmez, adreste CVE yoksa sonuç kalkar
+  p = await open({ on: url => url.startsWith("/api/vulns/") ? reply(200, record({ cve_id: url.slice(11) })) : null });
+  await p.ask("CVE-2026-1111");
+  await p.ask("CVE-2026-2222");
+  await p.back("?cve=CVE-2026-1111#kaynaklar");
+  assert.ok(p.text.includes("CVE-2026-1111") && p.$("cveInput").value === "CVE-2026-1111" && p.address.now.endsWith("#kaynaklar"), p.text);
+  const before = p.asked.length;
+  await p.back("?cve=CVE-2026-1111#poc");
+  assert.strictEqual(p.asked.length, before);
+  await p.back("/nasil.html#poc");
+  assert.ok(p.html === "" && p.$("cveInput").value === "" && p.asked.length === before);
+  await p.ask("log4j");
+  await p.back("/nasil.html#akis");
+  assert.ok(p.text.includes("Geçerli bir CVE ID") && p.$("cveInput").value === "log4j", "sayfa içi bağlantı hatayı silmez");
 
   // 9) Dışarıdan gelen metin HTML olmaz, http(s) olmayan adres bağlantı olmaz
   const bad = `"'><img src=x onerror=alert(1)>`, js = "javascript:alert(1)";

@@ -58,7 +58,7 @@ assert.ok(!rowHtml({ ...row, vendor: "n/a", product: "n/a" }).includes("n/a"));
 assert.ok(rowHtml({ ...row, evidence: { vulncheck_kev: 2 }, evidence_kind: { vulncheck_kev: "active" } })
   .includes('title="VulnCheck KEV · aktif sömürü · 2 kanıt"'));
 assert.ok(rowHtml({ ...row, evidence: { securityweek: 1 }, evidence_kind: { securityweek: "low" } })
-  .includes('title="SecurityWeek · düşük güvenli (haber, topluluk, şüpheli PoC) · 1 kanıt"'));
+  .includes('title="SecurityWeek · düşük güvenli (haber, topluluk, aktarım, şüpheli PoC) · 1 kanıt"'));
 for (const s of Object.keys(SRC)) assert.ok(SRC_NAME[s], "tam adı yok: " + s);
 
 // Son sütun: değer ve başlık etkin sıralamanındır; değer yoksa başka tarih değil "–"
@@ -101,6 +101,15 @@ assert.ok(detail({}).includes("<h3>Kanıtlar"));
 for (const [vector, version] of [["CVSS:4.0/AV:N", "v4.0"], ["CVSS:3.1/AV:N", "v3.1"], ["AV:N/AC:L/Au:N/C:P/I:P/A:P", "v2.0"]])
   assert.ok(detail({ cvss_vector: vector }).includes(`<div class="sub">${version}</div>`), version);
 for (const vector of [null, "", "bozuk"]) assert.ok(!/<div class="sub">v\d/.test(detail({ cvss_vector: vector })));
+// Düşüşün nedeni: Exploit-DB'nin tür değişikliği kaldırılmış kanıt gibi anlatılmaz
+const fall = (kind, reclassified) => text(detail({ events: [{ kind, old_level: 2, new_level: 1, at: "2026-12-20T10:00:00Z", source: "exploitdb", reclassified }] }));
+assert.ok(fall("drop", true).includes("Exploit-DB kaydı artık silahlanmış exploit değil, public PoC sayılıyor") && !fall("drop", true).includes("kaldırıldı"));
+assert.ok(fall("drop", false).includes("kanıt kaldırıldı, güveni düşürüldü ya da türü değişti"));
+assert.ok(fall("restore", false).includes("önceki 14 günde"));
+// 🔥 yalnızca sosyal medya listesinden de gelir: kişi sayısı yoksa sıfır yazılmaz
+const hot = seen_24h => rowHtml({ ...row, trending: true, seen_24h }).match(/<span[^>]*>🔥[^<]*/)[0];
+assert.ok(hot(7).endsWith("🔥 Gündemde · 7") && hot(7).includes("7 farklı kişi"));
+for (const none of [0, null]) assert.ok(hot(none).endsWith("🔥 Gündemde") && !hot(none).includes("kişi"), hot(none));
 // Düşük güvenin nedeni yazar; nedeni farklı kanıtlar tek satırda birleşmez
 const lowRow = low_reason => ({ source: "circl", kind: "poc", confidence: "low", detail: "Public PoC: github.com", url: "https://ornek.test/" + low_reason, first_seen: "2026-12-20T10:00:00Z", low_reason });
 const lows = detail({ evidence: ["topluluk bildirimi", "topluluk bildirimi", "şüpheli/kaldırılmış PoC deposu"].map(lowRow) });
@@ -212,7 +221,7 @@ const label = async last => { scans.push({ running: false, interval_seconds: 300
   assert.ok(/<span id="count" role="status">/.test(page));
   const legend = page.match(/<details[^>]*id="legend"[\s\S]*?<\/details>/)[0];
   assert.ok(!/^<details[^>]*\sopen/.test(legend) && page.indexOf('id="legend"') < page.indexOf('id="vulnTable"'));
-  assert.ok(legend.includes("düşük güvenli (haber, topluluk, şüpheli PoC)"));
+  assert.ok(legend.includes("düşük güvenli (haber, topluluk, aktarım, şüpheli PoC)"));
   // Satır kodunun çizebildiği her rozet açıklamada aynı renk ve aynı ilk sözcükle vardır
   const badges = html => [...html.matchAll(/<span class="badge([^"]*)"[^>]*>([^<]+)/g)].map(m => `${m[1].trim()}|${m[2].trim().split(" ")[0]}`);
   const rowCode = cut("function dueBadge(v)", "// Exploit hızı ilk") + cut("const EXPO =", "// \"Vendor · Ürün\"") + cut("function rowHtml(v)", "const emptyRow");

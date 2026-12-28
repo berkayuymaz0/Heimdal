@@ -451,9 +451,38 @@ def test_every_low_only_source_has_news_reason_except_rapid7():
     assert {c.name for c in ALL if c.confidence == "low"} <= NEWS_SOURCES and "rapid7" not in NEWS_SOURCES
 
 
+def test_exploitdb_reclassification_is_told_apart(dbx, detail):
+    """Exploit-DB'nin E2 → E1 göçü `reclassified` işaretlidir; aynı kaynağın sonraki gerçek düşüşleri değildir."""
+    url = "https://www.exploit-db.com/exploits/1"
+    flags = lambda: [(x["old_level"], x["new_level"], x["reclassified"]) for x in detail()["events"]]
+    dbx.execute("DELETE FROM feed_items WHERE item_key = 'edb-poc:1'")
+    db.add_evidence(dbx, CVE, "exploitdb", "weaponized", url, "EDB-1: Foo")
+    recompute(dbx, {CVE}, emit_events=False)
+    db._demote_exploitdb(dbx)
+    assert flags() == [(2, 1, True)]
+    later = (datetime.now(timezone.utc) + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    for old, new, source in ((2, 1, "exploitdb"), (1, 0, "exploitdb"), (2, 1, "metasploit")):
+        dbx.execute("INSERT INTO events(cve_id, old_level, new_level, at, kind, source, notified) VALUES (?,?,?,?,'drop',?,1)",
+                    (CVE, old, new, later, source))
+    assert flags() == [(2, 1, True), (2, 1, False), (1, 0, False), (2, 1, False)]
+
+
+def test_exploitdb_removal_before_the_change_is_not_reclassification(dbx, detail):
+    """Göçten önce silinen doğrulanmış kayıt: geriye doğrulanmamış PoC kaldı, tür değişmedi."""
+    db.add_evidence(dbx, CVE, "exploitdb", "poc", "https://www.exploit-db.com/exploits/2", "EDB-2: Bar")
+    marker = dbx.execute("SELECT seen_at FROM feed_items WHERE item_key = 'edb-poc:1'").fetchone()[0]
+    step(dbx, CVE, 2, 1, kind="drop", at=marker)
+    dbx.execute("UPDATE events SET source = 'exploitdb'")
+    assert [x["reclassified"] for x in detail()["events"]] == [False]
+
+
 def test_detail_trending_matches_list_filter(dbx, detail):
+    from fastapi.testclient import TestClient
+    import api.app as appmod
+    client = TestClient(appmod.app)
     where, args, _ = filters.build(filters.parse({"levels": "0", "trending": "1"}))
     for at, hype, expected in ((None, None, False), (db.now(), None, True), (None, db.now(), True), (LONG_AGO, LONG_AGO, False)):
         vuln(dbx, CVE, 0, trending_at=at, hype_at=hype)
         assert detail()["trending"] is expected
+        assert client.get("/api/vulns?levels=0").json()["items"][0]["trending"] is expected      # listenin 🔥 rozeti
         assert bool(dbx.execute(f"SELECT 1 FROM vulns v WHERE {' AND '.join(where)}", args).fetchone()) is expected
