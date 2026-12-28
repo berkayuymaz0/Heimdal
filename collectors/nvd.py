@@ -5,7 +5,7 @@ olmayan kaydı puanlar (cvss_source='nvd') ve sonradan yalnızca kendi verdiği 
 yer tutucuysa ("n/a") yazılır. Vendor/ürün NVD'nin CPE eşleşmesinden okunur (ör. cpe:2.3:a:apache:http_server ->
 "apache" · "http server"); eski CVE kayıtlarının çoğunda CNA "n/a" yazar.
 
-İlk çalıştırmada tüm NVD (~225 sayfa) turlara bölünerek taranır: anahtarsız ~1 gün, anahtarla ~1 saat. Sonra yalnızca son
+İlk çalıştırmada tüm NVD (~225 sayfa) turlara bölünerek taranır: anahtarsız ~1 gün, anahtarla birkaç saat. Sonra yalnızca son
 değişen kayıtlar istenir. Taramadan sonra izlemeye giren eski CVE'ler bu listede görünmez; eksikleri tek tek sorulur
 (turun en fazla yarısı, önce E3). NVD_API_KEY isteğe bağlıdır.
 """

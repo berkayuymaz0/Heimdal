@@ -17,6 +17,7 @@ PY = [p for d in ("core", "api", "collectors") for p in sorted((ROOT / d).rglob(
 CODE = "\n".join(p.read_text() for p in PY)
 DOCS = [ROOT / "README.md", ROOT / "deploy/vds/README.md"]
 WEB = sorted((ROOT / "web").glob("*.html")) + sorted((ROOT / "web").glob("*.js"))
+DEPLOY = sorted(p for p in (ROOT / "deploy/vds").iterdir() if p.is_file())
 
 
 def _env_table() -> str:
@@ -84,13 +85,19 @@ def _strings(path: Path):
 
 
 def _visible():
-    for p in DOCS + WEB:
+    for p in dict.fromkeys(DOCS + WEB + DEPLOY):
         for i, line in enumerate(p.read_text().splitlines(), 1):
             yield f"{p.relative_to(ROOT)}:{i}", line
-    for p in PY:
+    for p in [*PY, ROOT / "scheduler.py"]:
         for i, s in _strings(p):
             if s != "VulnCheck":            # core/provenance.py: saklanan kurum adı
                 yield f"{p.relative_to(ROOT)}:{i}", s
+
+
+def test_term_search_covers_all_texts():
+    files = {where.rsplit(":", 1)[0] for where, _ in _visible()}
+    assert {"scheduler.py", "README.md", "web/index.js", "core/telegram.py"} <= files
+    assert {f"deploy/vds/{n}" for n in ("README.md", "heimdal.env.example", "heimdal.service", "setup.sh", "set-keys.sh", "harden.sh")} <= files
 
 
 @pytest.mark.parametrize("old", OLD_TERMS)

@@ -261,7 +261,7 @@ def _legend(events: list) -> list[str]:
         parts.append("🌐 internetten, girişsiz")
     if exposure.ACCOUNT in tags:
         parts.append("🌐🔑 internetten · hesap gerekir")
-    return ["", "<i>" + " · ".join(parts) + "</i>"]
+    return ["", "<i>" + "; ".join(parts) + "</i>"]
 
 
 def _why_source(e) -> str:

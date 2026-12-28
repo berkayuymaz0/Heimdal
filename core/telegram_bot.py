@@ -28,7 +28,7 @@ import requests
 
 from core import db, exposure, heartbeat, notifier, settings, telegram, trend
 from core.exploitability import raised_since
-from core.vendor_search import similar_vendors
+from core.vendor_search import contains, similar_vendors
 from core.vendors import vendor_key
 
 log = logging.getLogger("heimdal")
@@ -125,7 +125,8 @@ def cve_reply(conn, arg: str, base: str | None) -> str:
     return text
 
 
-VENDOR_DAYS, VENDOR_MAX, VENDOR_QUERY_MAX = 30, 12, 60
+VENDOR_DAYS, VENDOR_MAX = 30, 12
+VENDOR_QUERY_MAX, VENDOR_SHOWN = 200, 60      # aranan metin (panelle aynı sınır) ve mesajda gösterilen kısmı
 
 
 def _rows(conn, where: str, args) -> list[dict]:
@@ -141,14 +142,15 @@ def _rows(conn, where: str, args) -> list[dict]:
 
 
 def _starts_word(name: str | None, q: str) -> int:
-    """q, adın başında ya da harf/rakam olmayan bir karakterden sonra mı geçiyor? ("sap": "SAP SE" evet, "WhatsApp" hayır)"""
-    return int(re.search(r"(?<![^\W_])" + re.escape(q), name or "", re.I) is not None)
+    """q (fold edilmiş), adın başında ya da harf/rakam olmayan bir karakterden sonra mı geçiyor? ("sap": "SAP SE" evet,
+    "WhatsApp" hayır)"""
+    return int(re.search(r"(?<![^\W_])" + re.escape(q), db.fold(name or "")) is not None)
 
 
 def vendor_reply(conn, arg: str, base: str | None, now: datetime | None = None) -> str:
     """Üretici ya da ürün adıyla: son 30 günde E2+'ya yükselenler ve toplamlar. Üretici, panelin vendor filtresi gibi
     vendor_key ile bulunur. Böyle bir üretici yoksa ürün adına bakılır: önce adında q ile başlayan kelime olanlar, hiç yoksa
-    adın içinde geçenler. Hiçbiri yoksa panelle aynı benzer adlar önerilir."""
+    adın içinde geçenler (harfler panelin aramasındaki gibi eşleşir). Hiçbiri yoksa panelle aynı benzer adlar önerilir."""
     q = " ".join((arg or "").split())[:VENDOR_QUERY_MAX].rstrip()
     key = vendor_key(q)
     if len(q) < 2 or key is None:
@@ -157,20 +159,22 @@ def vendor_reply(conn, arg: str, base: str | None, now: datetime | None = None) 
     since = (now - timedelta(days=VENDOR_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
     conn.create_function("starts_word", 2, _starts_word, deterministic=True)
     by_key = f"v.vendor_key = ? AND {db.LISTED}"
-    in_product = (r"v.product LIKE ? ESCAPE '\'"
-                  f" AND lower(COALESCE(v.vendor, '')) NOT IN ('n/a', 'na', 'unknown', '-') AND {db.LISTED}")
+    word = db.fold(q)
+    like, like_args = contains("v.product", word)
+    in_product = (f"{like} AND lower(COALESCE(v.vendor, '')) NOT IN ('n/a', 'na', 'unknown', '-')"
+                  f" AND {db.LISTED}")
     by_word = in_product + " AND starts_word(v.product, ?)"
-    like = db.like(q)
-    for match, args in ((by_key, (key,)), (by_word, (like, q)), (in_product, (like,))):
+    for match, args in ((by_key, (key,)), (by_word, (*like_args, word)), (in_product, like_args)):
         totals = conn.execute(f"SELECT COUNT(*), SUM(v.e_level = 3), SUM(v.e_level = 2) FROM vulns v WHERE {match}",
                               args).fetchone()
         if totals[0]:
             break
-    # Komuta sığmayan uzun ad önerilmez: kesilince bulunamazdı
-    names_like = [] if match is by_key else [n for n in similar_vendors(conn, q) if len(n) <= VENDOR_QUERY_MAX]
+    shown = q if len(q) <= VENDOR_SHOWN else q[:VENDOR_SHOWN].rstrip() + "…"
+    # Öneri kopyalanıp yazılır, kısaltılamaz: uzun ad önerilmez
+    names_like = [] if match is by_key else [n for n in similar_vendors(conn, q) if len(n) <= VENDOR_SHOWN]
     similar = "Benzer üreticiler: " + ", ".join(f"<code>/vendor {_esc(n)}</code>" for n in names_like) if names_like else None
     if not totals[0]:
-        return "\n".join(filter(None, (f"🏢 <b>{_esc(q)}</b>", "Bu adla eşleşen üretici veya ürün kaydı yok.", similar)))
+        return "\n".join(filter(None, (f"🏢 <b>{_esc(shown)}</b>", "Bu adla eşleşen üretici veya ürün kaydı yok.", similar)))
     names = [r[0][:40] for r in conn.execute(
         f"SELECT v.vendor FROM vulns v WHERE {match} AND v.vendor != '' GROUP BY lower(v.vendor)"
         " ORDER BY COUNT(*) DESC LIMIT ?", (*args, 1 if match is by_key else 3))]      # anahtarda: aynı adın en yaygın yazımı
@@ -179,11 +183,11 @@ def vendor_reply(conn, arg: str, base: str | None, now: datetime | None = None) 
     expo = sum(r["exposure"] is not None for r in exploitable)
     rows = [r for r in exploitable if r["cve_id"] in raised]
     rows.sort(key=lambda r: (r["exposure"] is None, -r["lvl"], -(r["epss"] or 0)))
-    head = " / ".join(names) if names else q
+    head = " / ".join(names) if names else shown
     out = [f"🏢 <b>{_esc(head)}</b> — son {VENDOR_DAYS} gün"]
     if match is not by_key:
         where = "bu kelimeyle başlayan ürünler" if match is by_word else "ürün adı da bununla başlamıyor, ad içinde geçenler"
-        out.append(f"<i>“{_esc(q)}” adlı üretici yok; {where}:</i>")
+        out.append(f"<i>“{_esc(shown)}” adlı üretici yok; {where}:</i>")
 
     def line(r, with_date=True):
         tag = f" {exposure.SHORT[r['exposure']]}" if r["exposure"] else ""

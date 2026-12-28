@@ -382,6 +382,29 @@ def test_vendor_falls_back_to_product(dbx):
     assert "Benzer üreticiler: <code>/vendor Iosoft</code>" in text and "CVE-2026-2003" not in text
 
 
+@pytest.mark.parametrize("q", ["İOS", "ıos", "ios"])
+def test_vendor_product_match_is_turkish_aware(dbx, q):
+    """Ürün adı da panelin araması gibi eşleşir: İ, I, ı ve i aynıdır, kelime başı ölçütü korunur."""
+    vuln(dbx, "CVE-2026-2001", 3, vendor="Apple", product="iOS")
+    vuln(dbx, "CVE-2026-2002", 3, vendor="Örnek", product="WİNDOWS Aracı")
+    vuln(dbx, "CVE-2026-2003", 3, vendor="Başka", product="Kiosk")
+    text = telegram_bot.vendor_reply(dbx, q, None)
+    assert "CVE-2026-2001" in text and "CVE-2026-2003" not in text and "ad içinde geçenler" not in text
+    assert "CVE-2026-2002" in telegram_bot.vendor_reply(dbx, "windows", None)
+
+
+def test_vendor_key_uses_full_name(dbx):
+    """60 karakterden uzun ad kesilmeden eşleşir (panel gibi 200 karaktere kadar); yalnızca gösterilen metin kısalır."""
+    from urllib.parse import quote
+    name = "Shenzhen " + "Uzun " * 11 + "Teknoloji Sanayi"
+    vuln(dbx, "CVE-2026-2001", 3, vendor=name, product="X")
+    assert len(name) > 60
+    text = telegram_bot.vendor_reply(dbx, name, "https://h")
+    assert "CVE-2026-2001" in text and f"/?vendor={quote(name)}" in text
+    missing = telegram_bot.vendor_reply(dbx, "y" * 150, None)
+    assert "y" * 60 + "…" in missing and "y" * 61 not in missing
+
+
 def test_vendor_argument_is_cut(dbx):
     text = telegram_bot.vendor_reply(dbx, "x" * 5000, None)
     assert "x" * 60 in text and "x" * 61 not in text

@@ -121,7 +121,7 @@ Son sütun, ayarın 🔑 panelinden de girilip girilemediğini gösterir. "Yaln�
 | `VULNCHECK_API_TOKEN` | VulnCheck KEV kaynağını açar | evet |
 | `NVD_API_KEY` | İsteğe bağlı; NVD'den CVSS ve vendor/ürün tamamlamasını hızlandırır | evet |
 | `TELEGRAM_BOT_TOKEN` | Telegram botunun token'ı ([kurulum](#telegram-grubu)) | evet |
-| `TELEGRAM_CHAT_ID` | Bildirimlerin gideceği grup veya kanalın kimliği | evet |
+| `TELEGRAM_CHAT_ID` | Bildirimlerin gideceği grup veya kanalın kimliği; bot komutları yalnızca grupta ve sayısal kimlikle çalışır | evet |
 | `TELEGRAM_MIN_LEVEL` | Gruba gidecek en düşük seviye: `3`, `2` veya `1` (varsayılan 2 = E2 ve üstü) | evet |
 | `TELEGRAM_TRENDING` | Gündem olayları da gruba gitsin mi: `1` veya `0` (varsayılan 1) | evet |
 | `TELEGRAM_HEARTBEAT_MINUTES` | Durum mesajı aralığı, dakika (varsayılan 15, panelde en az 5; `0` kapatır) | evet |
@@ -129,7 +129,7 @@ Son sütun, ayarın 🔑 panelinden de girilip girilemediğini gösterir. "Yaln�
 | `TELEGRAM_COMMANDS` | Bot komutları (varsayılan 1; `0` kapatır) | yalnızca ortam |
 | `HEIMDAL_PUBLIC_URL` | Telegram mesajlarındaki bağlantıların adresi. Railway'de boşsa Railway alan adı kullanılır, başka yerde boşsa mesajda panel bağlantısı olmaz | evet |
 | `HEIMDAL_VAPID_SUB` | Web Push iletişim adresi (`mailto:...` veya `https://...`) | evet |
-| `HEIMDAL_PUBLIC` | [Herkese açık mod](#herkese-açık-mod): `1` açar, `0` kapatır (boşsa Railway'de açık, başka yerde kapalı) | yalnızca ortam |
+| `HEIMDAL_PUBLIC` | [Herkese açık mod](#herkese-açık-mod): `1` açar, `0` kapatır; tanımsız ya da boşsa Railway'de açık, başka yerde kapalıdır | yalnızca ortam |
 | `HEIMDAL_DATA_DIR` | Veritabanı, yedekler ve VAPID anahtarının klasörü (varsayılan depodaki `data/`) | yalnızca ortam |
 | `HEIMDAL_SCAN_INTERVAL` | Tarama döngüsü, saniye (varsayılan 300) | yalnızca ortam |
 | `HEIMDAL_SCANNER` | `0`: sunucu taramaz; elle tarama, Telegram durum mesajı, günlük özet ve bot komutları da kapanır (varsayılan 1) | yalnızca ortam |
@@ -164,7 +164,7 @@ Son sütun, ayarın 🔑 panelinden de girilip girilemediğini gösterir. "Yaln�
   "kaydı yok/reddedildi" bilgisi gönderimden önce okunur. Yalnızca analiz edilmemiş GitHub depolarına dayanan E1 yükselmesi aynı
   turdaki güven analizini bekler (tur kesilirse en fazla 30 dakika sonraki ilk gönderimde gider).
 - Bir kaynağın turu yazma sırasında hata verirse yazdıkları son kayıt noktasına (commit) kadar geri alınır ve kaynak "hata" durumuna
-  geçer. Çoğu kaynakta bu, turun tamamıdır; uzun işlerini parça parça kaydedenlerde (CIRCL, CVE Program, NVD, EPSS, CISA Vulnrichment,
+  geçer. Çoğu kaynakta bu, turun tamamıdır; uzun işlerini parça parça kaydedenlerde (CIRCL, CVE Program, NVD, CISA Vulnrichment,
   PoC güven analizi) önceki parçalar kalır.
 - Tam liste kaynaklarında bir turda kayıtların %20'sinden (en az 50) fazlası kaybolursa silme atlanır ve kaynak
   "uyarı" durumuna geçer; yarım gelen bir dosya seviyeleri düşürüp sahte bildirim üretemez. EUVD, VulnCheck KEV ve
@@ -210,8 +210,14 @@ Son sütun, ayarın 🔑 panelinden de girilip girilemediğini gösterir. "Yaln�
 - CVE Program'da kaydı olmayan ID'ler (👻) varsayılan listede gizlidir ("Diğer → Kaydı olmayan CVE'leri göster"),
   haftada bir yeniden kontrol edilir. 90 günden eski sosyal medya bahsetmeleri silinir.
 - Arayüz sunucuya ulaşamazsa uyarı bandı gösterir ve bağlantı gelince kendiliğinden yenilenir.
-- **Yanıt boyutu sınırı**: Toplu listeler en fazla 64 MB, tek advisory veya sayfa en fazla 20 MB indirilir (açılmış veri).
-  Aşan yanıt kesilir ve o kaynağın turu hata sayılır; böylece bozuk veya sonsuz bir yanıt sunucuda belleği dolduramaz.
+- **Yanıt boyutu sınırı**: Açılmış veri olarak en fazla 64 MB, vendor ve CERT advisory'lerinde, haber sayfalarında ve Red Hat
+  belgelerinde 20 MB indirilir. Aşan yanıt kesilir; bozuk veya sonsuz bir yanıt sunucuda belleği dolduramaz. Sonra:
+  - Toplu listede o kaynağın turu hata sayılır. CIRCL bildirimlerinde ise aynı sayfa önce daha küçük parçalarla yeniden okunur.
+  - Tek belgede yalnızca o belge atlanır. Advisory ve bültende (CISA ICS dahil) kaynak "warn" durumuna geçer ve belge sonraki turlarda
+    yeniden denenir; haber yazısı özetiyle işlenir; CVE kaydı yeniden deneme kuyruğunda kalır; Red Hat belgesi 7 gün sonra yeniden
+    sorulur; bir dosyası okunamayan PoC deposu güvenilir sayılmaz.
+  - SSVC arşivi (Vulnrichment) belleğe alınmadan akış hâlinde okunur, sınırı sıkıştırılmış 600 MB'tır. Aşarsa tur hata sayılır, o ana
+    kadar okunan kararlar kalır.
 - **Güvenlik başlıkları**: Sayfalar `Content-Security-Policy` ile sunulur. Yalnızca kendi kaynaklarımıza izin verilir;
   satır içi script'e izin yoktur (tüm JS ayrı dosyalardadır); `frame-ancestors 'none'` ve
   `object-src 'none'` uygulanır. Tüm yanıtlarda `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin` ve
@@ -286,7 +292,7 @@ Her grafiğin altında tablo görünümü vardır.
 
 - Kanıt tarihi, Heimdal'ın bulduğu an değil, **kaynağın iddiayı yayımladığı andır**:
   - Kataloglar: KEV `dateAdded`, EUVD `exploitedSince`, VulnCheck KEV `date_added`, Exploit-DB yayın tarihi,
-    Project Zero keşif tarihi, CIRCL bildirim zamanı.
+    Project Zero keşif tarihi (bilinmiyorsa yama tarihi), CIRCL bildirim zamanı.
   - RSS/Atom bültenleri ve haberler (Cisco, Fortinet, Palo Alto, Chrome, Ivanti, CERT/CC, JPCERT, CERT-FR, Rapid7,
     haber siteleri): öğenin yayın tarihi. Bülten güncellenirse (sürümü, tarihi veya beslemedeki metni değişirse) yeniden
     okunur; sonradan eklenen sömürü/PoC beyanı Heimdal'ın gördüğü gün sayılır. CISA ICS: CSAF sürüm tarihi.
@@ -564,7 +570,7 @@ Aynı nedenle gönderimde yönlendirme izlenmez (başarısız sayılır); anahta
 
 ## Kapsam dışı
 
-Envanter ve varlık eşleştirme, SSVC karar ağacı ve aktif doğrulama (hedefe istek atma) yoktur ve planlanmıyor.
+Envanter ve varlık eşleştirme, SSVC karar ağacı ve aktif doğrulama (hedefe istek atma) şimdilik yok; ertelendi.
 
 ## Kendi sunucuna (VDS) kurulum
 
@@ -602,7 +608,7 @@ Seviye yükselmeleri (varsayılan E2 ve üstü) ve gündem olayları bir Telegra
 
 **Günlük özet:** Her sabah (Türkiye saati `TELEGRAM_DIGEST_HOUR`, varsayılan 09:00) tek mesaj: son 24 saatte yükselip seviyesini koruyanların sayısı (sonradan düşen CVE güncel seviyesiyle sayılır, başladığı seviyeye dönen sayılmaz), 🌐 internetten sömürülebilir E2+ zafiyetler önde olmak üzere liste, gündemdeki ilk 5 (E1+ veya 🌐) ve toplamlar. Günde bir kez gider; sunucu o saatte kapalıysa en fazla iki saat gecikmeyle gönderilir, daha geç gönderilmez (saat 23 ise bu süre 01:00'de biter; gece yarısından sonra giden özet önceki günün tarihini taşır). `off` kapatır.
 
-**Bot komutları:** Grupta `/cve CVE-2024-3400` (seviye, neden, erişim etiketi, risk; 🔥 Gündemde yalnızca son 48 saatte gündeme girdiyse, yoksa bahseden kişi sayısı), `/vendor fortinet` (üreticinin son 30 günde E2+'ya yükselen zafiyetleri, 🌐 önde, ve toplamlar; üretici adı paneldeki vendor filtresi gibi eşleşir, yani aynı üreticinin farklı yazımları birlikte bulunur. Bu adda üretici yoksa ürün adlarına bakılır ve benzer üreticiler önerilir), `/durum` (sistem durumu + son 24 saat), `/ozet` (günlük özetin şu anki hâli), `/help` (komut listesi). Bot yalnızca `TELEGRAM_CHAT_ID` grubundaki komutlara cevap verir. 10 dakikadan eski komutlar (ör. sunucu kapalıyken yazılanlar), başka bota yazılanlar (`/help@BaskaBot`) ve bir dakikada altıdan sonrakiler cevapsız kalır, sonradan da cevaplanmaz. Bot kendi adını Telegram'dan henüz öğrenemediyse grupta adıyla yazılan komutları (`/durum@BotAdı`) cevaplamaz, adsız yazılanlar çalışır. `TELEGRAM_COMMANDS=0` kapatır.
+**Bot komutları:** Grupta `/cve CVE-2024-3400` (seviye, neden, erişim etiketi, risk; 🔥 Gündemde yalnızca son 48 saatte gündeme girdiyse, yoksa bahseden kişi sayısı), `/vendor fortinet` (üreticinin son 30 günde E2+'ya yükselen zafiyetleri, 🌐 önde, ve toplamlar; üretici adı paneldeki vendor filtresi gibi eşleşir, yani aynı üreticinin farklı yazımları birlikte bulunur. Bu adda üretici yoksa ürün adlarına bakılır ve benzer üreticiler önerilir), `/durum` (sistem durumu + son 24 saat), `/ozet` (günlük özetin şu anki hâli), `/help` (komut listesi). Bot yalnızca `TELEGRAM_CHAT_ID` grubundaki komutlara cevap verir; kimlik bir kanalınsa ya da `@ad` olarak girildiyse komutlar çalışmaz, bildirimler gider. 10 dakikadan eski komutlar (ör. sunucu kapalıyken yazılanlar), başka bota yazılanlar (`/help@BaskaBot`) ve bir dakikada altıdan sonrakiler cevapsız kalır, sonradan da cevaplanmaz. Bot kendi adını Telegram'dan henüz öğrenemediyse grupta adıyla yazılan komutları (`/durum@BotAdı`) cevaplamaz, adsız yazılanlar çalışır. `TELEGRAM_COMMANDS=0` kapatır.
 
 **Tek kopya çalıştır:** Aynı bot token'ı ve grup kimliğiyle ikinci bir Heimdal (ör. yerel deneme) açılırsa bildirimler, durum mesajları ve günlük özet iki kez gelir; bot komutları da çakışır, bir kısmı cevapsız kalabilir. İkinci kopyaya token verme ya da ayrı bir bot ve grup kullan.
 
@@ -616,7 +622,8 @@ Geri çekilmiş (REJECTED) CVE'ler listede, sayılarda, istatistiklerde ve bildi
 
 ## Herkese açık mod
 
-Railway'de (`RAILWAY_ENVIRONMENT` tanımlıyken) veya `HEIMDAL_PUBLIC=1` ile çalışınca:
+`HEIMDAL_PUBLIC=1` ile açılır, `0` ile kapanır. Değişken tanımsız ya da boşsa Railway'de (`RAILWAY_ENVIRONMENT` tanımlıyken) açık, başka
+yerde kapalıdır. Açıkken:
 
 - API anahtarı yönetimi uç noktaları (`/api/settings…`) hiç tanımlanmaz, arayüzde 🔑 butonu görünmez. Anahtarlar ortam değişkeniyle verilir ve veritabanındaki değerin önüne geçer.
 - Elle tarama (`POST /api/scan`) ve "⟳ Şimdi tara" butonu kapalıdır. Otomatik tarama 5 dakikada bir sürer.

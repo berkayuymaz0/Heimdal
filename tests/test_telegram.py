@@ -188,7 +188,7 @@ def test_exposure_tag_in_messages():
     assert "🌐" not in telegram.messages([plain])[0]
     summary = telegram.messages([open_e, acc_e] + [ev(f"CVE-2026-01{i:02d}", 2) for i in range(5)])[0]
     assert "<b>CVE-2026-0001</b> 🌐\n" in summary and "<b>CVE-2026-0002</b> 🌐🔑" in summary
-    assert "🌐 internetten, girişsiz · 🌐🔑 internetten · hesap gerekir" in summary
+    assert "🌐 internetten, girişsiz; 🌐🔑 internetten · hesap gerekir" in summary
     trend = telegram.trend_messages([{**open_e, "kind": "trend", "seen_24h": 9}])[0]
     assert "İnternetten sömürülebilir" in trend
 

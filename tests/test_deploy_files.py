@@ -333,9 +333,10 @@ def test_setup_refuses_local_mode(server):
     _install(server)
     env = server.path("etc/heimdal/heimdal.env")
     good = env.read_text()
-    env.write_text(good + "HEIMDAL_PUBLIC=0\n")
-    r = server.run("setup.sh")
-    assert r.returncode != 0 and "HEIMDAL_PUBLIC" in r.stderr and not server.called("apt-get")
+    for local in ("HEIMDAL_PUBLIC=0\n", "HEIMDAL_PUBLIC=\n"):       # boş değer de birimdekini ezer, Railway dışında kapalı demektir
+        env.write_text(good + local)
+        r = server.run("setup.sh")
+        assert r.returncode != 0 and "HEIMDAL_PUBLIC" in r.stderr and not server.called("apt-get")
     env.write_text(good + "HEIMDAL_PUBLIC=1\n")
     assert server.run("setup.sh").returncode == 0
     r = server.run("setup.sh", FAKE_PUBLIC="false")

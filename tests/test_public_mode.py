@@ -41,6 +41,18 @@ def test_public_hides_admin(monkeypatch, tmp_path, env):
     assert c.get("/api/scan").status_code == 200
 
 
+@pytest.mark.parametrize("railway", [False, True])
+@pytest.mark.parametrize("value,expected", [(None, None), ("", None), ("  ", None), ('""', None), ("0", False), (" 0 ", False), ("1", True)])
+def test_empty_public_setting_counts_as_unset(monkeypatch, tmp_path, value, expected, railway):
+    """Boş HEIMDAL_PUBLIC tanımsız sayılır: Railway'de açık kalır, yönetim uçları dışarıya açılmaz."""
+    env = {} if value is None else {"HEIMDAL_PUBLIC": value}
+    m = _load(monkeypatch, tmp_path, **env, **({"RAILWAY_ENVIRONMENT": "production"} if railway else {}))
+    public = railway if expected is None else expected
+    c = TestClient(m.app)
+    assert c.get("/api/config").json()["public"] is public
+    assert (c.get("/api/settings").status_code == 404) is public
+
+
 def test_public_subscription_cap(monkeypatch, tmp_path):
     m = _load(monkeypatch, tmp_path, HEIMDAL_PUBLIC="1", HEIMDAL_MAX_SUBSCRIPTIONS="1")
     c = TestClient(m.app)

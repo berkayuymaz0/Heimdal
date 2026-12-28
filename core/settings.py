@@ -51,6 +51,7 @@ SPECS = {
         "label": "Telegram grup kimliği",
         "secret": False,
         "help": "Grup için eksi ile başlayan sayı (ör. -1001234567890), herkese açık kanal için @kanaladi. "
+                "Bot komutları yalnızca grupta ve sayısal kimlikle çalışır; kanala yalnızca bildirim gider. "
                 "Kimliği öğrenmek için botu gruba ekleyip grupta bir mesaj yaz, sonra "
                 "https://api.telegram.org/bot<TOKEN>/getUpdates adresindeki chat.id değerine bak. "
                 "'Test et' gruba deneme mesajı gönderir.",
@@ -101,10 +102,10 @@ _lock = threading.Lock()
 
 
 def public_mode() -> bool:
-    """Herkese açık mod: HEIMDAL_PUBLIC; verilmemişse Railway'de açık, başka yerde kapalı."""
-    v = os.environ.get("HEIMDAL_PUBLIC")
-    if v is not None:
-        return v.strip().lower() in ("1", "true", "yes", "on")
+    """Herkese açık mod: HEIMDAL_PUBLIC; tanımsız ya da boşsa Railway'de açık, başka yerde kapalı. Boş değer yönetim
+    uçlarını dışarıya açmasın diye tanımsız sayılır."""
+    if v := _env("HEIMDAL_PUBLIC"):
+        return v.lower() in ("1", "true", "yes", "on")
     return bool(os.environ.get("RAILWAY_ENVIRONMENT") or os.environ.get("RAILWAY_ENVIRONMENT_NAME"))
 
 
