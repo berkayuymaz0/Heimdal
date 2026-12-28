@@ -281,6 +281,12 @@ OURS_ACTIVE = [
     "{b} was exploited in October, FortiOS has been exploited in the wild since November.",
     "{b}, which was exploited in the wild, led us to a new flaw that is being exploited in the wild.",
     "FortiOS, {b} and {c} have been exploited in the wild.",
+    "This vulnerability is being exploited in the wild in the same campaign where {b} was exploited.",
+    "This vulnerability has been exploited in the wild on devices where {b} had already been exploited.",
+    "Fortinet has observed this vulnerability being exploited in the wild on devices where {b} was previously exploited.",
+    "Exploitation of this vulnerability has been observed in the wild in the same attacks where {b} was exploited.",
+    "Fortinet confirmed active exploitation of this vulnerability in the wild and that {b} was exploited earlier.",
+    "This vulnerability has been exploited in the wild, which suggests that {b} was also exploited.",
 ]
 OURS_NONE = [
     "This is similar to {b}, which was exploited in the wild.",
@@ -338,6 +344,10 @@ OURS_DENIED = [
     "Although {b} has been exploited in the wild, Cisco is not aware of any malicious use of this vulnerability.",
     "{b} is being exploited in the wild, but it has not been exploited.",
     "{b} was exploited in October, FortiOS has not been exploited.",
+    "Cisco is not aware of any exploitation of this vulnerability on devices where {b} was exploited.",
+    "This vulnerability has not been exploited in the campaign where {b} was exploited.",
+    "There is no evidence that this vulnerability was exploited in the incidents where {b} was exploited.",
+    "{b} was fixed in June and has not been exploited, and neither has this vulnerability been exploited in the wild.",
 ]
 OURS_POC = [
     "A proof-of-concept exploit for {b} and this vulnerability is publicly available.",

@@ -50,10 +50,11 @@ _NAME = (rf"(?:(?:both|only|just|neither) )?(?:(?:an?|the|another|la|les) (?:[\w
          rf"|[\w-]+ {_FLAW} )?\(?{_B}(?:,? (?:and|or|nor) {_B})*\)?")
 _RELATIVE = re.compile(rf"(?<=\x01)(?:, (?:which|qui) {_VERB} (?:(?!(?:and|but|et|mais|which|that|it|they)\b)[\w'’-]+ ){{0,8}}?{_EXPLOITED}"
                        r"(?:(?! (?:and|but) )[^,;]){0,200}| ?\([^()]{0,100}exploited[^()]{0,100}\))", re.I)
-_SUBJECT = re.compile(                                         # CVE-B yan cümlenin öznesi: "Cisco is aware that CVE-B was …"
-    rf"\W{{0,9}}(?:{_CONJ},? )?(?:[^;\x01]{{0,150}}?\b(?:that|where|because|que) "
+# CVE-B yan cümlenin öznesi: "Cisco is aware that CVE-B was …"; iki grup da CVE-B'den önceki giriş sözüdür
+_SUBJECT = re.compile(
+    rf"\W{{0,9}}(?:{_CONJ},? )?([^;\x01]{{0,150}}?\b(?:that|where|because|que) "
     rf"|(?:in|on|since|as of|according to|note)\b[^,;\x01]{{0,80}}[,:] )?"
-    rf"{_NAME}…?(?:(?:, (?!{_JOINED})[^,;\x01]{{1,100}})?,)? (?={_VERB})|[^;\x01]{{0,150}}?(?<!\w){_NAME},? (?=being\b)", re.I)
+    rf"{_NAME}…?(?:(?:, (?!{_JOINED})[^,;\x01]{{1,100}})?,)? (?={_VERB})|([^;\x01]{{0,150}}?)(?<!\w){_NAME},? (?=being\b)", re.I)
 _PREDICATE = re.compile(rf"{_VERB} (?:(?:{_GAP}|(?:an?|the|one) {_GAP}(?:that|which) {_VERB} {_GAP}){_EXPLOITED}"
                         rf"|(?:(?:an?|no|public\w*|available|working|known|active) )*{_CLAIM}\b)", re.I)
 _OBJECT = re.compile(                                          # "exploitation of CVE-B"; tablo satırı: "CVE-B: exploited"
@@ -63,7 +64,8 @@ _OBJECT = re.compile(                                          # "exploitation o
     rf"(?!,? (?!and {_VERB}){_JOINED})(?=\W*$|[…,.;:)]| (?:{_VERB}|\w+ly\b|(?:and|in|on|by|as|to|at|from|for|began|against"
     rf"|during|using|via|due|because|since)\b))|^\W{{0,9}}(?:for )?{_NAME} ?[:|,–-] ?(?:[^,;]{{0,60}}\| ?)?(?:active(?:ly)? )?exploit", re.I)
 # Başka bir beyandan sonra ya da kıyasta anılan CVE-B: "not aware of any malicious use, unlike the exploitation of CVE-B"
-_ASIDE = re.compile(rf"\b(?:{_CLAIM}|exploit(?:ed|ing))\b|^\W*(?:after|following|unlike|like|besides|beyond|similar|in addition)\b", re.I)
+_CLAIMED = re.compile(rf"\b(?:{_CLAIM}|exploit(?:ed|ing))\b", re.I)
+_ASIDE = re.compile(rf"{_CLAIMED.pattern}|^\W*(?:after|following|unlike|like|besides|beyond|similar|in addition)\b", re.I)
 _OURS = re.compile(                                            # kendi açığımız, ürünümüz ya da başka bir açık
     r"\b(?:this|these|cette|ces)\b(?! (?:time|point|month|week|year)\b)|\bproducts?\b|\b(?:others?|remaining|rest)\b"
     rf"|(?<!\bas )(?<!\bis )(?<!\bwas )\b(?:an?|the|another|la|les) (?:(?!as\b)[\w-]+ ){{0,4}}?{_FLAW}|\b(?:bypass|variant|regression"
@@ -73,7 +75,7 @@ _ALSO = re.compile(r"(?<!before )(?<!after )\b(?:it|itself|they|them)\b"
                    rf"|, (?:(?!{_VERB})[^\s,;\x01]+ ){{1,6}}{_VERB} (?:\w+ ){{0,3}}exploited\b", re.I)
 # "and" yalnızca yeni bir özneden önce böler: "and has been …", "and later exploited" aynı öznenin devamıdır
 _CLAUSE = re.compile(rf"(?<=;)|(?=,? {_CONJ})|(?<![\x01),])(?=,? and (?!\x01|(?:{_VERB}|then|now|still|later|also|so|not|never|seen|\w+ly"
-                     r"|\w+ed(?= (?:in|by|to|on|as|for|since|at|with|from)\b|[.,;])|it (?:also )?(?:works|affects|applies|triggers))\b))", re.I)
+                     rf"|neither {_VERB}|\w+ed(?= (?:in|by|to|on|as|for|since|at|with|from)\b|[.,;])|it (?:also )?(?:works|affects|applies|triggers))\b))", re.I)
 _HAS_VERB = re.compile(rf"\b(?:{_VERB}|do|does|did|can|could|may|will|exists?|began|exploited|needs|requires|affects|covers)\b", re.I)
 # CVE-B'nin beyanının devamı: öznesiz ("but has not been exploited since") ya da "it is …", "a PoC is available"
 _NO_SUBJECT = re.compile(rf"\W{{0,9}}(?:(?:and|{_CONJ}),? )?(?:\w+ly )?{_VERB}(?!.*\b(?:aware|evidence|reports?)\b)", re.I)
@@ -97,7 +99,8 @@ def _split_clauses(sent: str) -> list[str]:
 def _is_theirs(clause: str) -> bool:
     """Beyan açıkça ve yalnızca CVE-B'nin mi?"""
     m = _SUBJECT.match(clause)
-    if not (m and _PREDICATE.match(clause, m.end())):
+    # Giriş sözünde başka bir beyan varsa ("this vulnerability is being exploited where CVE-B was exploited") o silinmemeli
+    if not (m and _PREDICATE.match(clause, m.end())) or _CLAIMED.search(m[1] or m[2] or ""):
         m = _OBJECT.search(clause)
     rest = m and f"{clause[:m.start()]} … {clause[m.end():]}"
     return bool(m) and not (_ASIDE.search(clause[:m.start()]) or _OURS.search(rest) or _ALSO.search(rest))
