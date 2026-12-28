@@ -31,3 +31,32 @@ self.addEventListener("notificationclick", event => {
     return self.clients.openWindow(url);
   })());
 });
+
+// Tarayıcı aboneliği yenilediğinde sunucudaki kayıt tercihleriyle yeni adrese taşınır. Tarayıcıya göre olayda eski ya da
+// yeni abonelik bulunmayabilir: eski adres için sayfanın sakladığı kayda, yenisi için tarayıcıya bakılır.
+// Taşınamazsa sonraki sayfa açılışı durumu sorup yeniden kaydeder.
+const PUSH_CACHE = "heimdal-push", PUSH_SAVED = "/push-abonelik";   // index.js ile aynı
+const post = (url, body) => self.fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+
+async function newSubscription() {
+  const { publicKey } = await (await self.fetch("/api/push/key")).json();
+  const raw = atob(publicKey.replace(/-/g, "+").replace(/_/g, "/"));
+  return self.registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: Uint8Array.from(raw, c => c.charCodeAt(0)) });
+}
+
+async function renewSubscription(event) {
+  const cache = await self.caches.open(PUSH_CACHE);
+  const saved = await (await cache.match(PUSH_SAVED))?.json();
+  const old = event.oldSubscription?.endpoint || saved?.endpoint;
+  const sub = event.newSubscription || await self.registration.pushManager.getSubscription() || await newSubscription();
+  const subscription = sub.toJSON();
+  let r = old && await post("/api/push/renew", { old_endpoint: old, subscription });
+  if (saved && (!r || r.status === 404)) {
+    r = await post("/api/push/subscribe", { subscription, min_level: saved.min_level, notify_trending: saved.notify_trending });
+  }
+  if (r?.ok && saved) await cache.put(PUSH_SAVED, new Response(JSON.stringify({ ...saved, endpoint: sub.endpoint })));
+}
+
+self.addEventListener("pushsubscriptionchange", event => {
+  event.waitUntil(renewSubscription(event).catch(e => console.warn("push aboneliği yenilenemedi", e)));
+});

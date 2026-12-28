@@ -9,6 +9,7 @@ import os
 import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+from http.cookiejar import DefaultCookiePolicy
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -29,7 +30,7 @@ KEY_PATH = db.DATA_DIR / "vapid_private.pem"
 MAX_SINGLE = 3  # bundan fazla olayda tek özet bildirim
 SEND_WORKERS = 16
 SEND_TIMEOUT = 10
-MAX_FAILS = 5   # art arda bu kadar başarısız gönderimde abonelik silinir
+MAX_FAILS = 5   # art arda bu kadar başarısız turda abonelik silinir
 STALE_HOURS = 24  # bundan eski olaylar bildirilmez (ör. uzun kesinti veya yedekten geri yükleme sonrası)
 # Tarayıcıların push servisleri. Başka adrese abonelik kabul edilmez: yoksa /api/push/test ve dispatch sunucuyu
 # keyfi hostlara istek atan bir araca (SSRF) çevirir ve abonelik kotası sahte kayıtlarla doldurulabilir.
@@ -52,6 +53,7 @@ class _NoRedirectSession(requests.Session):
 
 _PUSH_SESSION = _NoRedirectSession()
 _PUSH_SESSION.mount("https://", HTTPAdapter(pool_maxsize=SEND_WORKERS))
+_PUSH_SESSION.cookies.set_policy(DefaultCookiePolicy(allowed_domains=[]))   # gönderimler arasında çerez saklanmaz
 
 
 def allowed_endpoint(endpoint) -> bool:
@@ -67,7 +69,7 @@ def allowed_endpoint(endpoint) -> bool:
     if u.scheme != "https" or port is not None or "@" in u.netloc:
         return False
     host = (u.hostname or "").lower()
-    if not _HOST.fullmatch(host) or sent_to != host:
+    if not _HOST.fullmatch(host) or not all(host.split(".")) or sent_to != host:
         return False
     return host in PUSH_HOSTS or host.endswith(PUSH_HOST_SUFFIXES)
 
@@ -86,16 +88,21 @@ def _push_key(value, size: int) -> tuple[str, bytes]:
     return text, raw
 
 
+def valid_endpoint(endpoint) -> str:
+    """Abonelik adresinin kendisi; biçim bozuksa ya da bilinen bir push servisi değilse ValueError."""
+    if not isinstance(endpoint, str) or len(endpoint) > MAX_ENDPOINT:
+        raise ValueError("geçersiz abonelik")
+    if not allowed_endpoint(endpoint):
+        raise ValueError("desteklenmeyen push servisi")
+    return endpoint
+
+
 def valid_subscription(sub) -> tuple[str, str, str]:
     """Tarayıcının verdiği abonelikten (adres, p256dh, auth); biçim bozuksa ValueError."""
     keys = sub.get("keys") if isinstance(sub, dict) else None
     if not isinstance(keys, dict):
         raise ValueError("geçersiz abonelik")
-    endpoint = sub.get("endpoint")
-    if not isinstance(endpoint, str) or len(endpoint) > MAX_ENDPOINT:
-        raise ValueError("geçersiz abonelik")
-    if not allowed_endpoint(endpoint):
-        raise ValueError("desteklenmeyen push servisi")
+    endpoint = valid_endpoint(sub.get("endpoint"))
     p256dh, point = _push_key(keys.get("p256dh"), 65)   # sıkıştırılmamış P-256 noktası
     if point[0] != 4:
         raise ValueError("geçersiz abonelik")
@@ -138,6 +145,25 @@ def subscribe(conn, sub: dict, min_level: int, notify_trending: bool = False) ->
     conn.commit()
 
 
+def renew(conn, old_endpoint: str, endpoint: str, p256dh: str, auth: str) -> bool:
+    """Tarayıcının yenilediği aboneliği eskisinin yerine koyar; tercihler (eşik, gündem) eski kayıttan gelir. Eski
+    kayıt yoksa False. Tek işlemdir ve kayıt sayısını artırmaz; yeni adres zaten kayıtlıysa iki kayıt birleşir.
+    Değerler doğrulanmış olmalı (valid_endpoint, valid_subscription)."""
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        found = conn.execute("SELECT 1 FROM push_subscriptions WHERE endpoint = ?", (old_endpoint,)).fetchone()
+        if found:
+            if endpoint != old_endpoint:
+                conn.execute("DELETE FROM push_subscriptions WHERE endpoint = ?", (endpoint,))
+            conn.execute("UPDATE push_subscriptions SET endpoint = ?, p256dh = ?, auth = ?, fail_count = 0"
+                         " WHERE endpoint = ?", (endpoint, p256dh, auth, old_endpoint))
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
+    return bool(found)
+
+
 def unsubscribe(conn, endpoint: str) -> None:
     conn.execute("DELETE FROM push_subscriptions WHERE endpoint = ?", (endpoint,))
     conn.commit()
@@ -160,15 +186,17 @@ def _push(sub_row, payload: dict) -> tuple[bool, int | None]:
         log.warning("push başarısız (%s): %s", status, e)
         return False, status
     except Exception as e:  # ağ hatası, zaman aşımı
-        log.warning("push başarısız: %s", e)
+        log.warning("push başarısız: %s", type(e).__name__)   # metni abonelik adresini (gizli) içerebilir
         return False, None
 
 
-def _record(conn, endpoint: str, ok: bool, status: int | None) -> None:
-    if ok:
-        conn.execute("UPDATE push_subscriptions SET last_ok=?, fail_count=0 WHERE endpoint=?", (db.now(), endpoint))
-    elif status in (404, 410):  # abonelik iptal edilmiş
+def _record(conn, endpoint: str, results: list[tuple[bool, int | None]]) -> None:
+    """Bir abonenin tek turdaki tüm gönderim sonuçlarını (_push) bir kez işler: tur ne kadar çok bildirim taşırsa
+    taşısın en fazla bir başarısızlık sayılır, bir bildirim bile ulaştıysa sayaç sıfırlanır."""
+    if any(status in (404, 410) for _, status in results):  # abonelik iptal edilmiş
         conn.execute("DELETE FROM push_subscriptions WHERE endpoint=?", (endpoint,))
+    elif any(ok for ok, _ in results):
+        conn.execute("UPDATE push_subscriptions SET last_ok=?, fail_count=0 WHERE endpoint=?", (db.now(), endpoint))
     else:
         conn.execute("UPDATE push_subscriptions SET fail_count=fail_count+1 WHERE endpoint=?", (endpoint,))
         conn.execute("DELETE FROM push_subscriptions WHERE endpoint=? AND fail_count>=?", (endpoint, MAX_FAILS))
@@ -176,7 +204,7 @@ def _record(conn, endpoint: str, ok: bool, status: int | None) -> None:
 
 def send(conn, sub_row, payload: dict) -> bool:
     ok, status = _push(sub_row, payload)
-    _record(conn, sub_row["endpoint"], ok, status)
+    _record(conn, sub_row["endpoint"], [(ok, status)])
     return ok
 
 
@@ -390,8 +418,11 @@ def _push_events(conn, fresh: list[dict]) -> tuple[int, int]:
         # Paralel gönderim: yavaş bir push servisi tarama döngüsünü kilitlemesin
         with ThreadPoolExecutor(max_workers=SEND_WORKERS) as pool:
             results = list(pool.map(lambda j: _push(*j), jobs))
-        for (s, _), (ok, status) in zip(jobs, results):
-            _record(conn, s["endpoint"], ok, status)
-            sent += ok
+        by_sub: dict[str, list] = {}
+        for (s, _), result in zip(jobs, results):
+            by_sub.setdefault(s["endpoint"], []).append(result)
+            sent += result[0]
+        for endpoint, mine in by_sub.items():
+            _record(conn, endpoint, mine)
         conn.commit()
     return len(subs), sent

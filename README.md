@@ -99,7 +99,8 @@ Arayüzden girilen değer aynı adlı ortam değişkeninin önüne geçer.
   arada ölürse Telegram mesajı kuyrukta kalır ve sonraki turda gider. Süreç tam gönderim ile kayıt arasında ölürse ya da
   Telegram'ın cevabı yolda kaybolursa o tek mesaj ikinci kez gidebilir.
 - Push bildirimlerinin kuyruğu yoktur: en fazla bir kez gönderilir, süreç o anda ölürse kaybolur; push hatası Telegram'ı
-  etkilemez. Paralel gönderilir; 5 kez üst üste başarısız veya iptal edilmiş abonelikler silinir.
+  etkilemez. Paralel gönderilir. Bir turda kaç bildirim ulaşmazsa ulaşmasın tek başarısızlık sayılır (biri bile ulaşırsa
+  sayaç sıfırlanır); art arda 5 turda başarısız olan abonelik silinir, push servisinin iptal edildi dediği (404/410) hemen.
   Bildirim olayın gerçekleştiği zamanı taşır (gecikmeli teslimde varış anını değil); 24 saatten eski olaylar
   (ör. uzun kesinti veya yedekten geri yükleme sonrası) bildirilmez.
 - Seviye yükselmesi olayı yalnızca kanıt gerçekten yeni olduğunda üretilir: bir kaynağın ilk taraması, CVE Program'ın
@@ -313,9 +314,14 @@ Bir taramada 3'ten fazla olay varsa tek özet bildirim gönderilir; tıklayınca
 seviyelerle listelenir. Aktif sömürü (E3) içeren yükselme bildirimi ekranda kalır (sunucu `urgent` ile işaretler).
 Bir kaynağın ilk çalıştırması (bootstrap) bildirim üretmez.
 
+Panel sunucudaki durumu gösterir. Sayfa açılışında abonelik sunucuya sorulur (`POST /api/push/status`); kayıt silinmişse
+kayıtlı eşikle, izin sormadan yeniden yapılır. Tarayıcı aboneliği yenilerse (`pushsubscriptionchange`) ya da VAPID anahtarı
+değişmişse yeni adres eskisinin yerine geçer (`POST /api/push/renew`), eşik ve gündem tercihi korunur. Abonelik adresi
+gizli bilgi sayılır: yalnızca istek gövdesinde gönderilir, günlüğe yazılmaz.
+
 Web Push yalnızca **HTTPS veya localhost** üzerinde çalışır. Sunucuyu ağda paylaşacaksanız önüne
 TLS sonlandıran bir ters vekil (Caddy, nginx) koyun ve `HEIMDAL_PUBLIC=1` ile çalıştırın. VAPID anahtarı `data/vapid_private.pem`
-dosyasındadır; silinirse mevcut abonelikler geçersizleşir. Abonelik yalnızca tarayıcıların push servislerine
+dosyasındadır; silinirse mevcut abonelikler geçersizleşir ve her tarayıcı sayfayı bir sonraki açışında yenilenir. Abonelik yalnızca tarayıcıların push servislerine
 (FCM, Mozilla, Apple, Windows) kabul edilir; başka adres sunucuyu keyfi hostlara istek atan bir araca çevirirdi.
 Aynı nedenle gönderimde yönlendirme izlenmez (başarısız sayılır); anahtarları bozuk abonelik kaydedilmez.
 
@@ -394,7 +400,7 @@ Railway'de (`RAILWAY_ENVIRONMENT` tanımlıyken) veya `HEIMDAL_PUBLIC=1` ile ça
 - API anahtarı yönetimi uç noktaları (`/api/settings…`) hiç tanımlanmaz, arayüzde 🔑 butonu görünmez. Anahtarlar ortam değişkeniyle verilir.
 - Elle tarama (`POST /api/scan`) ve "⟳ Şimdi tara" butonu kapalıdır. Otomatik tarama 5 dakikada bir sürer.
 - Ham hata metinleri yanıtlarda görünmez ("ayrıntı sunucu günlüğünde"); ayrıntı günlüğe yazılır, sağlık sorunları ayrıca Telegram durum mesajında ayrıntılıdır.
-- Push aboneliği sayısı sınırlıdır (`HEIMDAL_MAX_SUBSCRIPTIONS`, varsayılan 2000) ve test bildirimi abonelik başına dakikada birle sınırlanır.
+- Push aboneliği sayısı sınırlıdır (`HEIMDAL_MAX_SUBSCRIPTIONS`, varsayılan 2000; kota doluyken de var olan abonelik yenilenebilir) ve test bildirimi abonelik başına dakikada birle sınırlanır.
 - İstek gövdesi `/api/` altında 16 KB ile sınırlıdır, aşınca 413 döner (yerelde de geçerli).
 
 `/docs`, `/redoc` ve `/openapi.json` hiçbir modda yoktur. Yönetim özellikleri yerelde açık kalır; Railway'de açmak istersen `HEIMDAL_PUBLIC=0` ver (önerilmez).

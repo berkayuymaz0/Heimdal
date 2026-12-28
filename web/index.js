@@ -846,80 +846,149 @@ addEventListener("resize", setHdr);
 
 // ---- Web Push ----
 const pushSupported = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+let pushReg = null;
+// Sunucunun bu abonelik için bildiği: {known, min_level, notify_trending}; null: henüz sorulmadı ya da yanıt alınamadı
+let pushServer = null;
 function b64ToBytes(b64) {
   const pad = "=".repeat((4 - (b64.length % 4)) % 4);
   const raw = atob((b64 + pad).replace(/-/g, "+").replace(/_/g, "/"));
   return Uint8Array.from(raw, c => c.charCodeAt(0));
 }
-async function currentSub() {
-  if (!pushSupported) return null;
+// body yoksa GET. Hata iletisi sunucunun açıklamasıdır (JSON değilse durum kodu); e.status HTTP durumudur.
+async function pushApi(name, body) {
+  const r = await fetch("/api/push/" + name, { signal: AbortSignal.timeout?.(15000), ...(body && {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }) });
+  const data = await r.json().catch(() => null);
+  if (!r.ok) throw Object.assign(new Error(typeof data?.detail === "string" ? data.detail : "sunucu " + r.status), { status: r.status });
+  return data;
+}
+const currentSub = async () => pushReg ? pushReg.pushManager.getSubscription() : null;
+function savedPrefs() {
+  const level = Number(localStorage.getItem("pushLevel"));
+  return { min_level: [1, 2, 3].includes(level) ? level : 3, notify_trending: localStorage.getItem("pushTrend") === "1" };
+}
+// Tercihler yerelde de durur: sayfa yeniden kaydederken, service worker (localStorage'ı okuyamaz) abonelik yenilenirken kullanır
+async function rememberPush(sub, { min_level, notify_trending }) {
+  pushServer = { known: true, min_level, notify_trending };
+  localStorage.setItem("pushLevel", String(min_level));
+  localStorage.setItem("pushTrend", notify_trending ? "1" : "0");
+  try {
+    const c = await caches.open("heimdal-push");
+    await c.put("/push-abonelik", new Response(JSON.stringify({ endpoint: sub.endpoint, min_level, notify_trending })));
+  } catch (e) { console.warn("push tercihi saklanamadı", e); }
+}
+async function registerPush(sub, prefs) {
+  await pushApi("subscribe", { subscription: sub.toJSON(), ...prefs });
+  await rememberPush(sub, prefs);
+}
+// Sunucunun anahtarıyla yapılmış abonelik; yoksa oluşturur. Anahtar değişmişse (eski abonelik artık bildirim alamaz)
+// yenisini alır ve sunucudaki kaydı tercihleriyle ona taşır. Yalnızca izin varken çağrılır.
+async function matchingSub() {
+  const key = b64ToBytes((await pushApi("key")).publicKey);
   const reg = await navigator.serviceWorker.ready;
-  return reg.pushManager.getSubscription();
+  let sub = await reg.pushManager.getSubscription(), old = null;
+  const used = sub?.options?.applicationServerKey;
+  if (used && String(new Uint8Array(used)) !== String(key)) {
+    old = sub.endpoint;
+    await sub.unsubscribe();
+    sub = null;
+  }
+  sub ??= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+  if (old) {
+    await pushApi("renew", { old_endpoint: old, subscription: sub.toJSON() })
+      .catch(e => { if (e.status !== 404) throw e; });
+  }
+  return sub;
+}
+// Sayfa açılışında bir kez: sunucudaki durum sorulur; kayıt silinmişse sessizce yeniden yapılır (izin sorulmaz).
+async function syncPush() {
+  let sub = await currentSub();
+  if (sub) {
+    const granted = Notification.permission === "granted";
+    try {
+      if (granted) sub = await matchingSub();
+      pushServer = await pushApi("status", { endpoint: sub.endpoint });
+      if (pushServer.known) await rememberPush(sub, pushServer);
+      else if (granted) await registerPush(sub, savedPrefs());
+    } catch (e) {
+      console.warn("push durumu eşitlenemedi", e);
+      if (!await currentSub()) toast("Bildirim aboneliği yenilenemedi; bildirimleri yeniden açın");
+    }
+  }
+  return renderPush();
 }
 async function renderPush() {
   const st = document.getElementById("pushState"), bell = document.getElementById("pushBtn");
   const en = document.getElementById("pushEnable"), te = document.getElementById("pushTest"), di = document.getElementById("pushDisable");
-  if (!pushSupported) {
-    st.textContent = window.isSecureContext ? "bu tarayıcı desteklemiyor" : "HTTPS veya localhost gerekli";
-    en.disabled = te.disabled = di.disabled = true;
-    return;
-  }
-  const sub = await currentSub();
-  const lvl = localStorage.getItem("pushLevel") || "3";
-  const trendOn = localStorage.getItem("pushTrend") === "1";
-  document.getElementById("pushTrend").checked = trendOn;
-  document.getElementById("pushLevel").value = lvl;
+  const sub = await currentSub(), on = !!sub && pushServer?.known === true;
+  const { min_level, notify_trending } = on ? pushServer : savedPrefs();
+  document.getElementById("pushTrend").checked = notify_trending;
+  document.getElementById("pushLevel").value = String(min_level);
   if (Notification.permission === "denied") st.textContent = "tarayıcı izni reddedilmiş (site ayarlarından açın)";
-  else st.textContent = sub ? `açık (E${lvl} ve üstü${trendOn ? " + gündem" : ""})` : "kapalı";
-  const bellText = sub ? "Bildirimler açık" : "Bildirimler kapalı";
-  bell.innerHTML = `${sub ? "🔔" : "🔕"} <span class="lbl">${bellText}</span>`;
+  else if (!sub) st.textContent = "kapalı";
+  else if (on) st.textContent = `açık (E${min_level} ve üstü${notify_trending ? " + gündem" : ""})`;
+  else st.textContent = pushServer ? "sunucuda kayıtlı değil, bildirim gelmez (yeniden açın)" : "durum sunucudan alınamadı";
+  const bellText = on ? "Bildirimler açık" : sub && !pushServer ? "Bildirimler" : "Bildirimler kapalı";
+  bell.innerHTML = `${on || (sub && !pushServer) ? "🔔" : "🔕"} <span class="lbl">${bellText}</span>`;
   bell.setAttribute("aria-label", bellText);
-  bell.classList.toggle("on", !!sub || document.getElementById("pushPanel").open);
-  en.textContent = sub ? "Eşiği kaydet" : "Bildirimleri aç";
-  te.disabled = di.disabled = !sub;
+  bell.classList.toggle("on", on || document.getElementById("pushPanel").open);
+  en.textContent = on ? "Eşiği kaydet" : "Bildirimleri aç";
+  en.disabled = false;
+  te.disabled = !sub || pushServer?.known === false;
+  di.disabled = !sub;
+}
+function pushUnavailable(text) {
+  document.getElementById("pushState").textContent = text;
+  for (const id of ["pushEnable", "pushTest", "pushDisable"]) document.getElementById(id).disabled = true;
 }
 async function enablePush() {
+  const prefs = { min_level: Number(document.getElementById("pushLevel").value),
+                  notify_trending: document.getElementById("pushTrend").checked };
   try {
     if (await Notification.requestPermission() !== "granted") { toast("Bildirim izni verilmedi"); return renderPush(); }
-    const reg = await navigator.serviceWorker.ready;
-    let sub = await reg.pushManager.getSubscription();
-    if (!sub) {
-      const { publicKey } = await getJSON("/api/push/key");
-      sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(publicKey) });
-    }
-    const min_level = Number(document.getElementById("pushLevel").value);
-    const r = await fetch("/api/push/subscribe", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ subscription: sub.toJSON(), min_level,
-                             notify_trending: document.getElementById("pushTrend").checked }) });
-    if (!r.ok) throw new Error("sunucu " + r.status);
-    localStorage.setItem("pushLevel", String(min_level));
-    localStorage.setItem("pushTrend", document.getElementById("pushTrend").checked ? "1" : "0");
-    toast("Bildirimler açıldı");
+    const wasOn = pushServer?.known === true;
+    await registerPush(await matchingSub(), prefs);
+    toast(wasOn ? "Eşik kaydedildi" : "Bildirimler açıldı");
   } catch (e) { toast("Bildirim açılamadı: " + e.message); }
-  renderPush();
+  return renderPush();
 }
 async function testPush() {
   const sub = await currentSub();
-  if (!sub) return;
-  const r = await fetch("/api/push/test", { method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ endpoint: sub.endpoint }) });
-  toast(r.ok ? "Test bildirimi gönderildi" : "Test başarısız: " + (await r.text()));
+  if (!sub) return renderPush();
+  // Başarıda panel yeniden çizilmez: seçilmiş ama henüz kaydedilmemiş eşik geri dönmesin
+  try {
+    await pushApi("test", { endpoint: sub.endpoint });
+    toast("Test bildirimi gönderildi");
+  } catch (e) {
+    toast("Test başarısız: " + e.message);
+    if (e.status === 404) { pushServer = { known: false }; return renderPush(); }
+  }
 }
 async function disablePush() {
-  const sub = await currentSub();
-  if (sub) {
-    await fetch("/api/push/unsubscribe", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ endpoint: sub.endpoint }) });
-    await sub.unsubscribe();
-  }
-  toast("Bildirimler kapatıldı");
-  renderPush();
+  try {
+    const sub = await currentSub();
+    if (sub) {
+      // Önce tarayıcı: yalnızca sunucu kaydı silinseydi sonraki sayfa açılışı aboneliği yeniden kaydederdi.
+      // Sunucuya ulaşılamazsa push servisi ilk gönderimde 410 döner ve kayıt o zaman silinir.
+      await sub.unsubscribe();
+      await pushApi("unsubscribe", { endpoint: sub.endpoint }).catch(e => console.warn("abonelik sunucudan silinemedi", e));
+    }
+    pushServer = null;
+    await caches.open("heimdal-push").then(c => c.delete("/push-abonelik")).catch(() => {});
+    toast("Bildirimler kapatıldı");
+  } catch (e) { toast("Bildirimler kapatılamadı: " + e.message); }
+  return renderPush();
 }
 document.getElementById("pushEnable").onclick = enablePush;
 document.getElementById("pushTest").onclick = testPush;
 document.getElementById("pushDisable").onclick = disablePush;
-if (pushSupported) navigator.serviceWorker.register("/sw.js").then(renderPush, e => toast("Service worker hatası: " + e.message));
-else renderPush();
+if (pushSupported) {
+  pushUnavailable("kontrol ediliyor…");   // eşitleme bitene kadar düğmeler kapalı: aynı anda iki kayıt birbirini ezmesin
+  navigator.serviceWorker.register("/sw.js").then(reg => { pushReg = reg; return syncPush(); }).catch(e => {
+    console.warn("service worker", e);
+    pushUnavailable("Bu tarayıcıda bildirim kullanılamıyor");
+  });
+} else pushUnavailable(window.isSecureContext ? "bu tarayıcı desteklemiyor" : "HTTPS veya localhost gerekli");
 
 // ---- URL parametreleri (bildirime tıklayınca) ----
 const qp = new URLSearchParams(location.search);

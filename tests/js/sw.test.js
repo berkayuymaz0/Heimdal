@@ -3,14 +3,40 @@ const fs = require("fs");
 const assert = require("assert");
 const src = fs.readFileSync(__dirname + "/../../web/sw.js", "utf8");
 
+console.warn = () => {};   // yenileme hatası senaryosunun günlüğü çıktıyı kirletmesin
 const on = {}, shown = [], opened = [];
+// Abonelik yenileme için sahte tarayıcı ve sunucu; her senaryo ayarlar
+const cache = {}, push_ = { current: null, granted: true }, server = { renew: 200, sent: [] };
 new Function("self", src)({
   addEventListener: (name, fn) => { on[name] = fn; },
   skipWaiting() {},
   location: { origin: "https://h" },
-  registration: { showNotification: async (title, opts) => { shown.push({ title, ...opts }); } },
+  registration: { showNotification: async (title, opts) => { shown.push({ title, ...opts }); }, pushManager: {
+    getSubscription: async () => push_.current,
+    subscribe: async o => {
+      if (!push_.granted) throw new Error("NotAllowedError");
+      assert.deepStrictEqual([...o.applicationServerKey], [1, 2, 3]);
+      return sub("abone");
+    } } },
+  caches: { open: async () => ({ match: async k => cache[k] && { json: async () => cache[k] }, put: async (k, r) => { cache[k] = await r.json(); } }) },
+  fetch: async (url, opt) => {
+    if (url === "/api/push/key") return { ok: true, status: 200, json: async () => ({ publicKey: "AQID" }) };
+    server.sent.push([url, JSON.parse(opt.body)]);
+    const status = url === "/api/push/renew" ? server.renew : 200;
+    return { ok: status === 200, status, json: async () => ({}) };
+  },
   clients: { claim() {}, matchAll: async () => [], openWindow: async url => { opened.push(url); } },
 });
+const sub = endpoint => ({ endpoint, toJSON: () => ({ endpoint }) });
+async function change(event, { saved, current = null, renew = 200, granted = true } = {}) {
+  delete cache["/push-abonelik"];
+  if (saved) cache["/push-abonelik"] = saved;
+  Object.assign(push_, { current, granted }); Object.assign(server, { renew, sent: [] });
+  let done;
+  on.pushsubscriptionchange({ ...event, waitUntil: p => { done = p; } });
+  await done;
+  return server.sent;
+}
 async function push(payload) {
   let done;
   on.push({ data: { json: () => JSON.parse(payload), text: () => payload }, waitUntil: p => { done = p; } });
@@ -36,5 +62,27 @@ async function push(payload) {
   on.notificationclick({ notification: { close() {}, data: { url } }, waitUntil: p => { done = p; } });
   await done;
   assert.deepStrictEqual(opened, ["https://h" + url]);
+  // Abonelik yenilenmesi: tarayıcı iki aboneliği de verdi
+  const R = "/api/push/renew", S = "/api/push/subscribe";
+  const renewed = (old_endpoint, endpoint) => [R, { old_endpoint, subscription: { endpoint } }];
+  const prefs = { endpoint: "kayitli", min_level: 2, notify_trending: true };
+  assert.deepStrictEqual(await change({ oldSubscription: sub("eski"), newSubscription: sub("yeni") }, { saved: prefs }), [renewed("eski", "yeni")]);
+  assert.deepStrictEqual(cache["/push-abonelik"], { ...prefs, endpoint: "yeni" });
+  // Yeni abonelik verilmedi: varsa tarayıcıdaki kullanılır, yoksa sunucunun anahtarıyla abone olunur
+  assert.deepStrictEqual(await change({ oldSubscription: sub("eski") }, { current: sub("var") }), [renewed("eski", "var")]);
+  assert.deepStrictEqual(await change({ oldSubscription: sub("eski"), newSubscription: null }), [renewed("eski", "abone")]);
+  // Eski abonelik verilmedi: sayfanın sakladığı adres kullanılır
+  assert.deepStrictEqual(await change({ newSubscription: sub("yeni") }, { saved: prefs }), [renewed("kayitli", "yeni")]);
+  assert.deepStrictEqual(await change({}, { saved: prefs }), [renewed("kayitli", "abone")]);
+  // Sunucu eskisini tanımıyorsa saklanan tercihle kaydedilir
+  assert.deepStrictEqual(await change({ oldSubscription: sub("eski"), newSubscription: sub("yeni") }, { saved: prefs, renew: 404 }),
+    [renewed("eski", "yeni"), [S, { subscription: { endpoint: "yeni" }, min_level: 2, notify_trending: true }]]);
+  // Tercih bilinmiyorsa uydurulmaz: sonraki sayfa açılışı kaydeder
+  assert.deepStrictEqual(await change({ newSubscription: sub("yeni") }), []);
+  assert.deepStrictEqual(await change({ oldSubscription: sub("eski"), newSubscription: sub("yeni") }, { renew: 404 }), [renewed("eski", "yeni")]);
+  // Sunucu hatasında ya da izin geri alınmışsa saklanan bilgi değişmez, hata dışarı sızmaz
+  assert.deepStrictEqual(await change({ oldSubscription: sub("eski"), newSubscription: sub("yeni") }, { saved: prefs, renew: 500 }), [renewed("eski", "yeni")]);
+  assert.deepStrictEqual(cache["/push-abonelik"], prefs);
+  assert.deepStrictEqual(await change({ oldSubscription: sub("eski") }, { granted: false }), []);
   console.log("JS service worker testleri geçti");
 })().catch(e => { console.error(e); process.exit(1); });

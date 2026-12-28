@@ -2,6 +2,8 @@
 import asyncio
 import base64
 import json
+from http.client import HTTPMessage
+from types import SimpleNamespace
 
 import pytest
 import requests
@@ -33,7 +35,8 @@ def _sub(endpoint=OK, p256dh=K, auth=AU):
     "https://evil.example%5c.push.apple.com/x", "https://evil.example?.push.apple.com/x",
     " https://web.push.apple.com/x", "https://web.push.apple.com/x\n", "https://web.push.apple.com/\x7f",
     "https://web.push.apple.com/\ud800", "https://web.push.apple.com/\u00a0x", "https://ⅇvil.push.apple.com/x",
-    "https://[::1].push.apple.com/x", "https://[::1", "", None, [OK]])
+    "https://[::1].push.apple.com/x", "https://[::1", "", None, [OK],
+    "https://.push.apple.com/", "https://a..push.apple.com/", "https://..notify.windows.com/x"])
 def test_bad_endpoints_rejected(url):
     assert not notifier.allowed_endpoint(url)
 
@@ -138,6 +141,24 @@ def test_push_url_reaches_service_unchanged(push_service):
     assert fake.calls == [url]
 
 
+def test_push_session_keeps_no_cookies(push_service):
+    """Bir push servisinin çerezi sonraki gönderimlere eklenmez (aboneleri birbirine bağlardı)."""
+    fake, sent = push_service(201), []
+    plain = fake.send
+
+    def send(request, **kw):
+        sent.append(request.headers.get("Cookie"))
+        r = plain(request, **kw)
+        msg = HTTPMessage()
+        msg["Set-Cookie"] = "iz=1; Path=/"
+        r.raw = SimpleNamespace(_original_response=SimpleNamespace(msg=msg))
+        return r
+    fake.send = send
+    for _ in range(2):
+        assert notifier._push({"endpoint": OK, "p256dh": _real_key(), "auth": AU}, {"title": "t"}) == (True, None)
+    assert sent == [None, None] and len(notifier._PUSH_SESSION.cookies) == 0
+
+
 def test_dispatch_survives_invalid_stored_rows(push_service):
     fake = push_service(201)
     conn = db.connect()
@@ -236,7 +257,7 @@ def test_body_limit_only_under_api(mod):
     assert TestClient(mod.app).request("GET", "/", content=BIG).status_code == 200
 
 
-def _asgi(app, chunks, headers=(), path="/api/x"):
+def _asgi(app, chunks, headers=(), path="/api/x", method="POST"):
     """Uygulamayı doğrudan ASGI ile çalıştırır: (gönderilen mesajlar, okunan parça sayısı)."""
     out, read = [], [0]
 
@@ -248,7 +269,7 @@ def _asgi(app, chunks, headers=(), path="/api/x"):
     async def send(m):
         out.append(m)
     scope = {"type": "http", "asgi": {"version": "3.0", "spec_version": "2.3"}, "http_version": "1.1",
-             "method": "POST", "path": path, "raw_path": path.encode(), "root_path": "", "scheme": "http",
+             "method": method, "path": path, "raw_path": path.encode(), "root_path": "", "scheme": "http",
              "query_string": b"", "headers": list(headers), "client": ("127.0.0.1", 1), "server": ("localhost", 80)}
     asyncio.run(app(scope, receive, send))
     return out, read[0]
@@ -265,6 +286,12 @@ def test_misleading_content_length_is_still_counted(mod):
     for value in (b"5", b"abc", b"-1"):
         out, _ = _asgi(mod.app, [b"x" * 4096] * 6, [(b"content-length", value)], "/api/push/subscribe")
         assert out[0]["status"] == 413, value
+
+
+def test_oversized_chunked_body_unread_by_route_is_ignored(mod):
+    """Gövdeyi okumayan uç normal yanıtını verir: sınır yalnızca gerçekten okunan baytları sayar."""
+    out, _ = _asgi(mod.app, [b"x" * 4096] * 100, path="/api/config", method="GET")
+    assert out[0]["status"] == 200 and "public" in json.loads(b"".join(m.get("body", b"") for m in out[1:]))
 
 
 def test_body_limit_does_not_break_started_response(mod):
