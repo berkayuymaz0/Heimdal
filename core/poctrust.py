@@ -24,8 +24,9 @@ _REPO_RE = re.compile(r"^https?://(?:www\.)?github\.com/([A-Za-z0-9_.-]+)/([A-Za
 _NON_REPO_PATH = re.compile(r"^https?://(?:www\.)?github\.com/[^/]+/[^/]+/(?:security|issues|pull|commit|commits|compare|releases"
                             r"|discussions|wiki|actions|blob)(?:[/?#]|$)", re.I)
 # Zamanla kendiliğinden geçen işaretler: yalnızca bunlara dayanan şüphe, depo tam okunamıyor diye sürdürülmez
+# (gerekçenin tamamı eşleşir: "Depo 3 günden yeni/install.sh: …" bir dosya yoludur)
 YOUNG_OWNER, YOUNG_REPO = "Sahip hesabı çok yeni", "Depo 3 günden yeni"
-TEMPORARY_REASONS = (YOUNG_OWNER, YOUNG_REPO)
+_TEMPORARY = re.compile(rf"{YOUNG_OWNER} \(-?\d+ gün\)|{YOUNG_REPO} ve hiç yıldızı yok")
 POC_NAME = re.compile(r"cve|poc|exploit|vuln|rce|lpe", re.I)
 NAMED_POC = re.compile(r"cve|exploit|poc", re.I)
 BUILD_WRAPPERS = ("gradle-wrapper.jar", "maven-wrapper.jar")
@@ -60,10 +61,21 @@ _NUMBER_OPTION = re.compile(r"\s--(?:retry|connect-timeout|max-time)\s+\d{1,5}(?
 _OTHER_FETCH = re.compile(
     r"://|(?<!command -v )(?<!which )\b(?:curl|wget|fetch|aria2c|ncat|nc|iwr|irm|invoke-webrequest)\s++(?!&&|\|\||;)"
     r"|[\w-]\.[a-z]{2,63}(?:/|:\d)|(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?![\d.])", re.I | re.A)
-# Paket kurma komutu: buradaki curl/wget paket adıdır, çalışmaz. Nokta, '/' ya da ':' içeren argüman (adres) eşleşmez
+# xargs, girdisindeki adresi argümansız görünen indirme komutuna (ya da çıkarılan bilinen komuta, \0) ekler. Tırnaklı ya da
+# kaçışlı ayraç (-d ';') komutu bitirmez; tarama sonraki xargs'ta durur, onu kendi eşleşmesi okur
+_XARGS_FETCH = re.compile(
+    r"\bg?xargs\s(?:(?!g?xargs\s)(?:[^;&|]|(?<=['\"\\])[;&|]))*?(?:\0|\b(?:curl|wget|fetch|aria2c|ncat|nc|iwr|irm|invoke-webrequest)\b)",
+    re.I | re.A)
+# Paket kurma komutu: buradaki curl/wget paket adıdır, çalışmaz. Yalnızca komut yerinde sayılır (satır başı ya da ayraçtan
+# sonra): "curl apt install 3232235777" indirme komutudur. Nokta, '/' ya da ':' içeren argüman (adres) eşleşmez
 _PACKAGE_INSTALL = re.compile(
-    r"\b(?:apt-get|apt|yum|dnf|apk|zypper|brew)(?:[ \t]{1,5}-[\w-]{1,40}+){0,5}+[ \t]{1,5}(?:install|add)"
+    r"(^|&&|\|\||[;|])[ \t]*+(?:RUN[ \t]++)?+(?:sudo[ \t]++)?+(?:apt-get|apt|yum|dnf|apk|zypper|brew)(?:[ \t]{1,5}-[\w-]{1,40}+){0,5}+[ \t]{1,5}(?:install|add)"
     r"(?:[ \t]{1,5}[\w+-]{1,40}+){1,30}+[ \t]{0,5}(?=&&|\|\||;|$)", re.A)
+
+
+def is_temporary(reason: str) -> bool:
+    """Gerekçe yalnızca hesabın ya da deponun yeniliği mi?"""
+    return _TEMPORARY.fullmatch(reason) is not None
 
 
 def parse_repo_url(url: str) -> tuple[str, str] | None:
@@ -156,7 +168,7 @@ def _pipes_unknown_to_shell(text: str) -> bool:
     text = text.replace("\0", " ")
     if not all(_known_installer(m.group()) for m in PIPE_SHELL.finditer(text)):
         return True
-    return any("\0" in line and _OTHER_FETCH.search(_PACKAGE_INSTALL.sub(" ", line))
+    return any("\0" in line and (_XARGS_FETCH.search(line) or _OTHER_FETCH.search(_PACKAGE_INSTALL.sub(r"\1 ", line)))
                for line in PIPE_SHELL.sub("\0", text).split("\n"))
 
 

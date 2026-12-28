@@ -244,7 +244,9 @@ YOUNG = [f"{poctrust.YOUNG_OWNER} (5 gün)", f"{poctrust.YOUNG_REPO} ve hiç yı
 
 @pytest.mark.parametrize("api", [{"files": ("README.md", BIG)}, {"raw": lambda url: _response(404)}])
 @pytest.mark.parametrize("extra,verdict", [([], "belirsiz"), (["README/kodda CVE-2026-1000 geçmiyor"], "supheli"),
-                                           (["Deponun tamamı okunamadı, önceki şüpheli kararı korunuyor"], "belirsiz")])
+                                           (["Deponun tamamı okunamadı, önceki şüpheli kararı korunuyor"], "belirsiz"),
+                                           (["Depo 3 günden yeni/install.sh: kodlanmış PowerShell komutu (-enc)"], "supheli"),
+                                           (["Sahip hesabı çok yeni (5 gün): veri sızdırma göstergesi (transfer.sh/)"], "supheli")])
 def test_age_only_suspicion_does_not_outlive_the_age(dbx, monkeypatch, api, extra, verdict):  # noqa: F811
     """Yalnızca yeni hesap ve yeni depo yüzünden şüpheli bulunan depo eskiyince, büyük dosyası var diye şüpheli kalmaz."""
     _suspicious(dbx)
@@ -259,7 +261,7 @@ def test_age_reasons_come_from_the_shared_constants():
     now = datetime(2026, 12, 28, tzinfo=timezone.utc)
     new = {"created_at": "2026-12-27T00:00:00Z"}
     reasons = poctrust.analyze({"name": CVE, **new}, new, [], {}, CVE, now)[2]
-    assert len(reasons) == 2 and all(r.startswith(poctrust.TEMPORARY_REASONS) for r in reasons)
+    assert len(reasons) == 2 and all(map(poctrust.is_temporary, reasons))
 
 
 def test_unexpected_analysis_error_is_that_repos_error(dbx, monkeypatch):  # noqa: F811

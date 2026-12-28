@@ -202,7 +202,7 @@ class PocTrustCollector(Collector):
             return res
         note = "Deponun tamamı okunamadı, önceki şüpheli kararı korunuyor"
         reasons = [r for r in json.loads(old["reasons"] or "[]") if r != note]
-        if reasons and all(r.startswith(poctrust.TEMPORARY_REASONS) for r in reasons):
+        if reasons and all(map(poctrust.is_temporary, reasons)):
             return res
         if old["analyzed_at"] and res.get("partial"):
             return {**res, "verdict": poctrust.SUPHELI, "score": old["score"] or 0, "reasons": [note] + reasons}
