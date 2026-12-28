@@ -54,7 +54,7 @@ def _quote(detail: str | None) -> str:
 
 
 def group_of(source: str, detail: str | None, vendor: str | None = None) -> str:
-    if source == "circl":
+    if source in ("circl", "circl_kev"):
         m = _CIRCL_CATALOG.search(detail or "")
         name = (m.group(1).strip() if m else "CIRCL")
         return _CIRCL_NAMES.get(name.lower(), name)
@@ -92,6 +92,17 @@ def groups(rows, vendor: str | None = None) -> list[str]:
         found.discard("ENISA")
     independent = found - AGGREGATORS
     return sorted(independent or found)
+
+
+def source_count(rows) -> int:
+    """(source, detail) çiftlerindeki farklı kaynak sayısı. CIRCL'in aktardığı KEV kaydı, kurumun kendisi (ENISA için
+    CISA da) zaten sayılıyorsa ayrı bir kaynak değildir."""
+    copies = {group_of(s, d) for s, d in rows if s == "circl_kev"}
+    own = {(s, group_of(s, d)) for s, d in rows if s != "circl_kev"}
+    known = {g for _, g in own}
+    if "CISA" in known:
+        known.add("ENISA")
+    return len({s for s, _ in own}) + bool(copies - known)
 
 
 def cve_groups(conn, cve: str) -> list[str]:

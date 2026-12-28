@@ -1,4 +1,5 @@
 from .circl import CirclCollector
+from .circl_kev import CirclKevCollector
 from .cvelist import CveListCollector
 from .cvemon import CvemonCollector
 from .epss import EpssCollector
@@ -27,7 +28,7 @@ from .zeroday_itw import ZeroDayItwCollector
 
 # Sıra önemli: önce evidence kaynakları, sonra zenginleştirme (yama durumu güncel seviyeye göre seçer), en son EPSS
 ALL = [
-    KevCollector(), EuvdCollector(), MsrcCollector(), VulnCheckKevCollector(),
+    KevCollector(), EuvdCollector(), MsrcCollector(), VulnCheckKevCollector(), CirclKevCollector(),
     FortinetCollector(), CiscoCollector(), PaloAltoCollector(), IvantiCollector(),
     AppleCollector(), ChromeCollector(), AndroidCollector(),
     ZeroDayItwCollector(), CertCcCollector(), JpcertCollector(), CertFrCollector(), CisaIcsCollector(),

@@ -1,7 +1,7 @@
 const SRC = { cisa_kev: "CISA KEV", cisa_ssvc: "CISA SSVC", euvd: "ENISA EUVD", msrc: "Microsoft MSRC", vulncheck_kev: "VulnCheck KEV",
   fortinet: "Fortinet PSIRT", cisco: "Cisco PSIRT", paloalto: "Palo Alto", zeroday_itw: "Project Zero 0-day ITW", certcc: "CERT/CC",
   jpcert: "JPCERT/CC", metasploit: "Metasploit", nuclei: "Nuclei", exploitdb: "Exploit-DB", poc_github: "PoC-in-GitHub",
-  thehackernews: "The Hacker News", bleepingcomputer: "BleepingComputer", circl: "CIRCL", shadowserver: "Shadowserver", cvemon: "Intruder cvemon", ycombinator: "Hacker News (YC)",
+  thehackernews: "The Hacker News", bleepingcomputer: "BleepingComputer", circl: "CIRCL", circl_kev: "CIRCL KEV katalogları", shadowserver: "Shadowserver", cvemon: "Intruder cvemon", ycombinator: "Hacker News (YC)",
   ivanti: "Ivanti PSIRT", apple: "Apple", chrome: "Google Chrome", android: "Android bülteni", certfr: "CERT-FR",
   cisa_ics: "CISA ICS", trickest: "Trickest", cna_exploits: "CNA beyanı", securityweek: "SecurityWeek",
   therecord: "The Record", helpnetsecurity: "Help Net Security", rapid7: "Rapid7 Labs", cvelist: "CVE Program", vulnrichment: "CISA Vulnrichment" };

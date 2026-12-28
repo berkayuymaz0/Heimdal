@@ -1,12 +1,12 @@
 const SRC = { cisa_kev: "KEV", cisa_ssvc: "SSVC", metasploit: "MSF", nuclei: "Nuclei", exploitdb: "EDB", poc_github: "PoC-GH",
   euvd: "EUVD", msrc: "MSRC", vulncheck_kev: "VC-KEV", fortinet: "Fortinet", cisco: "Cisco", paloalto: "PAN",
-  thehackernews: "THN", bleepingcomputer: "Bleeping", circl: "CIRCL", shadowserver: "Shadowserver", cvemon: "cvemon", ycombinator: "HN",
+  thehackernews: "THN", bleepingcomputer: "Bleeping", circl: "CIRCL", circl_kev: "CIRCL-KEV", shadowserver: "Shadowserver", cvemon: "cvemon", ycombinator: "HN",
   zeroday_itw: "P0-ITW", certcc: "CERT/CC", jpcert: "JPCERT", ivanti: "Ivanti", apple: "Apple", chrome: "Chrome",
   android: "Android", certfr: "CERT-FR", cisa_ics: "CISA ICS", trickest: "Trickest", cna_exploits: "CNA",
   securityweek: "SecWeek", therecord: "Record", helpnetsecurity: "HelpNet", rapid7: "Rapid7" };
 const KIND = { cisa_kev: "active", cisa_ssvc: "active", euvd: "active", msrc: "active", vulncheck_kev: "active",
   fortinet: "active", cisco: "active", paloalto: "active", metasploit: "weaponized", nuclei: "weaponized",
-  exploitdb: "poc", poc_github: "poc", thehackernews: "low", bleepingcomputer: "low", circl: "poc", shadowserver: "active",
+  exploitdb: "poc", poc_github: "poc", thehackernews: "low", bleepingcomputer: "low", circl: "poc", circl_kev: "active", shadowserver: "active",
   zeroday_itw: "active", certcc: "active", jpcert: "active", ivanti: "active", apple: "active", chrome: "active",
   android: "active", certfr: "active", cisa_ics: "active", trickest: "poc", cna_exploits: "active",
   securityweek: "low", therecord: "low", helpnetsecurity: "low", rapid7: "active" };
@@ -213,7 +213,7 @@ const SRC_TIER = [
   ["certfr", "certcc", "jpcert", "cisa_ics"],
   ["shadowserver"],
   ["metasploit", "nuclei", "exploitdb", "poc_github", "trickest"],
-  ["vulncheck_kev", "circl", "zeroday_itw"],
+  ["vulncheck_kev", "circl_kev", "circl", "zeroday_itw"],
 ];
 const srcRank = s => { const i = SRC_TIER.findIndex(t => t.includes(s)); return i < 0 ? SRC_TIER.length : i; };
 // Tarih farkı (gün): b - a; 'YYYY-MM-DD' veya ISO

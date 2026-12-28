@@ -5,7 +5,7 @@ bir *kanıt seviyesi* (E-level) ve bu seviyeyi doğuran kanıtlar tutulur.
 
 | Seviye | Anlamı | Kaynaklar |
 |---|---|---|
-| E3 | Aktif sömürü (in-the-wild) | CISA KEV, ENISA EUVD exploited, MSRC `Exploited:Yes`, Fortinet/Cisco/Palo Alto/Ivanti PSIRT resmi ifadeleri, Rapid7'nin kendi sömürü gözlemi (MDR/IR), Apple / Chrome / Android bülten notları, CVE kaydındaki CNA exploit beyanı (ör. Juniper), Google Project Zero 0-day ITW listesi, CERT/CC, JPCERT/CC, CERT-FR ve CISA ICS duyuruları, CISA SSVC `active`, Shadowserver honeypot ve CIRCL/CISA/ENISA KEV katalogları (CIRCL Vulnerability-Lookup üzerinden), VulnCheck KEV* |
+| E3 | Aktif sömürü (in-the-wild) | CISA KEV, ENISA EUVD exploited, MSRC `Exploited:Yes`, Fortinet/Cisco/Palo Alto/Ivanti PSIRT resmi ifadeleri, Rapid7'nin kendi sömürü gözlemi (MDR/IR), Apple / Chrome / Android bülten notları, CVE kaydındaki CNA exploit beyanı (ör. Juniper), Google Project Zero 0-day ITW listesi, CERT/CC, JPCERT/CC, CERT-FR ve CISA ICS duyuruları, CISA SSVC `active`, Shadowserver honeypot ve CIRCL/CISA/ENISA/Shadowserver KEV katalogları (CIRCL Vulnerability-Lookup üzerinden), VulnCheck KEV* |
 | E2 | Silahlanmış exploit | Metasploit (exploit/auxiliary; `auxiliary/dos` hariç), Nuclei (toplu tarama şablonu; çoğu yalnızca tespit eder ama internet çapında hedef bulmayı sağlar) |
 | E1 | Public PoC | PoC-in-GitHub, Trickest (adında CVE geçen GitHub depoları), Exploit-DB (tümü; "doğrulanmış" yalnızca OffSec'in bir kez test ettiğini gösterir, açıklamada belirtilir), SSVC `poc`, vendor "PoC mevcut" ifadeleri, Metasploit `auxiliary/dos` modülleri (yalnızca hizmet engeller), CIRCL PoC bildirimleri (GitHub depo/advisory, Exploit-DB, Packet Storm), VulnCheck XDB* |
 | E0 | Kanıt yok | — |
@@ -13,7 +13,7 @@ bir *kanıt seviyesi* (E-level) ve bu seviyeyi doğuran kanıtlar tutulur.
 \* `VULNCHECK_API_TOKEN` ile açılır (ücretsiz community hesabı).
 
 **Düşük güvenli** kanıtlar detayda gösterilir ama seviyeyi yükseltmez: The Hacker News, BleepingComputer ve SecurityWeek
-haber çıkarımları (belirsiz cümleler — "reportedly", "could be", "according to" — iddia sayılmaz), Rapid7'nin başkasından aktardığı sömürü/PoC bilgisi, CIRCL'deki ticari/topluluk KEV katalogları (Previdian, SiberKapan), Telegram/blog sömürü
+haber çıkarımları (belirsiz cümleler — "reportedly", "could be", "according to" — iddia sayılmaz), Rapid7'nin başkasından aktardığı sömürü/PoC bilgisi, CIRCL'deki ticari/topluluk KEV katalogları (Previdian, SiberKapan) ve doğrulanmamış ("suspected") katalog kayıtları, Telegram/blog sömürü
 bildirimleri ve **şüpheli veya kaldırılmış PoC depoları**. EPSS, CVSS, SSVC Automatable ve ransomware bilgisi
 yalnızca sıralama/bağlam içindir.
 
@@ -35,7 +35,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 ```
 
 Sunucu açılır açılmaz tarama motoru başlar ve **5 dakikada bir** tarar (`HEIMDAL_SCAN_INTERVAL`, saniye).
-Her kaynak kendi en kısa periyoduna uyar (EUVD/MSRC 30 dk; EPSS, VulnCheck, CERT'ler, vendor blogları, Rapid7, ZDI ve Linux yama durumu 60 dk;
+Her kaynak kendi en kısa periyoduna uyar (EUVD/MSRC 30 dk; EPSS, VulnCheck, CIRCL KEV katalogları, CERT'ler, vendor blogları, Rapid7, ZDI ve Linux yama durumu 60 dk;
 NVD 2 sa; Apple 3 sa; Android 6 sa; Trickest 12 sa; diğerleri 5 dk).
 Haber kaynakları (The Hacker News, BleepingComputer, SecurityWeek) yalnızca düşük güvenli kanıt üretir. BleepingComputer ve SecurityWeek
 özetlerinde CVE vermez: başlığı sömürü, 0-day veya KEV'den söz eden yazının sayfası okunur (yalnızca sitenin kendi alan adından). Site sayfayı
@@ -93,8 +93,13 @@ Arayüzden girilen değer aynı adlı ortam değişkeninin önüne geçer.
   geçer. Çoğu kaynakta bu, turun tamamıdır; uzun işlerini parça parça kaydedenlerde (CIRCL, CVE Program, NVD, EPSS, CISA Vulnrichment,
   PoC güven analizi) önceki parçalar kalır.
 - Tam liste kaynaklarında bir turda kayıtların %20'sinden (en az 50) fazlası kaybolursa silme atlanır ve kaynak
-  "uyarı" durumuna geçer; yarım gelen bir dosya seviyeleri düşürüp sahte bildirim üretemez. EUVD ve VulnCheck
-  sayfalaması eksik kalırsa tur hata sayılır.
+  "uyarı" durumuna geçer; yarım gelen bir dosya seviyeleri düşürüp sahte bildirim üretemez. EUVD, VulnCheck ve
+  CIRCL KEV sayfalaması eksik kalırsa tur hata sayılır.
+- **CIRCL KEV katalogları** (`circl_kev`, saatte bir): CISA, ENISA, Shadowserver, CIRCL, Previdian ve SiberKapan kataloglarının
+  tam listesi okunur; geri çekilen kayıt silinir, kurumun adı kaydın kendisinden gelir, bir katalog kaydını çekince diğerininki
+  kalır. Liste okunurken değişirse (sayı farkı, iki kez gelen kayıt) baştan, en çok üç kez okunur; yine tutmazsa, yanıtın biçimi
+  değişmişse ya da yüksek güvenli CVE'lerin %20'si (en az 50) birden kaybolacaksa tur hata sayılır ve hiçbir şey değişmez.
+  Eski sürümün `circl` adıyla yazdığı KEV kanıtları ilk eksiksiz turda, aynı işlemde silinir; o tura kadar geçerlidir.
 - Olayın "gönderildi" işareti ve Telegram mesajı aynı veritabanı işleminde yazılır, gönderim ondan sonra başlar: süreç
   arada ölürse Telegram mesajı kuyrukta kalır ve sonraki turda gider. Süreç tam gönderim ile kayıt arasında ölürse ya da
   Telegram'ın cevabı yolda kaybolursa o tek mesaj ikinci kez gidebilir.
@@ -362,7 +367,7 @@ Aynı nedenle gönderimde yönlendirme izlenmez (başarısız sayılır); anahta
 
 1. ✅ MVP: KEV, SSVC, Metasploit, Nuclei, Exploit-DB, PoC-in-GitHub, EPSS, cvelistV5
 2. ✅ Web Push, 5 dk otomatik tarama, manuel tarama; EUVD, MSRC, Fortinet, Cisco, Palo Alto, THN, BleepingComputer, VulnCheck KEV
-3. ✅ CIRCL sightings (Shadowserver honeypot, KEV katalogları, gündem), PoC güven analizi
+3. ✅ CIRCL sightings (Shadowserver honeypot, gündem) ve KEV katalogları, PoC güven analizi
 4. ✅ Project Zero 0-day ITW, CERT/CC, JPCERT; KEV yama son tarihi, exploit hızı, istatistik sayfası, günlük yedek, hız sınırı
 5. (Ertelendi) Envanter + eşleştirme, SSVC karar ağacı, Nuclei ile aktif doğrulama
 

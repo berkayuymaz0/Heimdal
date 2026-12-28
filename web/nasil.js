@@ -9,7 +9,7 @@ const LEVEL_TXT = { 3: "Aktif sömürü", 2: "Silahlanmış exploit", 1: "Public
 const SRC = { cisa_kev: "CISA KEV", cisa_ssvc: "CISA SSVC", metasploit: "Metasploit", nuclei: "Nuclei", exploitdb: "Exploit-DB",
   poc_github: "GitHub PoC", euvd: "ENISA EUVD", msrc: "Microsoft MSRC", vulncheck_kev: "VulnCheck", fortinet: "Fortinet",
   cisco: "Cisco", paloalto: "Palo Alto", thehackernews: "The Hacker News", bleepingcomputer: "BleepingComputer",
-  circl: "CIRCL", cvemon: "Intruder cvemon", ycombinator: "Hacker News (YC)", shadowserver: "Shadowserver", zeroday_itw: "Project Zero 0-day ITW", certcc: "CERT/CC", jpcert: "JPCERT/CC",
+  circl: "CIRCL", circl_kev: "CIRCL KEV katalogları", cvemon: "Intruder cvemon", ycombinator: "Hacker News (YC)", shadowserver: "Shadowserver", zeroday_itw: "Project Zero 0-day ITW", certcc: "CERT/CC", jpcert: "JPCERT/CC",
   ivanti: "Ivanti", apple: "Apple", chrome: "Google Chrome", android: "Android", certfr: "CERT-FR", cisa_ics: "CISA ICS",
   trickest: "Trickest", cna_exploits: "CNA beyanı", securityweek: "SecurityWeek", therecord: "The Record",
   helpnetsecurity: "Help Net Security", nvd: "NVD", rapid7: "Rapid7 Labs", zdi: "Zero Day Initiative",
@@ -43,7 +43,8 @@ const ROLE = {
   poc_github: [B("poc", "PoC"), "yüksek*", "GitHub PoC depoları (*şüpheli depolar düşük)"],
   thehackernews: [B("active", "aktif") + B("poc", "PoC"), "düşük", "Haber metninden sınıflandırma"],
   bleepingcomputer: [B("active", "aktif") + B("poc", "PoC"), "düşük", "Haber metninden sınıflandırma; özetinde CVE yoksa ve başlığı sömürüden söz ediyorsa yazının sayfası okunur"],
-  circl: [B("active", "aktif") + B("poc", "PoC") + B("trend", "gündem"), "karışık", "KEV katalogları yüksek; topluluk bildirimleri düşük; Shadowserver honeypot yüksek"],
+  circl: [B("active", "aktif") + B("poc", "PoC") + B("trend", "gündem"), "karışık", "Shadowserver honeypot yüksek; topluluk bildirimleri düşük"],
+  circl_kev: [B("active", "aktif sömürü"), "karışık", "CIRCL'in aktardığı KEV kataloglarının tam listesi: CISA, ENISA, Shadowserver ve CIRCL yüksek; Previdian, SiberKapan ve şüpheli kayıtlar düşük"],
   ycombinator: [B("trend", "gündem"), "–", "Hacker News'te CVE geçen hikâye ve yorumlar (Algolia API); bahsetme sayısına ve gündem tespitine katılır, seviyeyi etkilemez"],
   cvemon: [B("trend", "gündem"), "–", "Intruder'ın sosyal medya (X dahil) gündem listesi: saatlik ilk 10 ve hype puanı; seviyeyi etkilemez"],
   poc_trust: [B("info", "güven analizi"), "–", "Şüpheli PoC kanıtlarını düşük güvene indirir"],
@@ -112,7 +113,8 @@ async function inspect(cve) {
   const sus = (v.poc_repos || []).filter(r => r.verdict === "supheli" || r.verdict === "kaldirilmis");
   const lowReasons = [...new Set(low.map(e =>
     ["thehackernews", "bleepingcomputer"].includes(e.source) ? "haber kaynağı (ikinci el)"
-    : e.source === "circl" ? "topluluk bildirimi veya toplayıcı katalog"
+    : e.source === "circl" ? "topluluk bildirimi"
+    : e.source === "circl_kev" ? "ticari/topluluk KEV kataloğu veya doğrulanmamış kayıt"
     : e.source === "poc_github" || e.kind === "poc" ? "şüpheli/kaldırılmış PoC deposu" : "düşük güvenli kaynak"))];
   const levelEvents = (v.events || []).filter(e => e.kind !== "trend");
   const stored = v.e_level;

@@ -73,12 +73,9 @@ def test_apply_verdict_lowers_only_matching_repo(tmp_path):
 
 @pytest.mark.parametrize("sighting,expected", [
     ({"type": "exploited", "source": "The Shadowserver (honeypot/exploited-vulnerabilities) - (2026-12-16)"}, None),
+    # KEV kataloğu kaydını circl_kev okur
     ({"type": "exploited", "source": "https://vulnerability.circl.lu/known-exploited-vulnerabilities-catalog/1",
-      "vulnerability_lookup_origin": "405284c2-e461-4670-8979-7fd2c9755a60"}, ("active", "high")),   # CISA
-    ({"type": "exploited", "source": "https://vulnerability.circl.lu/known-exploited-vulnerabilities-catalog/2",
-      "vulnerability_lookup_origin": "caeb2787-0d58-4236-9039-7c86c3e566f3"}, ("active", "low")),    # Previdian
-    ({"type": "exploited", "source": "https://vulnerability.circl.lu/known-exploited-vulnerabilities-catalog/3"},
-     ("active", "low")),                                                                               # bilinmeyen
+      "vulnerability_lookup_origin": "405284c2-e461-4670-8979-7fd2c9755a60"}, None),
     ({"type": "exploited", "source": "https://t.me/VulnerabilityNews/123"}, ("active", "low")),
     ({"type": "published-proof-of-concept", "source": "https://github.com/a/poc"}, ("poc", "high")),
     ({"type": "published-proof-of-concept", "source": "https://github.com/advisories/GHSA-1"}, ("poc", "low")),

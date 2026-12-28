@@ -92,7 +92,7 @@ def _merge_vendors(rows) -> list[dict]:
 # Başka kaynakların KEV kopyaları ayrıca elenmez: kopya, kaynağından önce tarihli olamaz. ENISA bazen KEV'den önce
 # listeler (EUVD'nin "exploited since" tarihi sonradan KEV gününe kayabilir; ilk görülen tarih saklanır).
 NOT_CISA = ("NOT (e.source IN ('cisa_kev', 'cisa_ssvc', 'cisa_ics')"
-            " OR (e.source = 'circl' AND e.detail LIKE 'KEV kataloğu: CISA %'))")
+            " OR (e.source IN ('circl', 'circl_kev') AND e.detail LIKE 'KEV kataloğu: CISA %'))")
 
 
 def kev_lead(conn, since_date: str) -> dict:

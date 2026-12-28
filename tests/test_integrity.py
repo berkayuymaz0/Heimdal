@@ -299,10 +299,8 @@ def _sighting(uuid, cve, ts="2026-12-20T00:00:00Z", source="x"):
     return {"uuid": uuid, "vulnerability": cve, "type": "exploited", "source": source, "creation_timestamp": ts}
 
 
-def _kev(uuid, cve):
-    return _sighting(uuid, cve, ts=db.now(),
-                     source="https://vulnerability.circl.lu/known-exploited-vulnerabilities-catalog/" + uuid) | {
-                         "vulnerability_lookup_origin": "405284c2-e461-4670-8979-7fd2c9755a60"}
+def _honeypot(uuid, cve):
+    return _sighting(uuid, cve, ts=db.now(), source="The Shadowserver (honeypot)")
 
 
 def test_circl_kill_between_pages_keeps_levels(dbx, monkeypatch):
@@ -310,7 +308,7 @@ def test_circl_kill_between_pages_keeps_levels(dbx, monkeypatch):
     col = CirclCollector()
 
     def pages(typ, date_from):
-        yield [_kev("k1", CVE), _sighting("s1", "CVE-2026-1001", ts=db.now(), source="The Shadowserver (honeypot)")]
+        yield [_honeypot("s1", CVE), _honeypot("s2", "CVE-2026-1001")]
         raise KeyboardInterrupt
     monkeypatch.setattr(col, "_pages", pages)
     with pytest.raises(KeyboardInterrupt):

@@ -1,7 +1,7 @@
 """CIRCL Vulnerability-Lookup sightings.
 
-- exploited: Shadowserver honeypot gözlemleri ve CIRCL KEV kataloğu -> E3 (yüksek güven),
-  Telegram/blog gibi diğer kaynaklar -> düşük güven.
+- exploited: Shadowserver honeypot gözlemleri -> E3 (yüksek güven), Telegram/blog gibi diğer kaynaklar -> düşük güven.
+  KEV kataloglarının kayıtları burada kanıt sayılmaz: tam listeyi collectors/circl_kev.py okur.
 - published-proof-of-concept: GitHub deposu / Exploit-DB / Packet Storm -> E1, diğerleri düşük güven.
 - seen: sosyal medya bahsetmeleri; kanıt değil, gündem (trend) sayacı.
 """
@@ -17,16 +17,8 @@ log = logging.getLogger("heimdal")
 API = "https://vulnerability.circl.lu/api/sighting/"
 TYPES = ("exploited", "published-proof-of-concept", "seen")
 SHADOWSERVER_URL = "https://dashboard.shadowserver.org/statistics/honeypot/vulnerability/"
-# CIRCL'in birleştirdiği KEV katalogları (vulnerability_lookup_origin). Kurumsal kataloglar yüksek güvenli;
-# ticari/topluluk katalogları (doğrulanamayan) düşük güvenli: gösterilir ama seviyeyi yükseltmez.
-KEV_CATALOGS = {
-    "1a89b78e-f703-45f3-bb86-59eb712668bd": ("CIRCL", "high"),
-    "405284c2-e461-4670-8979-7fd2c9755a60": ("CISA", "high"),
-    "cce329bf-df49-4c6e-a027-80be2e6483bd": ("ENISA", "high"),
-    "c8fb6bf1-f81f-4cb8-95b1-eadbb3b54ee8": ("Shadowserver", "high"),
-    "caeb2787-0d58-4236-9039-7c86c3e566f3": ("Previdian", "low"),
-    "fc16d4f5-594d-5807-9bf1-71af4407c589": ("SiberKapan", "low"),
-}
+# CIRCL'in KEV kataloğu kaydına verilen sighting: kanıtı, listeyi eksiksiz okuyan circl_kev yazar
+KEV_ENTRY = "known-exploited-vulnerabilities-catalog"
 POC_HOSTS = {"github.com", "gist.github.com", "www.exploit-db.com", "exploit-db.com",
              "packetstormsecurity.com", "packetstorm.news", "sploitus.com"}
 
@@ -56,9 +48,8 @@ def classify_sighting(s: dict) -> dict | None:
         return None
     host = parsed.netloc.lower()
     if typ == "exploited":
-        if "known-exploited-vulnerabilities-catalog" in src and host == "vulnerability.circl.lu":
-            name, conf = KEV_CATALOGS.get(s.get("vulnerability_lookup_origin") or "", ("bilinmeyen", "low"))
-            return {"kind": "active", "confidence": conf, "url": src, "detail": f"KEV kataloğu: {name} (CIRCL)"}
+        if KEV_ENTRY in src and host == "vulnerability.circl.lu":
+            return None
         return {"kind": "active", "confidence": "low", "url": src, "detail": f"Sömürü bildirimi: {host}"}
     if typ == "published-proof-of-concept":
         parts = [p for p in parsed.path.split("/") if p]

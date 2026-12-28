@@ -301,6 +301,7 @@ def reason_parts(conn, cve: str, level: int, trigger: str | None = None, at: str
     """Bu seviyeyi sağlayan yüksek güvenli kanıtlardan en yenisi (olayı tetikleyen kaynağınki öncelikli):
     {"label": kaynak adı, "detail": kanıt açıklaması, "more": aynı seviyeyi destekleyen diğer kaynak sayısı}."""
     from core.exploitability import KIND_LEVEL
+    from core.provenance import source_count
     kinds = [k for k, lvl in KIND_LEVEL.items() if lvl == level]
     if not kinds:
         return None
@@ -314,7 +315,8 @@ def reason_parts(conn, cve: str, level: int, trigger: str | None = None, at: str
     detail = " ".join((top["detail"] or "").split())
     if len(detail) > 160:
         detail = detail[:157] + "…"
-    return {"label": source_label(top["source"]), "detail": detail, "more": len({r["source"] for r in rows}) - 1}
+    return {"label": source_label(top["source"]), "detail": detail,
+            "more": source_count([(r["source"], r["detail"]) for r in rows]) - 1}
 
 
 def _take_events(conn, now: datetime | None) -> tuple[list[dict], int]:
