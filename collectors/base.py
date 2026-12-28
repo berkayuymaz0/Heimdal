@@ -103,12 +103,27 @@ class Collector:
             conn.commit()
             return {"source": self.name, "status": "ok", "unchanged": True}
         except Exception as e:  # ağ/parse hatası: durumu kaydet, diğer kaynaklar devam etsin
-            conn.rollback()
-            log.exception("%s başarısız", self.name)
-            db.set_source_state(conn, self.name, "error", message=str(e)[:500])
-            conn.commit()
-            return {"source": self.name, "status": "error", "error": str(e)}
+            return self._failed(conn, e)
 
+        try:
+            result = self._store(conn, records, first_run)
+            conn.commit()
+        except Exception as e:  # yazma hatası: yarım tur kalmasın, sonraki kaynağın commit'i onu kalıcılaştırmasın
+            return self._failed(conn, e)
+        log.info("%s: %d kayıt, %d yeni evidence, %d olay", self.name, result["records"], result["new"],
+                 result["events"])
+        return result
+
+    def _failed(self, conn, e: Exception) -> dict:
+        """Yazılanları geri alır, hatayı kaynak durumuna kaydeder. except bloğu içinden çağrılır."""
+        conn.rollback()
+        log.exception("%s başarısız", self.name)
+        db.set_source_state(conn, self.name, "error", message=str(e)[:500])
+        conn.commit()
+        return {"source": self.name, "status": "error", "error": str(e)}
+
+    def _store(self, conn, records, first_run) -> dict:
+        """Toplanan kayıtları yazar ve seviyeleri hesaplar; commit'i çağıran yapar."""
         touched: set[str] = set()
         keep: set[tuple[str, str]] = set()
         new = 0
@@ -145,6 +160,4 @@ class Collector:
         if not self._item_errors:
             http.save_validators(conn, self._pending)
         db.set_source_state(conn, self.name, status, count=len(records), message=f"{self.summary(new)}{note}")
-        conn.commit()
-        log.info("%s: %d kayıt, %d yeni evidence, %d olay", self.name, len(records), new, events)
         return {"source": self.name, "status": status, "records": len(records), "new": new, "events": events}

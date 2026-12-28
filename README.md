@@ -70,6 +70,7 @@ Arayüzden girilen değer aynı adlı ortam değişkeninin önüne geçer.
   dışarıdan bir uptime servisiyle de izlenebilir.
 - Tarama turu hata verirse motor durmaz; art arda hatalarda bekleme 5 → 10 → 20 → 30 dakikaya uzar.
   Bir tarama 90 dakikayı aşarsa süreç kapanır ve Railway yeniden başlatır (`restartPolicyType: ALWAYS`).
+- Bir kaynağın turu yazma sırasında hata verirse o turda yazdıkları geri alınır ve kaynak "hata" durumuna geçer.
 - Tam liste kaynaklarında bir turda kayıtların %20'sinden (en az 50) fazlası kaybolursa silme atlanır ve kaynak
   "uyarı" durumuna geçer; yarım gelen bir dosya seviyeleri düşürüp sahte bildirim üretemez. EUVD ve VulnCheck
   sayfalaması eksik kalırsa tur hata sayılır.
@@ -108,8 +109,9 @@ Railway'de: `railway ssh` ile `ls /data/backups` çalıştırıp yedeği seç. S
 (geri yükleme sunucu açılmadan önce çalışır), açıldıktan sonra komutu eski haline getir. Yedekler aynı volume'de durur;
 volume'ün kendisine karşı korunmak için ara sıra bir yedeği bilgisayarına indir.
 
-Günlük bakım (`core/maintenance.py`, yedekten sonra): `PRAGMA optimize`, WAL dosyasının kesilmesi, 60 günden eski yama-durumu
-işaretlerinin budanması; boş sayfalar dosyanın %15'ini aşarsa ve diskte yer varsa haftada en fazla bir `VACUUM`.
+Günlük bakım (`core/maintenance.py`, yedekten sonra): seviyesi kanıtıyla uyuşmayan CVE'lerin sessizce onarılması
+(açılışta, ilk turdan önce de yapılır; bildirim gitmez), `PRAGMA optimize`, WAL dosyasının kesilmesi,
+60 günden eski yama-durumu işaretlerinin budanması; boş sayfalar dosyanın %15'ini aşarsa ve diskte yer varsa haftada en fazla bir `VACUUM`.
 `/api/health` → `disk` veri klasörünün boş alanını ve veritabanı/WAL boyutunu gösterir; boş alan %10'un veya 1 GB'ın
 altına inerse uyarı verir (Telegram durum mesajında da görünür).
 

@@ -1,6 +1,7 @@
 """Veritabanı bakımı ve disk durumu.
 
 Günde bir (tarama turu bittikten sonra, yedekle aynı yerde çağrılır):
+  - seviyesi kanıtıyla uyuşmayan CVE'lerin sessizce onarılması,
   - PRAGMA optimize (sorgu planlayıcısının istatistikleri),
   - WAL dosyasının kesilmesi (uzun çalışan süreçte büyümesin),
   - bayat bakım anahtarlarının budanması (artık E2+ olmayan CVE'lerin eski yama-durumu işaretleri).
@@ -67,7 +68,8 @@ def run_if_due(conn, now: datetime | None = None) -> dict | None:
     # Exploit hızı ve ilk açıklama tarihleri: güven analizi (PoC şüpheli ilan edildi) ve CVE kaydı değişiklikleri gibi
     # her yolu tek tek izlemek yerine günde bir tümü yeniden hesaplanır (~1-2 sn)
     done["invalid_cves"] = db.purge_invalid_cves(conn)
-    from core.exploitability import refresh_speed
+    from core.exploitability import refresh_speed, repair_levels
+    done["repaired_levels"] = len(repair_levels(conn))
     refresh_speed(conn)
     _mark(conn, "maintenance:daily", now)
     conn.commit()

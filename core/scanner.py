@@ -98,6 +98,7 @@ class Scanner:
                         results.append(c.run(conn))
                     except Exception as e:  # bir kaynak tüm döngüyü durdurmasın
                         log.exception("%s beklenmeyen hata", c.name)
+                        self._record_failure(conn, c, e)
                         results.append({"source": c.name, "status": "error", "error": str(e)})
                 self.current = "bildirimler"
                 try:
@@ -116,6 +117,15 @@ class Scanner:
             self.generation += 1
             self._lock.release()
 
+    def _record_failure(self, conn, c, e: Exception) -> None:
+        """run()'ı ezen kaynağın yarım yazdıklarını geri alır ve hatayı kaynak durumuna kaydeder."""
+        try:
+            conn.rollback()
+            db.set_source_state(conn, c.name, "error", message=str(e)[:500])
+            conn.commit()
+        except Exception:  # durum yazılamasa da diğer kaynaklar çalışsın
+            log.exception("%s: hata durumu kaydedilemedi", c.name)
+
     def trigger(self) -> bool:
         """Manuel tarama ister; zaten çalışıyorsa False."""
         if self.running:
@@ -124,7 +134,24 @@ class Scanner:
         self._wake.set()
         return True
 
+    def _repair_levels(self) -> None:
+        """Açılışta bir kez: önceki süreç tur ortasında kesildiyse seviyeler kanıtla eşitlenir."""
+        from core import exploitability
+        try:
+            conn = db.connect()
+            try:
+                exploitability.repair_levels(conn)
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+            finally:
+                conn.close()
+        except Exception:  # onarılamasa da tarama başlasın; günlük bakım yeniden dener
+            log.exception("açılışta seviye onarımı yapılamadı")
+
     def loop(self):
+        self._repair_levels()
         while not self._stop.is_set():
             force, self._force = self._force, False
             try:
