@@ -192,16 +192,21 @@ class PocTrustCollector(Collector):
     def _keep_suspicion(self, conn, root: str, res: dict) -> dict:
         """Tamamı okunamayan depo önceki şüpheli kararından aklanamaz: zararlı kod okunmayan kısma taşınmış olabilir.
         Boyut sınırı kalıcı olduğundan karar yeni tarihle yeniden kaydedilir (6 saatte bir denenmez); eksik dosya geçici
-        olabilir, hata sayılıp yeniden denenir. Onarımın sıraya aldığı depoyu (analyzed_at boş) boyut sınırı tutmaz."""
+        olabilir, hata sayılıp yeniden denenir. Onarımın sıraya aldığı depoyu (analyzed_at boş) boyut sınırı tutmaz.
+        Yalnızca hesabın ve deponun yeniliğine dayanan şüphe, onlar eskiyince geçer: korunmaz."""
         if res["verdict"] == poctrust.SUPHELI or not (res.get("partial") or res.get("incomplete")):
             return res
         old = conn.execute("SELECT analyzed_at, score, reasons FROM poc_repos WHERE url = ? AND verdict = ?",
                            (root, poctrust.SUPHELI)).fetchone()
-        if old and old["analyzed_at"] and res.get("partial"):
-            note = "Deponun tamamı okunamadı, önceki şüpheli kararı korunuyor"
-            reasons = [note] + [r for r in json.loads(old["reasons"] or "[]") if r != note]
-            return {**res, "verdict": poctrust.SUPHELI, "score": old["score"] or 0, "reasons": reasons}
-        if old and res.get("incomplete"):
+        if old is None:
+            return res
+        note = "Deponun tamamı okunamadı, önceki şüpheli kararı korunuyor"
+        reasons = [r for r in json.loads(old["reasons"] or "[]") if r != note]
+        if reasons and all(r.startswith(poctrust.TEMPORARY_REASONS) for r in reasons):
+            return res
+        if old["analyzed_at"] and res.get("partial"):
+            return {**res, "verdict": poctrust.SUPHELI, "score": old["score"] or 0, "reasons": [note] + reasons}
+        if res.get("incomplete"):
             raise RepoError("dosyaların bir kısmı okunamadı, şüpheli kararı korunuyor")
         return res
 

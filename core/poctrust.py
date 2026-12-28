@@ -23,6 +23,9 @@ _REPO_RE = re.compile(r"^https?://(?:www\.)?github\.com/([A-Za-z0-9_.-]+)/([A-Za
 # Depo kökü veya dosya ağacı dışındaki GitHub sayfaları (advisory, issue, commit...) PoC deposu değildir
 _NON_REPO_PATH = re.compile(r"^https?://(?:www\.)?github\.com/[^/]+/[^/]+/(?:security|issues|pull|commit|commits|compare|releases"
                             r"|discussions|wiki|actions|blob)(?:[/?#]|$)", re.I)
+# Zamanla kendiliğinden geçen işaretler: yalnızca bunlara dayanan şüphe, depo tam okunamıyor diye sürdürülmez
+YOUNG_OWNER, YOUNG_REPO = "Sahip hesabı çok yeni", "Depo 3 günden yeni"
+TEMPORARY_REASONS = (YOUNG_OWNER, YOUNG_REPO)
 POC_NAME = re.compile(r"cve|poc|exploit|vuln|rce|lpe", re.I)
 NAMED_POC = re.compile(r"cve|exploit|poc", re.I)
 BUILD_WRAPPERS = ("gradle-wrapper.jar", "maven-wrapper.jar")
@@ -36,7 +39,8 @@ DECODE_EXEC = re.compile(
     r"|marshal\.loads|__import__\(\s*['\"](?:base64|zlib|marshal)|compile\()", re.I)
 DECODER = re.compile(r"(?:b64decode|FromBase64String|base64\s+-d|atob\s*\(|exec\s*\(|eval\s*\()", re.I)
 PS_ENC = re.compile(r"powershell(?:\.exe)?[^\n]{0,80}\s-(?:e|en|enc|encodedcommand)\s+[A-Za-z0-9+/=]{20,}", re.I)
-PIPE_SHELL = re.compile(r"(?:curl|wget)\s[^\n|;]{0,200}\|\s*+(?:sudo\s++)?(?:ba|z)?sh\b", re.I)
+# Borudan önceki son indirme komutundan başlar ("apt install curl && curl … | sh" içinde ikincisinden)
+PIPE_SHELL = re.compile(r"(?:curl|wget)\s(?:(?!(?:curl|wget)\s)[^\n|;]){0,200}\|\s*+(?:sudo\s++)?(?:ba|z)?sh\b", re.I)
 EXFIL = re.compile(r"(discord(?:app)?\.com/api/webhooks/|api\.telegram\.org/bot|pastebin\.com/raw/"
                    r"|transfer\.sh/|ngrok\.io|webhook\.site/)", re.I)
 # İstek yakalama adresleri: README'de çoğunlukla "kendi adresinizi yazın" örneğidir, orada sayılmaz
@@ -51,10 +55,15 @@ _KNOWN_INSTALLER = re.compile(
 # ayar dosyası (-K) ve adres listesi (-i) gibileri burada yoktur: komutu bilinmeyen yaparlar
 _FETCH_OPTION = re.compile(r"-[fsSLqv46]*(?:[oO]-?)?|=https|--(?:fail|silent|show-error|location|proto|tlsv1\.[0-3]"
                            r"|quiet|no-verbose|compressed|https-only)")
-# Bilinen kurulum komutunun satırında, komutun dışında kalan başka bir indirme komutu ya da adres
+_NUMBER_OPTION = re.compile(r"\s--(?:retry|connect-timeout|max-time)\s+\d{1,5}(?!\S)", re.A)
+# Bilinen kurulum komutunun satırında, komutun dışında kalan başka bir indirme komutu (argümansız ad sayılmaz) ya da adres
 _OTHER_FETCH = re.compile(
-    r"://|(?<!command -v )(?<!which )\b(?:curl|wget|fetch|aria2c|ncat|nc|iwr|irm|invoke-webrequest)\s"
+    r"://|(?<!command -v )(?<!which )\b(?:curl|wget|fetch|aria2c|ncat|nc|iwr|irm|invoke-webrequest)\s++(?!&&|\|\||;)"
     r"|[\w-]\.[a-z]{2,63}(?:/|:\d)|(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?![\d.])", re.I | re.A)
+# Paket kurma komutu: buradaki curl/wget paket adıdır, çalışmaz. Nokta, '/' ya da ':' içeren argüman (adres) eşleşmez
+_PACKAGE_INSTALL = re.compile(
+    r"\b(?:apt-get|apt|yum|dnf|apk|zypper|brew)(?:[ \t]{1,5}-[\w-]{1,40}+){0,5}+[ \t]{1,5}(?:install|add)"
+    r"(?:[ \t]{1,5}[\w+-]{1,40}+){1,30}+[ \t]{0,5}(?=&&|\|\||;|$)", re.A)
 
 
 def parse_repo_url(url: str) -> tuple[str, str] | None:
@@ -136,7 +145,7 @@ def _is_readme(path: str) -> bool:
 def _known_installer(command: str) -> bool:
     """curl/wget komutu yalnızca bilinen kurulum adreslerinden mi indiriyor? Tanınmayan her argüman ("$URL", ikinci bir
     adres, vekil sunucu) komutu bilinmeyen yapar."""
-    args = [a.strip("'\"`") for a in command.split("|")[0].split()[1:]]
+    args = [a.strip("'\"`") for a in _NUMBER_OPTION.sub(" ", command.split("|")[0]).split()[1:]]
     addresses = [a for a in args if not _FETCH_OPTION.fullmatch(a)]
     return bool(addresses) and all(_KNOWN_INSTALLER.fullmatch(a) for a in addresses)
 
@@ -147,7 +156,8 @@ def _pipes_unknown_to_shell(text: str) -> bool:
     text = text.replace("\0", " ")
     if not all(_known_installer(m.group()) for m in PIPE_SHELL.finditer(text)):
         return True
-    return any("\0" in line and _OTHER_FETCH.search(line) for line in PIPE_SHELL.sub("\0", text).split("\n"))
+    return any("\0" in line and _OTHER_FETCH.search(_PACKAGE_INSTALL.sub(" ", line))
+               for line in PIPE_SHELL.sub("\0", text).split("\n"))
 
 
 def analyze(meta: dict | None, owner: dict | None, tree: list[dict], files: dict[str, str], cve: str,
@@ -198,9 +208,9 @@ def analyze(meta: dict | None, owner: dict | None, tree: list[dict], files: dict
                 weak.append(f"{path}: indirip shell'e veren komut (payload da olabilir)")
 
     if owner_age is not None and owner_age < 30:
-        weak.append(f"Sahip hesabı çok yeni ({int(owner_age)} gün)")
+        weak.append(f"{YOUNG_OWNER} ({int(owner_age)} gün)")
     if repo_age is not None and repo_age < 3 and stars == 0:
-        weak.append("Depo 3 günden yeni ve hiç yıldızı yok")
+        weak.append(f"{YOUNG_REPO} ve hiç yıldızı yok")
     haystack = " ".join([meta.get("name") or "", meta.get("description") or "", *files.values()])
     if cve and not established and cve.lower() not in haystack.lower():
         weak.append(f"README/kodda {cve} geçmiyor")

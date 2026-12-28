@@ -316,7 +316,7 @@ günü yazar. Analiz edilmemiş depolar detayda "henüz güven analizi yapılmad
 - **Hata karar değildir.** Ağ hatası, 5xx veya okunamayan dosya önceki kararı ve kanıtın güvenini değiştirmez; depo 6 saat
   sonra yeniden denenir. "Kaldırılmış" yalnızca GitHub depo yok (404) ya da erişimi engellendi dediğinde yazılır. Tamamı
   okunamayan (eksik dosya, 200 KB'tan büyük kod dosyası, GitHub'ın kestiği dosya listesi) veya boş depo güvenilir sayılmaz;
-  tam okunamayan depo önceki şüpheli kararından da aklanmaz.
+  tam okunamayan depo önceki şüpheli kararından da aklanmaz (karar yalnızca hesabın ve deponun yeniliğine dayanıyorsa aklanır).
   Turda denenen depoların hiçbiri okunamazsa kaynak "uyarı" durumuna geçer. Art arda üç ağ hatası turu bitirir; geçersiz token kaynak durumunda yazılır.
 - **Tek adres.** GitHub depo adresleri küçük harfli ve sonunda `/` olmadan saklanır: aynı depo farklı kaynaklardan farklı
   yazımla gelse de tek analizle eşleşir. Karar, depoyu PoC olarak gösteren bütün CVE'lerde görünür.
