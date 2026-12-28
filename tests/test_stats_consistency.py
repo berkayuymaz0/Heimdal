@@ -154,6 +154,28 @@ def test_conflict_count_not_capped(conn, get):
     assert get("/api/vulns", levels="3,2,1,0", conflict=1)["total"] == 201
 
 
+@pytest.mark.parametrize("event_source,notified,first", [
+    ("certfr", 1, "certfr"), ("certfr", 0, "certfr"), ("cisa_kev", 1, "fortinet"), (None, 1, "fortinet"), ("", 1, "fortinet"),
+    ("certfr", 2, "fortinet")])                       # iptal edilen olay sayılmaz: CVE bildirimsiz çelişkilidir
+def test_stats_drawer_and_message_name_the_same_statement(conn, get, event_source, notified, first):
+    """Yetkisiz üreticinin, sömürüden önceki ve çelişkiyi doğuran beyanlar: üçü de aynı kuralla seçer ve sıralar."""
+    from core.exploitability import conflict_statement
+    cve = "CVE-2026-0001"
+    vuln(conn, cve, 3, vendor="Fortinet", first_active_at="2026-03-01")
+    for source, kind, date in (("cisco", "correction", "2026-06-01"), ("certcc", "denial", "2026-01-01"),
+                               ("certfr", "denial", "2026-04-01"), ("fortinet", "denial", "2026-05-01")):
+        db.add_context(conn, cve, source, kind, f"{source} beyanı", "u", date)
+    event(conn, cve, 3, 3, iso(1), kind="conflict")
+    conn.execute("UPDATE events SET source = ?, notified = ?", (event_source, notified))
+    row = get("/api/stats/series", days=30)["conflicts"]["items"][0]
+    statements = [c for c in get(f"/api/vulns/{cve}")["context"] if c["kind"] in ("denial", "correction")]
+    message = conflict_statement(conn, cve, event_source if notified != 2 else None)
+    assert message["source"] == row["denied_by"] == statements[0]["source"] == first
+    assert message["kind"] == row["denial_kind"] == "denial"
+    assert {c["source"] for c in statements if c["contradicts"]} == {"certfr", "fortinet"}
+    assert {c["source"] for c in statements if not c["contradicts"]} == {"cisco", "certcc"}
+
+
 def test_speed_respects_publish_window(conn, get):
     vuln(conn, "CVE-2026-0001", 1, published=iso(24 * 20), first_poc_at=day(18), first_active_at=day(18))
     vuln(conn, "CVE-2026-0002", 1, published=iso(24 * 20), first_poc_at=day(300))

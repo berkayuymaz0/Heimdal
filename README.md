@@ -403,7 +403,8 @@ Vulnrichment arşivinden okunan SSVC `active`/`poc` kararı ise kanıttır. Bu �
   Haber kaynakları, MSRC `Exploited:No` (varsayılan değer) ve CISA ICS'in her bildirimde tekrarlanan kalıp cümlesi
   çelişki üretmez. Liste ve detayda rozet, *Diğer → Çelişkili kanıt* filtresi ve istatistik kartı vardır. Bir E3
   çelişkiye düşerse (yalanlama sonradan gelir ya da yalanlaması olan CVE sonradan E3'e çıkarsa) Telegram'a CVE başına
-  bir kez "⚖ Çelişkili kanıt" mesajı gider; Web Push'a gitmez.
+  bir kez "⚖ Çelişkili kanıt" mesajı gider; Web Push'a gitmez. Mesaj, detay ve istatistik sayfası aynı beyanı öne alır;
+  çelişki doğurmayan beyan detayda ayrıca "Resmî beyan" satırındadır.
 - **Bağımsız kurumlar**: Kaynaklar değil kurumlar sayılır. CISA KEV, CISA SSVC, CISA ICS ve CIRCL'deki CISA KEV kopyası tek kurumdur
   (CISA). CVE kaydındaki CNA beyanı üreticinin kendi beyanıdır (Cisco bülteniyle aynı kurum). Üretici bülteni ve Rapid7'nin kendi
   gözlemi, metinde CISA veya başka bir üretici anılsa da kendi kurumunun sayılır. ENISA, CISA KEV verisini EUVD'ye aktardığı için CISA

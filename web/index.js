@@ -581,17 +581,18 @@ function renderDetail(dr, v) {
     : "";
   const ctx = v.context || [];
   const denials = ctx.filter(c => c.kind === "denial" || c.kind === "correction");
+  const disputing = denials.filter(c => c.contradicts), others = denials.filter(c => !c.contradicts);
   const conflictNote = v.conflict
-    ? `<div class="warnbox">⚖ <b>Çelişkili kanıt.</b> Aktif sömürü kanıtı varken resmî bir kaynak ${denials.some(c => c.kind === "correction")
+    ? `<div class="warnbox">⚖ <b>Çelişkili kanıt.</b> Aktif sömürü kanıtı varken resmî bir kaynak ${disputing[0]?.kind === "correction"
         ? "sömürü raporlarının yanlış olduğunu açıkladı" : "sonradan sömürüden haberdar olmadığını bildirdi"}:
-        <ul class="lst">${denials.map(c => `<li><span class="badge b-conflict">${esc(SRC[c.source] || c.source)}</span>
+        <ul class="lst">${disputing.map(c => `<li><span class="badge b-conflict">${esc(SRC[c.source] || c.source)}</span>
           ${extLink(c.url, esc(c.value))}
           <div class="sub">${c.kind === "correction" ? "düzeltme" : "yalanlama"} · ${esc(day(c.source_date || c.seen_at))}</div></li>`).join("")}</ul>
         Seviye değişmedi; iki tarafın kaynağını karşılaştırın.</div>`
     : "";
-  // Çelişki oluşturmayan eski beyanlar (sömürü başlamadan önceki "henüz sömürü yok")
-  const priorDenials = !v.conflict && denials.length
-    ? `<dt>Resmî beyan</dt><dd>${denials.map(c => `<div>${extLink(c.url, esc(srcName(c.source)))}: <span class="sub">${esc(c.value)} · ${esc(day(c.source_date || c.seen_at))}</span></div>`).join("")}</dd>`
+  // Çelişki oluşturmayan beyanlar: sömürü başlamadan önceki "henüz sömürü yok", başka üreticinin beyanı
+  const priorDenials = others.length
+    ? `<dt>Resmî beyan</dt><dd>${others.map(c => `<div>${extLink(c.url, esc(srcName(c.source)))}: <span class="sub">${esc(c.value)} · ${esc(day(c.source_date || c.seen_at))}</span></div>`).join("")}</dd>`
     : "";
   const groupsRow = v.e_level === 3 && groups.length
     ? `<dt>Bağımsız kurum</dt><dd><b>${groups.length}</b> bağımsız kurum: ${groups.map(esc).join(", ")}

@@ -138,13 +138,24 @@ const evil = detail({ cve_id: bad, title: bad, description: bad, vendor: bad, pr
              { source: "poc_github", kind: "poc", confidence: "low", url: js, detail: null, first_seen: "2026-12-20T10:00:00Z" }],
   affected: [{ vendor: bad, product: bad, versions: JSON.stringify([{ version: bad, status: bad }]) }],
   events: [{ kind: "level", old_level: 0, new_level: 1, at: "2026-12-20T10:00:00Z", source: bad }],
-  context: ["denial", "zdi", "workaround", "patch_status"].map(kind => ({ kind, source: bad, value: bad, url: js, source_date: bad, seen_at: bad })),
+  context: ["denial", "zdi", "workaround", "patch_status"].map(kind => ({ kind, source: bad, value: bad, url: js, source_date: bad, seen_at: bad, contradicts: true })),
   poc_repos: [{ url: js, verdict: bad, stars: 1, reasons: [bad], error: bad, analyzed_at: bad }],
   sightings: { counts: { seen: 1 }, recent_seen: [{ source: js, ts: bad }] } });
 safe(evil);
 assert.ok(evil.includes("&lt;img"));
 assert.ok(detail({ evidence: [{ source: "euvd", kind: "active", confidence: "high", url: "https://x.example/a?b=1&c", detail: "d", first_seen: "2026-12-20T10:00:00Z" }] })
   .includes('<a href="https://x.example/a?b=1&amp;c" target="_blank" rel="noopener noreferrer">d</a>'));
+
+// Çelişki kutusunda yalnızca çelişkiyi doğuran beyanlar; ötekiler "Resmî beyan" satırında
+{
+  const st = (source, kind, contradicts) => ({ source, kind, contradicts, value: source + " beyanı", url: "https://x.example/", source_date: "2026-05-01" });
+  const html = detail({ conflict: true, context: [st("fortinet", "denial", true), st("cisco", "correction", false)] });
+  const box = html.slice(html.indexOf("Çelişkili kanıt."), html.indexOf("iki tarafın kaynağını"));
+  assert.ok(box.includes("fortinet beyanı") && !box.includes("cisco beyanı") && box.includes("sonradan sömürüden haberdar olmadığını"));
+  assert.ok(/Resmî beyan<\/dt><dd>.*cisco beyanı/.test(html) && !/Resmî beyan<\/dt><dd>.*fortinet beyanı/.test(html));
+  assert.ok(!detail({ conflict: true, context: [st("fortinet", "denial", true)] }).includes("Resmî beyan</dt>"));
+  assert.ok(/Resmî beyan<\/dt><dd>.*fortinet beyanı/.test(detail({ conflict: false, context: [st("fortinet", "denial", false)] })));
+}
 
 // --- Satır tıklaması, odak, Esc ---
 const on = {}, opened = [], calls = [];

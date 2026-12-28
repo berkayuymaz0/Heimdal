@@ -255,8 +255,9 @@ def _tag(e) -> str:
 
 
 def _prod(e) -> str:
-    """"Vendor · Ürün"; uzun adlar altındaki uyarı satırlarını bildirimin dışına itmesin diye kısaltılır."""
-    return telegram._short(" · ".join(x for x in (e["vendor"], e["product"]) if x and x.lower() != "n/a"), 80)
+    """"Vendor · Ürün" (Telegram'daki kuralla); uzun adlar altındaki uyarı satırlarını bildirimin dışına itmesin diye
+    kısaltılır."""
+    return telegram._short(telegram._product(e), 80)
 
 
 def _payloads(events: list) -> list[dict]:

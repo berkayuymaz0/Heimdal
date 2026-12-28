@@ -627,6 +627,9 @@ def test_unknown_vendor_is_shown_everywhere(dbx):  # noqa: F811
     assert "Android" in telegram_bot.cve_reply(dbx, CVE, None) and "None" not in telegram_bot.cve_reply(dbx, "CVE-2026-1001", None)
     assert CVE in telegram_bot.vendor_reply(dbx, "android", None)
     assert notifier._prod({"vendor": None, "product": None}) == "" and notifier._prod({"vendor": None, "product": "A"}) == "A"
+    assert notifier._prod({"vendor": "Vim", "product": "Vim"}) == "Vim"             # Telegram'daki adla aynı kural
+    assert notifier._prod({"vendor": "PHP Group", "product": "PHP"}) == "PHP"
+    assert notifier._prod({"vendor": "Cisco", "product": "IOS XE"}) == "Cisco · IOS XE"
 
 
 def test_nvd_unreachable_ends_single_queries_early(dbx, api):  # noqa: F811

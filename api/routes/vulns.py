@@ -4,7 +4,7 @@ import json
 from fastapi import APIRouter, HTTPException, Query, Request
 
 from core import db, exposure, poctrust
-from core.exploitability import CONFLICT_SQL, LEVEL_LABEL, last_rises
+from core.exploitability import CONFLICT_SQL, LEVEL_LABEL, last_rises, official_statements
 from core.fixed_versions import fixed_versions
 from core.provenance import cve_groups
 from core.vendor_search import similar_vendors, vendor_counts
@@ -147,6 +147,7 @@ def vendor_facets(q: str = "", limit: int = Query(20, ge=1, le=100)):
 @router.get("/api/vulns/{cve_id}")
 def vuln_detail(cve_id: str, request: Request):
     """Kaydın tamamı. Düşük güvenli kanıtlarda low_reason (_low_reason) vardır, yüksek güvenlilerde yoktur.
+    context: önce resmî beyanlar, mesajdaki sırayla (official_statements; contradicts: çelişkiyi doğuran), sonra ötekiler.
     Olaylarda reclassified: düşüş, Exploit-DB kaydının türü değiştiği için (RECLASSIFIED_SQL)."""
     conn = db.connect()
     cve_id = cve_id.upper()
@@ -180,7 +181,9 @@ def vuln_detail(cve_id: str, request: Request):
         "SELECT COUNT(*) FROM sightings WHERE cve_id = ? AND type = 'seen' AND ts >= ?"
         " AND author IN (SELECT author FROM auto_authors)", (cve_id, iso_since(7 * 24))).fetchone()[0]
     context = conn.execute("SELECT source, kind, value, url, source_date, seen_at FROM context WHERE cve_id = ?"
+                           " AND kind NOT IN ('denial', 'correction')"
                            " ORDER BY kind, COALESCE(source_date, substr(seen_at, 1, 10)) DESC", (cve_id,)).fetchall()
+    statements = official_statements(conn, cve_id)
     groups = cve_groups(conn, cve_id)
     fresh = iso_since(filters.TRENDING_HOURS)
     conflict, trending = conn.execute(f"SELECT {CONFLICT_SQL}, {filters.TRENDING_SQL} FROM vulns v WHERE v.cve_id = ?",
@@ -209,7 +212,8 @@ def vuln_detail(cve_id: str, request: Request):
                                  "error": error_text(r["error"], request.app.state.public)} for r in repos]
     d["sightings"] = {"counts": sightings, "recent_seen": [dict(r) | {"automated": bool(r["automated"])}
                                                            for r in recent_seen], "auto_7d": seen_auto_7d}
-    d["context"] = [dict(c) for c in context]
+    d["context"] = [{k: c[k] for k in c.keys() if k != "speaks"} | {"contradicts": bool(c["contradicts"])}
+                    for c in statements] + [dict(c) for c in context]
     d["independent_groups"] = groups if d["e_level"] == 3 else []
     d["conflict"], d["trending"] = bool(conflict), bool(trending)
     d["cwe_type"] = filters.cwe_type(d.get("cwe"))

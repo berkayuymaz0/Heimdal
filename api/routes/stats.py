@@ -7,7 +7,7 @@ from collections import Counter
 from fastapi import APIRouter, Query, Request
 
 from core import db
-from core.exploitability import CONFLICT_SQL, RISE_SQL, raised_since
+from core.exploitability import CONFLICT_SQL, RISE_SQL, conflict_statement, raised_since
 from core.provenance import groups
 from core.vendors import vendor_key
 
@@ -186,13 +186,9 @@ def stats_series(days: int = Query(90, ge=7, le=365)):
         lead = kev_lead(conn, since)
         conflict_count = listed_count(conn, levels=ALL_LEVELS, conflict="1")
         conflicts = conn.execute(
-            f"SELECT v.cve_id, v.e_level, v.title, v.vendor, v.product,"
-            f" (SELECT c.source FROM context c WHERE c.cve_id = v.cve_id AND c.kind IN ('denial', 'correction')"
-            f"  ORDER BY c.kind = 'correction' DESC, COALESCE(c.source_date, c.seen_at) DESC LIMIT 1) AS denied_by,"
-            f" (SELECT c.kind FROM context c WHERE c.cve_id = v.cve_id AND c.kind IN ('denial', 'correction')"
-            f"  ORDER BY c.kind = 'correction' DESC, COALESCE(c.source_date, c.seen_at) DESC LIMIT 1) AS denial_kind"
-            f" FROM vulns v WHERE {db.LISTED} AND {CONFLICT_SQL}"
+            f"SELECT v.cve_id, v.e_level, v.title, v.vendor, v.product FROM vulns v WHERE {db.LISTED} AND {CONFLICT_SQL}"
             f" ORDER BY v.last_change DESC NULLS LAST, v.published DESC LIMIT 20").fetchall()
+        denials = [conflict_statement(conn, r["cve_id"]) for r in conflicts]
     finally:
         conn.close()
     sources: dict[str, dict] = {}
@@ -212,5 +208,6 @@ def stats_series(days: int = Query(90, ge=7, le=365)):
         "speed": speed,
         "kev_lead": lead,
         "trending": [dict(r) | {"trending": bool(r["trending"])} for r in trending],
-        "conflicts": {"count": conflict_count, "items": [dict(r) for r in conflicts]},
+        "conflicts": {"count": conflict_count, "items": [
+            dict(r) | {"denied_by": d["source"], "denial_kind": d["kind"]} for r, d in zip(conflicts, denials)]},
     }
