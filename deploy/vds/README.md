@@ -35,7 +35,8 @@ ssh -i ~/.ssh/heimdal_vds root@SUNUCU_IP 'bash /opt/heimdal/deploy/vds/harden.sh
 
 `harden.sh` şifreyle SSH girişini kapatır, yalnızca SSH, 80 ve 443 portlarını açık bırakır, otomatik güvenlik güncellemelerini açar ve
 2 GB swap ekler. SSH portunu kendisi bulur (`sshd` ayarı, dinlenen port ve o anki bağlantının portu) ve güvenlik duvarını açmadan önce
-izin verir. Port bulunamazsa ya da giriş yapan kullanıcının kullanılabilir anahtarı yoksa hiçbir şeyi değiştirmeden durur.
+izin verir. Port bulunamazsa ya da giriş yapan kullanıcının kesin çalışacak bir anahtarı yoksa (süresi geçmiş, `from=` veya `command=` ile kısıtlı, başkasına ait
+dosyadaki anahtar sayılmaz) hiçbir şeyi değiştirmeden durur ve nedenini yazar.
 
 Bittiğinde bu pencereyi kapatmadan yeni bir pencerede yukarıdaki deneme komutunu yinele. Anahtarı kaybedersen
 sağlayıcının konsolundan girmen gerekir.
@@ -53,7 +54,8 @@ Alan adını değiştirmek için aynı komutu yeni adla çalıştır. Push abone
 - **Herkese açık mod:** `heimdal.service`, `HEIMDAL_PUBLIC=1` ile çalışır. Ters vekil (Caddy) arkasında bu şarttır: yoksa anahtar yönetimi
   ve elle tarama uçları dışarıya açılabilirdi. `heimdal.env`'e `HEIMDAL_PUBLIC` yazma, servisteki değeri ezer; `setup.sh` bunu denetler ve durur.
 - **Caddy ayarı** her çalıştırmada yeniden yazılır. Farklıysa eskisi `/etc/caddy/Caddyfile.onceki` olur; yeni ayar geçersizse eskisi yerinde kalır.
-- Bir adım başarısız olursa betik durur ve önceden çalışan Heimdal çalışmayı sürdürür.
+- Bir adım başarısız olursa betik durur ve önceden çalışan Heimdal çalışmayı sürdürür. Güncellemede yeni kod o anda diske inmiştir (bkz. 5. adım).
+- Türkçe karakterli alan adının `xn--` ile başlayan biçimini yaz.
 
 ## 3. Anahtarlar
 
@@ -84,7 +86,7 @@ ssh -i ~/.ssh/heimdal_vds root@SUNUCU_IP 'cd /opt/heimdal && sudo -u heimdal env
 Son yedeği ve yanındaki Web Push anahtarını `~/heimdal-yedek/` klasörüne indir:
 
 ```bash
-(umask 077 && mkdir -p ~/heimdal-yedek && ssh -i ~/.ssh/heimdal_vds root@SUNUCU_IP 'cd /var/lib/heimdal/backups && f=$(ls heimdal-*.db.gz | tail -n 1) && tar -cf - "${f%.db.gz}".*' | tar -xvf - -C ~/heimdal-yedek)
+(umask 077 && mkdir -p ~/heimdal-yedek && ssh -i ~/.ssh/heimdal_vds root@SUNUCU_IP 'cd /var/lib/heimdal/backups && f=$(ls heimdal-*.db.gz | tail -n 1) && [ -n "$f" ] && tar -cf - "${f%.db.gz}".*' | tar -xvf - -C ~/heimdal-yedek)
 ```
 
 ```bash
@@ -111,15 +113,20 @@ ssh -i ~/.ssh/heimdal_vds root@SUNUCU_IP 'git -C /opt/heimdal pull --ff-only && 
 Alan adını yazmana gerek yok, `/etc/heimdal/domain`'den okunur. İlk kurulumda `/root/heimdal-deploy` klasörüne kopyalanmış betikler eskidir;
 onları kullanma, klasörü silebilirsin.
 
-Yeni sürüm açılmazsa önce günlüğe bak (7. adım). Eski sürüme dönmek için sunucuda (`ORIG_HEAD`, son `git pull`'dan önceki sürümdür; veritabanı
-yeni sürüme göçmüş olabileceği için güncellemeden önceki yedek de geri yüklenir):
+**Güncelleme servis yeniden başlamadan hata verirse** eski Heimdal çalışmayı sürdürür, ama yeni kod diske inmiştir: çalışan süreç yeni web dosyalarını
+sunar ve ilk yeniden başlamada (sunucu yeniden başlayınca da) yeni sürüm açılır. Öyle bırakma: hatayı giderip aynı komutu yeniden çalıştır
+ya da eski sürüme dön.
+
+**Eski sürüme dönmek:** `setup.sh` her güncellemeden önce o anda gerçekten çalışan sürümü `/etc/heimdal/geri-donus` dosyasına yazar; komut kaç kez
+yinelenirse yinelensin orada güncellemeden önceki sürüm durur. Önce günlüğe bak (7. adım), sonra sunucuda:
 
 ```bash
 systemctl stop heimdal
-git -C /opt/heimdal reset --hard ORIG_HEAD
+git -C /opt/heimdal reset --hard "$(cat /etc/heimdal/geri-donus)"
 ```
 
-ve 6. adımın geri yükleme komutundan devam et.
+Veritabanı yeni sürüme göçmüş olabileceği için güncellemeden önceki yedeği de geri yükle:
+6. adımın geri yükleme komutundan devam et.
 
 ## 6. Geri yükleme
 

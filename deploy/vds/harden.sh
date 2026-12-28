@@ -27,18 +27,58 @@ effective() { sshd -T -C "user=$LOGIN,host=${CLIENT:-127.0.0.1},addr=${CLIENT:-1
 SSHD="$(effective)" || nochange "sshd ayari okunamadi (sshd -T)."
 option() { awk -v k="$1" '$1 == k { $1 = ""; sub(/^ /, ""); print; exit }' <<< "$SSHD"; }
 
+# SSH soketle baslatiliyorsa (Ubuntu) baglantiyi systemd dinler: port yalnizca ssh.socket'te yazili olabilir, sshd -T 22 der
+SOCKET_PORTS=""
+if systemctl is-active --quiet ssh.socket; then
+  SOCKET_PORTS="$(systemctl show -p Listen ssh.socket | grep -oE '[0-9]+ \(Stream\)' | cut -d' ' -f1)" ||
+    nochange "ssh.socket'in dinledigi port okunamadi (systemctl show -p Listen ssh.socket)."
+fi
+
 # sshd'nin ayarindaki, su an dinledigi ve bu baglantinin geldigi portlar (sudo SSH_CONNECTION'i silebilir)
 ssh_ports() {
   {
     awk '$1 == "port" { print $2 } $1 == "listenaddress" { n = split($2, a, ":"); if (n > 1) print a[n] }' <<< "$SSHD"
     echo "${CONNECTED_PORT:-}"
+    printf '%s\n' "$SOCKET_PORTS"
     ss -Htlnp 2>/dev/null | awk '/"sshd/ && $4 !~ /^(127\.|\[::1\])/ { n = split($4, a, ":"); print a[n] }' || true
   } | awk '/^[0-9]+$/ && $1 >= 1 && $1 <= 65535 { print $1 + 0 }' | sort -un
 }
 PORTS="$(ssh_ports)"
 [ -n "$PORTS" ] || nochange "SSH portu belirlenemedi; guvenlik duvari seni disarida birakabilirdi."
 
-# Tam giris saglayan gecerli bir anahtar. command= ile kisitli anahtar (bulut goruntulerinde "ubuntu ile gir" yazan) sayilmaz.
+# Yalnizca kesin calisacak anahtarlar: suresi gecmis, komutla (bulut goruntulerinde "ubuntu ile gir" yazan) ya da adresle
+# kisitli, sertifika ve sshd'nin artik kabul etmedigi turdekiler sayilmaz.
+usable_keys() {
+  awk -v now="$(date +%Y%m%d%H%M%S)" -v utc="$(date -u +%Y%m%d%H%M%S)" '
+    { line = tolower($0) }
+    line ~ /^[ \t]*(#|$)/ || line ~ /(command|from)="|cert-authority|ssh-dss/ { next }
+    match(line, /expiry-time="[^"]*"/) {
+      until = substr(line, RSTART + 13, RLENGTH - 14)
+      line = substr(line, RSTART + RLENGTH)
+      limit = now
+      if (sub(/z$/, "", until)) limit = utc
+      if (until !~ /^[0-9]+$/ || (length(until) != 8 && length(until) != 12 && length(until) != 14)) next
+      while (length(until) < 14) until = until "0"
+      if ((until "") <= (limit "")) next
+    }
+    line ~ /expiry-time/ { next }
+    { print }' "$1"
+}
+
+# sshd (StrictModes) dosyayi ve ev klasorune kadarki klasorleri denetler: sahibi kullanici ya da root olmali, baskasi yazamamali
+trusted_path() {
+  local home path="$1" bad
+  home="$(readlink -f "$LOGIN_HOME")"
+  while :; do
+    bad="$(find "$path" -maxdepth 0 ! -user "$LOGIN" ! -user root)" || return 1
+    [ -z "$bad" ] || { echo "$path baska bir kullanicinin, sshd bu anahtari kabul etmez: chown $LOGIN: $path" >&2; return 1; }
+    bad="$(find "$path" -maxdepth 0 \( -perm -020 -o -perm -002 \))" || return 1
+    [ -z "$bad" ] || { echo "$path icine baskalari yazabiliyor, sshd bu anahtari kabul etmez: chmod go-w $path" >&2; return 1; }
+    [ "$path" != "$home" ] && [ "$path" != / ] || return 0
+    path="$(dirname "$path")"
+  done
+}
+
 has_key() {
   local f
   for f in $(option authorizedkeysfile); do
@@ -47,11 +87,10 @@ has_key() {
     f="${f//%u/$LOGIN}"
     [[ "$f" = /* ]] || f="$LOGIN_HOME/$f"
     [ -s "$f" ] || continue
-    grep -vE '^[[:space:]]*(#|$)|command="' "$f" | ssh-keygen -l -f - >/dev/null 2>&1 || continue
-    if [ -n "$(find -L "$LOGIN_HOME" "$(dirname "$f")" "$f" -maxdepth 0 \( -perm -020 -o -perm -002 \))" ]; then
-      echo "$f ya da klasorune baskalari yazabiliyor, sshd bu anahtari kabul etmez: chmod go-w $LOGIN_HOME $(dirname "$f") $f" >&2
-      continue
-    fi
+    f="$(readlink -f "$f")"
+    usable_keys "$f" | ssh-keygen -l -f - >/dev/null 2>&1 || continue
+    runuser -u "$LOGIN" -- test -r "$f" || { echo "$LOGIN $f dosyasini okuyamiyor: chown $LOGIN: $f" >&2; continue; }
+    trusted_path "$f" || continue
     return 0
   done
   return 1
@@ -63,12 +102,15 @@ case "$(option authenticationmethods)" in
 esac
 has_key || nochange "$LOGIN icin kullanilabilir SSH anahtari yok; once anahtarini ekle (ssh-copy-id)."
 
-# root girisi zaten kapaliysa gevsetme
+# root girisi zaten kapaliysa gevsetme. Ama root ile (konsoldan) calistirildiysa onun anahtari SSH'de ise yaramaz:
+# sifreyi kapatmak SSH'ye baska kullaniciyla gireni disarida birakabilir.
 case "$(option permitrootlogin)" in
   no) ROOT_LOGIN=no ;;
   forced-commands-only) ROOT_LOGIN=forced-commands-only ;;
   *) ROOT_LOGIN=prohibit-password ;;
 esac
+[ "$LOGIN" != root ] || [ "$ROOT_LOGIN" = prohibit-password ] ||
+  nochange "root SSH ile giremiyor (PermitRootLogin); SSH'ye girdigin kullaniciyla baglanip sudo ile calistir."
 
 # ---- Guvenlik duvari: SSH portlari duvar acilmadan ONCE eklenir ----
 
@@ -115,10 +157,22 @@ PermitRootLogin $ROOT_LOGIN
 C
 sshd -t || die "Yeni SSH ayari gecersiz."
 SSHD="$(effective)" || die "Yeni SSH ayari okunamadi."
-[ "$(option passwordauthentication)" = no ] || die "Ayar etkili olmadi: sshd_config, sshd_config.d klasorunu okumuyor."
+[ "$(option passwordauthentication)" = no ] && [ "$(option kbdinteractiveauthentication)" = no ] ||
+  die "Ayar etkili olmadi; sifreyle giris hala acik (sshd_config, sshd_config.d klasorunu okumuyor ya da bir Match blogu aciyor)."
 # Acik oturumlari kesmez. Soketle baslatilan ve su an calismayan sshd yeni ayari zaten acilista okur.
 systemctl try-reload-or-restart ssh || die "sshd yeni ayari yukleyemedi."
 SSH_CHANGING=""
+
+# Match blogu bu ayarin onune gecer; yukaridaki denetim yalnizca giris yapan kullaniciyi gorur
+for f in /etc/ssh/sshd_config /etc/ssh/sshd_config.d/*.conf; do
+  [ -f "$f" ] || continue
+  if awk '{ line = tolower($0); gsub(/[="]/, " ", line); split(line, w) }
+      w[1] == "match" { block = 1 }
+      block && w[1] ~ /^(passwordauthentication|kbdinteractiveauthentication|challengeresponseauthentication)$/ && w[2] == "yes" { found = 1 }
+      END { exit !found }' "$f"; then
+    echo "UYARI: $f icindeki bir Match blogu bazi kullanicilara sifreyle girisi acik birakiyor olabilir." >&2
+  fi
+done
 
 # ---- Otomatik guncelleme ve swap ----
 

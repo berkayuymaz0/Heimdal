@@ -20,8 +20,8 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 VDS = ROOT / "deploy/vds"
-TOOLS = ("awk", "basename", "bash", "cat", "chmod", "cmp", "cp", "cut", "dirname", "env", "find", "grep", "head", "ln", "ls", "mkdir", "mktemp",
-         "mv", "rm", "sed", "seq", "sort", "ssh-keygen", "stty", "tail", "touch", "tr")
+TOOLS = ("awk", "basename", "bash", "cat", "chmod", "cmp", "cp", "cut", "date", "dirname", "env", "git", "grep", "head", "ln", "ls", "mkdir", "mktemp",
+         "mv", "readlink", "rm", "sed", "test", "seq", "sort", "ssh-keygen", "stty", "tail", "touch", "tr")
 SERVER_PATH = re.compile(r"(?<![\w./}])/(etc|opt|root|var|run|swapfile)\b")
 
 COMMON_FAKE = '''#!/bin/bash
@@ -47,19 +47,27 @@ esac''',
 ln -sf "$(dirname "$0")/.venv-python" "$3/bin/python"''',
     ".venv-python": '[ "${3:-}" = install ] && fails pip && exit 1; exit 0',
     "caddy": 'cat "$3" >> "$LOG.caddy"',
-    "curl": 'case "$*" in *api/config*) echo "{\\"public\\":${FAKE_PUBLIC:-true}}";; esac',
+    # UNHEALTHY: bu anlarda başlamış süreç yanıt vermez
+    "curl": '[ -f "$FAKE_ROOT/state/heimdal" ] || exit 7; case " ${UNHEALTHY:-} " in *" $(cat "$FAKE_ROOT/state/heimdal") "*) exit 7;; esac; case "$*" in *api/config*) echo "{\\"public\\":${FAKE_PUBLIC:-true}}";; esac',
     "ss": '[ -z "${LISTEN:-}" ] || printf "%s\\n" "$LISTEN"',
     "ufw": "",
+    # Dosyaların sahibi testlerde her zaman giriş yapan kullanıcıdır; $FOREIGN yolunun sahibi başkası
+    "find": """owners=""; args=(); prev=""
+for a in "$@"; do [ "$prev" != -user ] || { a="$(/usr/bin/id -un)"; owners=1; }; args+=("$a"); prev="$a"; done
+[ -z "$owners" ] || [ -z "${FOREIGN:-}" ] || for a in "$@"; do [ ! "$a" -ef "$FOREIGN" ] || echo "$a"; done
+exec /usr/bin/find "${args[@]}\"""",
+    "runuser": '[ "$1 $3" = "-u --" ] || exit 2; shift 3; exec "$@"',
     # Etkin yapılandırma: önce 00-heimdal.conf, sonra SSHD_T (sshd gibi ilk değer geçerli)
     "sshd": '''conf="$FAKE_ROOT/etc/ssh/sshd_config.d/00-heimdal.conf"
 if [ "${1:-}" = -t ]; then ! { [ -f "$conf" ] && fails new-config; }; exit; fi
-{ [ ! -f "$conf" ] || [ -n "${NO_INCLUDE:-}" ] || tr A-Z a-z < "$conf"; printf "%s\\n" "$SSHD_T"; } |
+{ [ ! -f "$conf" ] || [ -n "${NO_INCLUDE:-}" ] || tr A-Z a-z < "$conf" | grep -v "^${LOST:-yok} "; printf "%s\\n" "$SSHD_T"; } |
   awk '$1 == "port" || $1 == "listenaddress" || !seen[$1]++' ''',
     "systemctl": '''state="$FAKE_ROOT/state"; mkdir -p "$state"; unit="${@: -1}"
 case "$1" in
-  is-active) [ -f "$state/$unit" ];;
-  start|reload-or-restart) touch "$state/$unit";;
-  restart) rm -f "$state/$unit"; [ "$unit" = heimdal ] && fails restart-heimdal && exit 1; touch "$state/$unit";;
+  is-active) case "$unit" in ssh.socket) [ -n "${SOCKET:-}" ];; *) [ -f "$state/$unit" ];; esac;;
+  show) case "$unit" in ssh.socket) echo "${SOCKET:-}";; heimdal) echo "@$(cat "$state/heimdal")";; esac;;
+  start|reload-or-restart) echo "${NOW:-$(date +%s)}" > "$state/$unit";;
+  restart) rm -f "$state/$unit"; [ "$unit" = heimdal ] && fails restart-heimdal && exit 1; echo "${NOW:-$(date +%s)}" > "$state/$unit";;
 esac''',
 }
 SSHD_T = """port 22
@@ -362,6 +370,124 @@ def test_half_made_venv_is_completed(server):
     assert server.run("setup.sh").returncode == 0 and not server.called("python3")
 
 
+def _commit(server, name, when):
+    """Depoda yeni sürüm: `git pull` gibi HEAD'i ilerletir."""
+    env = {"PATH": os.environ["PATH"], "HOME": str(server.root), "GIT_CONFIG_NOSYSTEM": "1", "GIT_COMMITTER_DATE": f"@{when} +0000"}
+    def git(*a):
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *a], cwd=server.app, env=env, check=True,
+                              capture_output=True, text=True).stdout.strip()
+    if not (server.app / ".git").exists():
+        git("init", "-q")
+    git("commit", "-q", "--allow-empty", "-m", name)
+    return git("rev-parse", "HEAD")
+
+
+def _old_server(server):
+    """Eski setup.sh ile kurulmuş sunucu: sürüm kaydı yok."""
+    old = _commit(server, "eski", 1000)
+    _install(server, NOW="1100")
+    for f in ("calisan-surum", "geri-donus"):
+        server.path(f"etc/heimdal/{f}").unlink(missing_ok=True)
+    return old
+
+
+def _return_version(server):
+    f = server.path("etc/heimdal/geri-donus")
+    return f.read_text().strip() if f.exists() else None
+
+
+def test_first_update_records_the_version_that_ran(server):
+    old = _old_server(server)
+    _commit(server, "yeni", 2000)
+    assert server.run("setup.sh", NOW="2100").returncode == 0
+    assert _return_version(server) == old
+    assert server.run("setup.sh", NOW="2200").returncode == 0           # aynı sürüm ikinci kez
+    assert _return_version(server) == old
+
+
+@pytest.mark.parametrize("fail", ["apt-update", "pip", "caddy:validate", "restart-heimdal", "curl"])
+def test_failed_and_repeated_update_keeps_the_way_back(server, fail):
+    old = _old_server(server)
+    broken = _commit(server, "bozuk", 2000)
+    # "curl": yeni sürüm başladı ama sağlıklı değil; kayıt eski süreç yanıt verirken alınmış olmalı
+    env = {"FAIL": fail} if fail != "curl" else {"UNHEALTHY": "2100 2200"}
+    for now in ("2100", "2200"):
+        assert server.run("setup.sh", NOW=now, **env).returncode != 0
+        assert _return_version(server) == old
+    _commit(server, "duzeltme", 3000)
+    assert server.run("setup.sh", NOW="3100", UNHEALTHY="2100 2200").returncode == 0
+    # Servis durduktan sonra yeniden başlatılamadıysa geri başlatılan süreç yeni kodu açmış ve sağlıklı çalışmıştır
+    assert _return_version(server) == (broken if fail == "restart-heimdal" else old)
+
+
+def test_next_update_returns_to_the_last_running_version(server):
+    _old_server(server)
+    second = _commit(server, "ikinci", 2000)
+    assert server.run("setup.sh", NOW="2100").returncode == 0
+    _commit(server, "ucuncu", 3000)
+    assert server.run("setup.sh", NOW="3100").returncode == 0
+    assert _return_version(server) == second
+
+
+def test_code_pulled_but_never_started_is_not_a_way_back(server):
+    old = _old_server(server)
+    _commit(server, "cekildi ama baslamadi", 2000)
+    _commit(server, "yeni", 3000)
+    assert server.run("setup.sh", NOW="3100").returncode == 0
+    assert _return_version(server) == old
+
+
+def test_readme_returns_to_the_recorded_version():
+    t = read("deploy/vds/README.md")
+    assert 'reset --hard "$(cat /etc/heimdal/geri-donus)"' in t and "ORIG_HEAD" not in t
+
+
+def test_readme_download_stops_without_a_backup(tmp_path):
+    """Boş ad `.*` olurdu: tar bütün veri klasörünü (üst klasörle) indirirdi."""
+    line = next(x for x in read("deploy/vds/README.md").splitlines() if "tar -cf" in x)
+    remote = re.search(r"root@SUNUCU_IP '(.*?)' \|", line)[1].replace("/var/lib/heimdal/backups", str(tmp_path))
+    r = subprocess.run(["bash", "-c", remote], capture_output=True)
+    assert r.returncode != 0 and r.stdout == b""
+    (tmp_path / "heimdal-20261228.db.gz").write_text("x")
+    assert subprocess.run(["bash", "-c", remote], capture_output=True).returncode == 0
+
+
+def test_moved_caddyfile_is_announced(server):
+    assert "Caddyfile.onceki" not in _install(server).stdout
+    server.path("etc/caddy/Caddyfile").write_text("elle")
+    assert "Caddyfile.onceki" in server.run("setup.sh").stdout
+    assert "Caddyfile.onceki" not in server.run("setup.sh").stdout
+
+
+@pytest.mark.parametrize("before", ["", "https://heimdal.example.com"])
+def test_url_is_repaired_after_a_kill_during_a_domain_change(server, before):
+    """Ad yazıldı, HEIMDAL_PUBLIC_URL yazılamadan süreç öldü; sonraki çalıştırma alan adı almıyor."""
+    _install(server)
+    env = server.path("etc/heimdal/heimdal.env")
+    env.write_text(f"HEIMDAL_PUBLIC_URL={before}\n")
+    awk = server.bin.parent / "awk-oldurur"
+    awk.mkdir(exist_ok=True)
+    (awk / "awk").write_text('#!/bin/bash\ncase "$*" in *HEIMDAL_PUBLIC_URL=*) kill -9 $PPID; exit 1;; esac\nexec /usr/bin/awk "$@"\n')
+    (awk / "awk").chmod(0o755)
+    assert server.run("setup.sh", "yeni.example.com", PATH=f"{awk}:{server.bin}").returncode != 0
+    assert server.path("etc/heimdal/domain").read_text() == "yeni.example.com\n"
+    assert server.run("setup.sh").returncode == 0
+    assert env.read_text() == "HEIMDAL_PUBLIC_URL=https://yeni.example.com\n"
+    env.write_text("HEIMDAL_PUBLIC_URL=https://elle.example.com\n")          # onarım bitti: elle yazılan değer korunur
+    assert server.run("setup.sh").returncode == 0 and "elle" in env.read_text()
+
+
+def test_health_wait_is_bounded(server):
+    r = server.run("setup.sh", "a.example.com")
+    calls = [c for c in server.calls if c.startswith("curl")]
+    assert r.returncode == 0 and calls and all("--max-time" in c for c in calls)
+
+
+def test_idn_domain_message(server):
+    r = server.run("setup.sh", "güvenlik.example.com")
+    assert r.returncode != 0 and "xn--" in r.stderr
+
+
 # ---------------- harden.sh ----------------
 
 def test_harden_opens_ports_before_firewall_and_sshd(server):
@@ -405,7 +531,7 @@ def test_harden_stops_before_any_change(server, env):
 
 
 def _nothing_changed(server):
-    assert not server.called("ufw") and not server.called("apt-get") and not server.called("systemctl")
+    assert not server.called("ufw") and not server.called("apt-get") and not server.called("systemctl try-reload")
     assert not list(server.path("etc/ssh/sshd_config.d").iterdir()) and not server.path("etc/apt/apt.conf.d/20auto-upgrades").exists()
 
 
@@ -443,10 +569,85 @@ def test_harden_checks_the_user_who_logged_in(server, tmp_path):
     assert server.run("harden.sh", SUDO_USER="ubuntu", FAKE_HOME=str(home)).returncode == 0
 
 
+@pytest.mark.parametrize("rule", ["no", "forced-commands-only"])
+def test_harden_refuses_if_root_cannot_log_in_by_ssh(server, rule):
+    """Konsoldan root: anahtarı SSH'de işe yaramaz, SSH'ye şifreyle giren başka kullanıcı dışarıda kalırdı."""
+    server.add_key()
+    assert server.run("harden.sh", SSHD_T=SSHD_T.replace("permitrootlogin yes", f"permitrootlogin {rule}")).returncode != 0
+    _nothing_changed(server)
+
+
 def test_harden_keeps_a_stricter_root_rule(server):
     server.add_key()
-    assert server.run("harden.sh", SSHD_T=SSHD_T.replace("permitrootlogin yes", "permitrootlogin no")).returncode == 0
+    assert server.run("harden.sh", SUDO_USER="ubuntu", SSHD_T=SSHD_T.replace("permitrootlogin yes", "permitrootlogin no")).returncode == 0
     assert "PermitRootLogin no\n" in server.path("etc/ssh/sshd_config.d/00-heimdal.conf").read_text()
+
+
+# Soketle başlatılan SSH: dinleyen süreç systemd'dir, sshd -T portu bilmez
+SYSTEMD_LISTENER = 'LISTEN 0 4096 *:2222 *:* users:(("systemd",pid=1,fd=80))'
+
+
+def test_harden_reads_the_ssh_socket_port(server):
+    server.add_key()
+    r = server.run("harden.sh", LISTEN=SYSTEMD_LISTENER, SOCKET="Listen=0.0.0.0:2222 (Stream)\nListen=[::]:2223 (Stream)")
+    assert r.returncode == 0, r.stderr
+    allowed = [server.calls[i].split()[-1] for i in server.called("ufw allow")]
+    assert allowed == ["22/tcp", "2222/tcp", "2223/tcp", "80/tcp", "443/tcp"]
+
+
+def test_harden_stops_if_the_ssh_socket_port_is_unknown(server):
+    server.add_key()
+    r = server.run("harden.sh", LISTEN=SYSTEMD_LISTENER, SOCKET="Listen=bilinmeyen")
+    assert r.returncode != 0 and "ssh.socket" in r.stderr
+    _nothing_changed(server)
+
+
+@pytest.mark.parametrize("options,ok", [
+    ('expiry-time="20200101" ', False), ('expiry-time="202001011200Z" ', False), ('no-pty,expiry-time="20200101120000" ', False),
+    ('expiry-time="20990101" ', True), ('expiry-time="209901011200Z" ', True), ('expiry-time="yarin" ', False), ('EXPIRY-TIME="20200101" ', False),
+    ('expiry-time="20990101",expiry-time="20200101" ', False), ('from="10.0.0.0/8" ', False), ("cert-authority ", False), ("no-pty ", True)])
+def test_harden_accepts_only_keys_that_surely_work(server, options, ok):
+    server.add_key(options)
+    assert (server.run("harden.sh").returncode == 0) is ok
+    if not ok:
+        _nothing_changed(server)
+
+
+def test_harden_finds_a_good_key_after_an_expired_one(server):
+    keys = server.add_key('expiry-time="20200101" ')
+    keys.write_text(keys.read_text() + (keys.parent / "k.pub").read_text())
+    assert server.run("harden.sh").returncode == 0
+
+
+@pytest.mark.parametrize("path", ["root/.ssh/authorized_keys", "root/.ssh", "root"])
+def test_harden_rejects_keys_owned_by_someone_else(server, path):
+    server.add_key()
+    r = server.run("harden.sh", FOREIGN=str(server.path(path)))
+    assert r.returncode != 0 and "chown" in r.stderr
+    _nothing_changed(server)
+
+
+def test_harden_rejects_keys_the_user_cannot_read(server):
+    server.add_key()
+    r = server.run("harden.sh", FAIL="runuser")
+    assert r.returncode != 0 and "okuyamiyor" in r.stderr
+    _nothing_changed(server)
+
+
+def test_harden_checks_keyboard_interactive_too(server):
+    server.add_key()
+    r = server.run("harden.sh", LOST="kbdinteractiveauthentication")
+    assert r.returncode != 0 and not server.path("etc/ssh/sshd_config.d/00-heimdal.conf").exists()
+
+
+@pytest.mark.parametrize("text,warned", [
+    ("PasswordAuthentication yes\n", False), ("Match User ali\n  X11Forwarding no\n", False), ("#Match User ali\n#PasswordAuthentication yes\n", False),
+    ("Match User ali\n  PasswordAuthentication yes\n", True), ("match all\nkbdinteractiveauthentication=yes\n", True)])
+def test_harden_warns_about_match_blocks(server, text, warned):
+    server.add_key()
+    server.path("etc/ssh/sshd_config").write_text(text)
+    r = server.run("harden.sh")
+    assert r.returncode == 0 and ("Match" in r.stderr) is warned
 
 
 @pytest.mark.parametrize("env", [{"FAIL": "new-config"}, {"FAIL": "systemctl"}, {"NO_INCLUDE": "1"}])
@@ -460,13 +661,13 @@ def test_harden_undoes_a_rejected_ssh_config(server, env, previous):
     assert r.returncode != 0 and "Tamam" not in r.stdout
     assert (conf.read_text() if conf.exists() else None) == previous
     if "FAIL" not in env or env["FAIL"] == "new-config":
-        assert not server.called("systemctl")
+        assert not server.called("systemctl try-reload")
 
 
 def test_harden_stops_if_a_port_cannot_be_allowed(server):
     server.add_key()
     assert server.run("harden.sh", FAIL="ufw:allow").returncode != 0
-    assert not server.called("ufw --force enable") and not server.called("systemctl")
+    assert not server.called("ufw --force enable") and not server.called("systemctl try-reload")
     assert not list(server.path("etc/ssh/sshd_config.d").iterdir())
 
 

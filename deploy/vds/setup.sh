@@ -13,6 +13,10 @@ DOMAIN_FILE=/etc/heimdal/domain
 ENV_FILE=/etc/heimdal/heimdal.env
 CADDYFILE=/etc/caddy/Caddyfile
 UNIT=/etc/systemd/system/heimdal.service
+RUNNING_FILE=/etc/heimdal/calisan-surum     # en son saglikli calisan surum
+RETURN_FILE=/etc/heimdal/geri-donus         # guncelleme begenilmezse donulecek surum (README, 5. adim)
+URL_PENDING=/etc/heimdal/.url-bekliyor      # alan adi yazildi, HEIMDAL_PUBLIC_URL henuz yazilmadi
+HEALTH=http://127.0.0.1:8000/api/health
 
 die() { echo "HATA: $*" >&2; exit 1; }
 
@@ -27,7 +31,7 @@ valid_domain() {
 GIVEN="${1:-}"
 if [ -n "$GIVEN" ]; then
   DOMAIN="$(printf '%s' "$GIVEN" | tr 'A-Z' 'a-z')"
-  valid_domain "$DOMAIN" || die "Gecersiz alan adi (https:// ve port olmadan yaz): $GIVEN"
+  valid_domain "$DOMAIN" || die "Gecersiz alan adi (https:// ve port olmadan yaz; Turkce karakterli adin xn-- ile baslayan bicimini ver): $GIVEN"
 else
   [ -s "$DOMAIN_FILE" ] || die "Ilk kurulumda alan adi gerekli: setup.sh heimdal.example.com"
   DOMAIN="$(tr 'A-Z' 'a-z' < "$DOMAIN_FILE")"
@@ -86,6 +90,36 @@ set_public_url() {
   replace_file "$ENV_FILE" 600 < "$TMP/env"
 }
 
+# Servis baslarken depoda olan surum. git pull sureci degistirmez: HEAD o ana gore daha yeni olabilir.
+version_at_start() {
+  local start
+  start="$(systemctl show --timestamp=unix --value -p ActiveEnterTimestamp heimdal)"
+  start="${start#@}"
+  [[ "$start" =~ ^[0-9]+$ ]] || return 1
+  git -C "$APP" reflog show --date=unix --format='%H %gd' HEAD |
+    awk -v start="$start" '{ gsub(/[^0-9]/, "", $2) } !found && $2 + 0 <= start + 0 { print $1; found = 1 }'
+}
+
+# Guncelleme baslamadan, gercekten calisan surumu geri donus icin yazar. Yinelenen ya da basarisiz guncelleme onu degistirmez.
+record_return() {
+  local head running=""
+  [ -f "$DOMAIN_FILE" ] || return 0       # ilk kurulum
+  head="$(git -C "$APP" rev-parse HEAD 2>/dev/null)" || head=""
+  # Saglikli surec; daha once hic kayit yoksa (eski setup.sh) yanit vermesi yeter
+  if [ -n "$WAS_ACTIVE" ] && { curl -fsS --max-time 10 "$HEALTH" || { [ ! -s "$RUNNING_FILE" ] && curl -sS --max-time 10 "$HEALTH"; }; } >/dev/null 2>&1; then
+    running="$(version_at_start 2>/dev/null)" || running=""
+  fi
+  if [ -n "$running" ]; then
+    echo "$running" | replace_file "$RUNNING_FILE" 644
+  elif [ -s "$RUNNING_FILE" ]; then
+    running="$(cat "$RUNNING_FILE")"
+  else
+    echo "UYARI: calisan surum belirlenemedi; geri donus surumu yazilmadi." >&2
+    return 0
+  fi
+  [ "$running" = "$head" ] || echo "$running" | replace_file "$RETURN_FILE" 644
+}
+
 # www kaydi da bu sunucuyu gosteriyorsa ana adrese yonlendirilir. DNS yanit vermezse eldeki karar korunur.
 www_redirect() {
   local apex_ip www_ip
@@ -123,7 +157,10 @@ update_caddy() {
   caddy validate --config "$TMP/Caddyfile" --adapter caddyfile || die "Yeni Caddyfile gecersiz; eskisi yerinde kaldi"
   if [ -f "$CADDYFILE" ]; then
     cp "$CADDYFILE" "$TMP/Caddyfile.eski"
-    cmp -s "$TMP/Caddyfile" "$CADDYFILE" || replace_file "$CADDYFILE.onceki" 644 < "$CADDYFILE"
+    if ! cmp -s "$TMP/Caddyfile" "$CADDYFILE"; then
+      replace_file "$CADDYFILE.onceki" 644 < "$CADDYFILE"
+      echo "Caddyfile degisti; eskisi: $CADDYFILE.onceki (elle eklediklerin varsa oradadir)"
+    fi
   fi
   replace_file "$CADDYFILE" 644 < "$TMP/Caddyfile"
   systemctl enable caddy
@@ -135,6 +172,8 @@ update_caddy() {
   fi
   die "Caddy yeni ayarla baslamadi; eskisi geri kondu. Bak: journalctl -u caddy -n 50"
 }
+
+record_return
 
 apt_get update
 apt_get install -y python3-venv caddy curl
@@ -151,8 +190,13 @@ install -d -m 700 /etc/heimdal
 chmod -R a+rX "$APP"
 
 update_caddy
+[ -z "$GIVEN" ] || : > "$URL_PENDING"
 echo "$DOMAIN" | replace_file "$DOMAIN_FILE" 644
-[ -z "$GIVEN" ] || set_public_url
+# Isaret duruyorsa onceki calistirma tam burada kesilmistir
+if [ -e "$URL_PENDING" ] || ! grep -q '^HEIMDAL_PUBLIC_URL=.' "$ENV_FILE"; then
+  set_public_url
+  rm -f "$URL_PENDING"
+fi
 
 [ ! -f "$UNIT" ] || cp "$UNIT" "$TMP/unit"
 UNIT_CHANGING=1
@@ -163,13 +207,18 @@ systemctl restart heimdal
 UNIT_CHANGING=""    # bundan sonra systemd yeni surumu kendisi yeniden dener
 
 # Guncellemeden sonraki ilk acilis veritabani gocu yuzunden uzun surebilir
+deadline=$((SECONDS + 180))
 for _ in $(seq 90); do
-  if curl -fsS http://127.0.0.1:8000/api/health >/dev/null 2>&1; then
-    curl -fsS http://127.0.0.1:8000/api/config | grep -q '"public":true' ||
+  [ "$SECONDS" -lt "$deadline" ] || break
+  if curl -fsS --max-time 10 "$HEALTH" >/dev/null 2>&1; then
+    curl -fsS --max-time 10 http://127.0.0.1:8000/api/config | grep -q '"public":true' ||
       die "Heimdal herkese acik modda degil (HEIMDAL_PUBLIC=1 olmali): systemctl show heimdal -p Environment"
+    if head="$(git -C "$APP" rev-parse HEAD 2>/dev/null)"; then
+      echo "$head" | replace_file "$RUNNING_FILE" 644
+    fi
     echo "Heimdal calisiyor: https://$DOMAIN"
     exit 0
   fi
   sleep 2
 done
-die "Heimdal 3 dakikada saglikli olmadi. Bak: journalctl -u heimdal -n 50 ve curl http://127.0.0.1:8000/api/health"
+die "Heimdal 3 dakikada saglikli olmadi. Bak: journalctl -u heimdal -n 50 ve curl $HEALTH"
