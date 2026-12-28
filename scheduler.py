@@ -63,6 +63,7 @@ def _scan(a: argparse.Namespace) -> int:
     if a.enrich_limit is not None:
         BY_NAME["cvelist"].enrich_limit = a.enrich_limit
     s = Scanner([BY_NAME[n] for n in a.only] if a.only else ALL, partial=bool(a.only))
+    s.start_watchdog()      # takılan komut scan.lock'u sonsuza dek tutmasın
     if a.once:
         results = s.scan(force=True, trigger="cli")
         if results is None:
@@ -70,7 +71,6 @@ def _scan(a: argparse.Namespace) -> int:
         for r in results:
             print(r)
         return 0
-    s.start_watchdog()
     s.loop()
     return 0
 

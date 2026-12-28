@@ -158,21 +158,32 @@ def restore(path: Path | str, once: bool = False) -> Path | None:
     """Yedeği geri yükler; veritabanının yolunu döner. Önceki veritabanı heimdal.db.before-restore-<zaman> olarak saklanır.
 
     once: aynı dosya (adı ve boyutu) daha önce once ile geri yüklendiyse hiçbir şey yapmaz, None döner; başlatma komutunda kalırsa
-    her yeniden başlatmada yeni veriyi ezmez. Yapılamıyorsa hata verir ve mevcut veritabanına dokunmaz."""
+    her yeniden başlatmada yeni veriyi ezmez. Yapılamıyorsa hata verir ve mevcut veritabanına dokunmaz; veritabanı değiştikten sonraki
+    aksaklıklar (eski kopyaların silinmesi, işaret dosyası) yalnızca günlüğe yazılır."""
     path, target = Path(path), Path(db.DB_PATH)
+    if once and _matches(_read_marker(), path, target):
+        log.info("%s daha önce geri yüklenmiş, atlandı", path.name)
+        return None
     target.parent.mkdir(parents=True, exist_ok=True)
     _check_owner(target.parent)
-    if once and _already_restored(path):
+    if target.is_symlink():         # bağlantının yerine değil, gösterdiği dosyanın yerine yazılır
+        target = target.resolve()
+        target.parent.mkdir(parents=True, exist_ok=True)
+        _check_owner(target.parent)
+    if once and _matches(mark := _read_record(target), path, target):
         log.info("%s daha önce geri yüklenmiş, atlandı", path.name)
+        _write_marker(mark)         # yazılamamış ya da silinmiş işaret dosyası
         return None
     if not path.is_file():
         raise RuntimeError(f"yedek dosyası bulunamadı: {path}")
     if target.exists() and path.samefile(target):
         raise RuntimeError("yedek olarak çalışan veritabanının kendisi verildi")
     with _heimdal_stopped():
-        saved = _replace_database(path, target)
+        # Elle geri yükleme, başlatma komutunda kalmış --restore-once'ın "yüklendi" bilgisini unutturmaz
+        mark = _mark_of(path) if once else _read_marker() or _read_record(target)
+        saved = _replace_database(path, target, mark)
         if once:
-            _mark_restored(path)
+            _write_marker(mark)
     log.info("geri yüklendi: %s (önceki veritabanı: %s)", path, saved)
     return target
 
@@ -205,7 +216,7 @@ def _heimdal_stopped():
             lock.release()
 
 
-def _replace_database(path: Path, target: Path) -> Path | None:
+def _replace_database(path: Path, target: Path, mark: dict) -> Path | None:
     """Önceki veritabanının kopyasını döner (yoksa None)."""
     new, copying = _with_suffix(target, ".restore-tmp"), _with_suffix(target, ".safety-tmp")
 
@@ -217,7 +228,7 @@ def _replace_database(path: Path, target: Path) -> Path | None:
     saved, sound, replaced = None, False, False
     try:
         _unpack(path, new)
-        _prepare(new)
+        _prepare(new, mark)
         if target.exists():
             saved, sound = _safety_copy(target, copying)
         _restore_key(path)
@@ -229,12 +240,16 @@ def _replace_database(path: Path, target: Path) -> Path | None:
             _undo(target, saved)
         raise
     finally:
-        remove_temporary()
+        with contextlib.suppress(OSError):
+            remove_temporary()
     db._initialized.discard(str(target.resolve()))
     settings.invalidate()
     with contextlib.suppress(OSError):      # klasörü diske yazdıramayan dosya sistemi
         _sync(target.parent)
-    _prune_safety_copies(target, saved)
+    try:
+        _prune_safety_copies(target, saved, path)
+    except OSError as e:
+        log.warning("eski güvenlik kopyaları silinemedi (%s)", e)
     return saved
 
 
@@ -250,9 +265,9 @@ def _unpack(path: Path, new: Path) -> None:
         _copy_private(wal, _with_suffix(new, "-wal"))
 
 
-def _prepare(new: Path) -> None:
+def _prepare(new: Path, mark: dict) -> None:
     """Dosyanın sağlam bir Heimdal veritabanı olduğunu denetler ve göçleri uygular (eski sürümün yedeği açılamıyorsa burada
-    anlaşılsın), ilk turu sessiz yapan işareti koyar ve dosyayı tek başına (WAL'sız) bırakır."""
+    anlaşılsın), ilk turu sessiz yapan işareti ve --restore-once kaydını koyar ve dosyayı tek başına (WAL'sız) bırakır."""
     try:
         conn = sqlite3.connect(new)
         try:
@@ -273,6 +288,7 @@ def _prepare(new: Path) -> None:
         conn.execute("DELETE FROM feed_items WHERE source = 'heimdal' AND item_key LIKE ?", (SILENT_AFTER + "%",))
         conn.execute("INSERT OR REPLACE INTO feed_items(source, item_key, seen_at) VALUES ('heimdal', ?, ?)",
                      (SILENT_ROUND, db.now()))
+        _write_record(conn, mark)
         conn.commit()
         if conn.execute("PRAGMA journal_mode=DELETE").fetchone()[0] != "delete":
             raise RuntimeError("yedek hazırlanamadı (WAL kapatılamadı)")
@@ -347,14 +363,14 @@ def _undo(target: Path, saved: Path) -> None:
     saved_wal.unlink(missing_ok=True)
 
 
-def _prune_safety_copies(target: Path, saved: Path | None) -> None:
-    """En yeni KEEP_SAFETY kopya kalır; az önce alınan, saat geri alınmış olsa da silinmez."""
+def _prune_safety_copies(target: Path, saved: Path | None, source: Path) -> None:
+    """En yeni KEEP_SAFETY kopya kalır; az önce alınan (saat geri alınmış olsa da) ve geri yüklenen kopya silinmez."""
     copies = set(target.parent.glob(target.name + ".before-restore-*"))
     others = sorted(f for f in copies if f != saved and not f.name.endswith(SIDE_FILES))
     keep = {saved, *others[-(KEEP_SAFETY - (saved is not None)):]}
     for f in copies:
         main = next((f.with_name(f.name.removesuffix(s)) for s in SIDE_FILES if f.name.endswith(s)), f)
-        if main not in keep:
+        if main not in keep and main.resolve() != source.resolve():
             f.unlink(missing_ok=True)
 
 
@@ -374,32 +390,80 @@ def _restore_key(path: Path) -> None:
     log.info("VAPID anahtarı yedekten geri kondu")
 
 
-# -- --restore-once işareti: DATA_DIR/.restored --
+# -- --restore-once işareti: {"file", "size", "at"}. İki yerdedir: DATA_DIR/.restored (veritabanı açılmadan okunur) ve veritabanının
+# kendi içinde (feed_items). İkincisi veritabanıyla aynı anda yerine geçer: dosya yazılamasa da yedek ikinci kez yüklenip arada
+# yazılanları ezmez --
+RECORD = "restored:"
+
 
 def _marker() -> Path:
     return Path(db.DB_PATH).parent / ".restored"
 
 
+def _parse_mark(text: str) -> dict:
+    try:
+        mark = json.loads(text)
+    except ValueError:
+        return {}
+    return mark if isinstance(mark, dict) else {}
+
+
 def _read_marker() -> dict:
     try:
-        mark = json.loads(_marker().read_text())
-        return mark if isinstance(mark, dict) else {}
+        return _parse_mark(_marker().read_text())
     except (OSError, ValueError):
         return {}
 
 
-def _already_restored(path: Path) -> bool:
-    """Dosya bu arada rotasyonla silinmişse adı yeter: komut kaldığı için sunucu açılamaz hâle gelmesin."""
-    mark = _read_marker()
-    return mark.get("file") == path.name and (not path.exists() or mark.get("size") == path.stat().st_size)
+def _read_record(target: Path) -> dict:
+    if not target.exists():
+        return {}
+    try:
+        with contextlib.closing(sqlite3.connect(target, timeout=10)) as conn:
+            conn.setconfig(sqlite3.SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, True)      # bozuk veritabanının -wal'ı kopyalanana kadar dursun
+            row = conn.execute("SELECT item_key FROM feed_items WHERE source = 'heimdal' AND item_key LIKE ?", (RECORD + "%",)).fetchone()
+    except sqlite3.DatabaseError:       # bozuk veritabanı: geri yükleme zaten bunun için
+        return {}
+    return _parse_mark(row[0].removeprefix(RECORD)) if row else {}
 
 
-def _mark_restored(path: Path) -> None:
-    db.write_private(_marker(), json.dumps({"file": path.name, "size": path.stat().st_size, "at": db.now()}).encode())
+def _write_record(conn, mark: dict) -> None:
+    conn.execute("DELETE FROM feed_items WHERE source = 'heimdal' AND item_key LIKE ?", (RECORD + "%",))
+    if mark:
+        conn.execute("INSERT INTO feed_items(source, item_key, seen_at) VALUES ('heimdal', ?, ?)", (RECORD + json.dumps(mark), db.now()))
+
+
+def _write_marker(mark: dict) -> None:
+    try:
+        db.write_private(_marker(), json.dumps(mark).encode())
+    except OSError as e:
+        log.warning("%s yazılamadı (%s); geri yükleme kaydı veritabanında", _marker(), e)
+        with contextlib.suppress(OSError):      # önceki geri yüklemenin işareti yanıltmasın
+            _marker().unlink(missing_ok=True)
+
+
+def _mark_of(path: Path) -> dict:
+    return {"file": path.name, "size": path.stat().st_size, "at": db.now()}
+
+
+def _matches(mark: dict, path: Path, target: Path) -> bool:
+    """Dosya bu arada rotasyonla silinmişse adı yeter: komut kaldığı için sunucu açılamaz hâle gelmesin. Veritabanı silinmişse
+    ezilecek veri yoktur, eldeki yedek yeniden yüklenir."""
+    if mark.get("file") != path.name:
+        return False
+    return not path.exists() or target.exists() and mark.get("size") == path.stat().st_size
 
 
 def _follow_restored(final: Path) -> None:
     """Geri yüklenen dosyanın üzerine aynı adla yeni yedek yazıldı (aynı gün --backup-now): yeni boyutuyla yine "geri yüklenmiş"
     sayılır, yoksa sonraki yeniden başlatma onu geri yükleyip arada yazılanları silerdi."""
-    if _read_marker().get("file") == final.name:
-        _mark_restored(final)
+    if (_read_marker() or _read_record(Path(db.DB_PATH))).get("file") != final.name:
+        return
+    mark = _mark_of(final)
+    _write_marker(mark)
+    try:
+        with contextlib.closing(db.connect()) as conn:
+            _write_record(conn, mark)
+            conn.commit()
+    except sqlite3.Error as e:
+        log.warning("geri yükleme kaydı güncellenemedi (%s)", e)

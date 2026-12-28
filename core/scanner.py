@@ -33,6 +33,7 @@ MAX_BACKOFF = 1800
 MIN_WAIT = 30                  # tur, tarama aralığından uzun sürse de sonrakinden önce bu kadar beklenir (sn)
 MARK_KEEP_DAYS = 1             # çalışmayacak bir kaynağın 'running:' işareti bu kadar gün sonra silinir
 ERROR_RETRY_MINUTES = 60
+RECENT_SECONDS = 3600          # açılışta son tarama bundan yeniyse sistem kapalı kalmamış sayılır (settling)
 UPKEEP_RETRY_SECONDS = 3600    # başarısız yedek ve bakım en sık bu aralıkla yeniden denenir
 # feed_items('heimdal', …): geri yüklemeden sonraki ilk tur bitene kadar durur (core/backup.py koyar)
 SILENT_ROUND = "silent-round"
@@ -139,6 +140,7 @@ class Scanner:
         self.maintenance_error: str | None = None
         self._db_unreachable = False         # maintenance_error yalnızca veritabanına bağlanılamamasından
         self._first_loop_done = False
+        self._was_running = False            # açılışta son taramanın üzerinden RECENT_SECONDS geçmemişti
         self._backup_retry_at = self._maintenance_retry_at = 0.0     # time.monotonic()
         self._ran: dict[str, tuple[float, float]] = {}     # kaynak -> (çalıştığı turun başı, bittiği an)
         self._retry_errors = False   # kesinti yeni bitti: hatalı kaynaklar sıralarını beklemeden denenir
@@ -160,8 +162,9 @@ class Scanner:
 
     def settling(self) -> bool:
         """Motor çalışıyor ama açılıştan beri ilk turunu bitirmedi: uzun süre kapalı kalmış sistemin eski yedeği ve
-        kaynak hataları birazdan düzelebilir, henüz uyarı verilmez."""
-        return self.thread is not None and not self._first_loop_done
+        kaynak hataları birazdan düzelebilir, henüz uyarı verilmez. Kısa süre önce tarayan sistem kapalı kalmamıştır: sık
+        yeniden başlayan süreç eski bir arızayı gizlemesin."""
+        return self.thread is not None and not self._first_loop_done and not self._was_running
 
     def health(self, detail: bool = True) -> tuple[bool, list[str]]:
         """(sağlıklı mı, sorunlar). Arka plan motoru kapalıysa (HEIMDAL_SCANNER=0) yalnızca API kontrol edilir."""
@@ -204,7 +207,11 @@ class Scanner:
             return None
         lock = ScanLock()
         try:
-            if not lock.acquire():
+            try:
+                free = lock.acquire()
+            except OSError as e:        # kilit dosyası açılamıyor: kilitsiz de olsa tarama durmasın
+                free = ScanLock._unsupported(str(e))
+            if not free:
                 log.warning("başka bir süreç tarıyor (%s), bu tur atlandı", lock.path)
                 return None
             return self._scan(force, trigger)
@@ -222,6 +229,8 @@ class Scanner:
                 from core import notifier
                 notifier.start_round()
                 silent_after = self._silent_after(conn)
+                # Sessiz turda her kaynak okunur: sırası sonra gelen, yedekten sonra bildirdiğini ikinci turda yinelerdi
+                force = force or silent_after is not None
                 due = [c for c in self.collectors if force or self._due(conn, c)]
                 self._retry_errors = False
                 due, interrupted = self._order(conn, due)
@@ -423,7 +432,21 @@ class Scanner:
         except Exception:  # onarılamasa da tarama başlasın; günlük bakım yeniden dener
             log.exception("açılışta seviye onarımı yapılamadı")
 
+    @staticmethod
+    def _ran_recently() -> bool:
+        try:
+            conn = db.connect()
+            try:
+                last = conn.execute("SELECT MAX(last_run) FROM source_state").fetchone()[0]
+            finally:
+                conn.close()
+        except Exception:       # veritabanı okunamıyor: o sorun ayrıca bildirilir
+            log.exception("son taramanın zamanı okunamadı")
+            return False
+        return bool(last) and last >= _iso(time.time() - RECENT_SECONDS)
+
     def loop(self):
+        self._was_running = self._ran_recently()        # ilk tur last_run'ı değiştirmeden önce
         self._repair_levels()
         while not self._stop.is_set():
             force, self._force = self._force, False

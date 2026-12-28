@@ -343,6 +343,10 @@ def test_old_backup_and_never_ok_wait_for_first_round(src, monkeypatch):
     c, s = src
     s.scan(force=True)
     _age_marker(hours=25)
+    conn = db.connect()
+    conn.execute("UPDATE source_state SET last_run = ?", (ago(hours=5),))
+    conn.commit()
+    conn.close()
     f = backup.make_backup()
     old = time.time() - 72 * 3600
     os.utime(f, (old, old))
@@ -359,6 +363,41 @@ def test_old_backup_and_never_ok_wait_for_first_round(src, monkeypatch):
     s2.loop()
     assert seen == [set()]                                                   # tur bitti, yedek daha alınmadı
     assert keys(system.health_state(s2)) == {"backup", "never_ok:src"}
+
+
+@pytest.mark.parametrize("ran,hidden", [({"minutes": 10}, False), ({"hours": 5}, True), (None, True)])
+def test_frequent_restarts_do_not_hide_an_old_backup(src, monkeypatch, ran, hidden):
+    """Son tarama bir saatten yeniyse sistem kapalı kalmamıştır: eski yedek ve hiç çalışmayan kaynak hemen bildirilir."""
+    c, s = src
+    if ran:
+        s.scan(force=True)
+        _age_marker(hours=25)
+        conn = db.connect()
+        conn.execute("UPDATE source_state SET last_run = ?", (ago(**ran),))
+        conn.commit()
+        conn.close()
+    f = backup.make_backup()
+    old = time.time() - 72 * 3600
+    os.utime(f, (old, old))
+    s2, seen = Scanner([c]), []
+    s2.thread = mock.Mock(is_alive=lambda: True)
+    assert keys(system.health_state(s2)) == set()                            # daha başlamadı
+
+    def scan(**kw):
+        for _ in range(2):                                                   # tur sürerken yazılan last_run ölçülmez
+            seen.append(keys(system.health_state(s2)))
+            conn = db.connect()
+            db.set_source_state(conn, "src", "error")
+            conn.commit()
+            conn.close()
+        return []
+    monkeypatch.setattr(s2, "scan", scan)
+    monkeypatch.setattr(s2, "_maybe_backup", lambda: None)
+    monkeypatch.setattr(s2, "_maybe_maintain", lambda: None)
+    monkeypatch.setattr(s2._wake, "wait", lambda t: s2._stop.set())
+    s2.loop()
+    assert seen == ([set()] * 2 if hidden else [{"backup", "never_ok:src"}] * 2)
+    assert "backup" in keys(system.health_state(s2))
 
 
 def test_disk_warning_does_not_flap(monkeypatch):

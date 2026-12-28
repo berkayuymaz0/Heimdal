@@ -54,7 +54,7 @@ HEIMDAL_SCANNER=0 .venv/bin/python scheduler.py --once --enrich-limit 60000
 
 Tek süreç/tek worker çalıştırın: tarama motoru API sürecinin içinde bir iş parçacığıdır. Aynı anda tek süreç tarar
 (`DATA_DIR/scan.lock`): sunucu o anda tarıyorsa `scheduler.py --once` bunu söyleyip çıkar, komut tararken sunucu o turu atlar.
-Süreç ölünce kilit kendiliğinden kalkar.
+Süreç ölünce kilit kendiliğinden kalkar; 90 dakikayı aşan `--once` da kapatılır (`HEIMDAL_WATCHDOG_MINUTES`).
 
 ### API anahtarları
 
@@ -92,7 +92,7 @@ veritabanında kalmış eski değerin (ör. yerelden taşınan yedek) önüne ge
   yedek, yapılamayan bakım, az disk, Telegram gönderim hatası. Kapalı veya yapılandırılmamış kaynak uyarı vermez. `issues` hepsini
   değişmeyen bir anahtarla (`stale:cisa_kev`, `backup` …) verir. Başarısız yedek ve bakım saatte bir yeniden denenir;
   bakımın son adımları (`VACUUM`, `PRAGMA optimize`, WAL kesme) başarısızsa ertesi günkü bakımda. "Yedek eski" ve "hiç başarılı olmadı"
-  uyarıları açılıştan sonraki ilk tur bitmeden verilmez.
+  uyarıları açılıştan sonraki ilk tur bitmeden verilmez (son tarama bir saatten yeniyse hemen verilir).
 - Tarama turu hata verirse motor durmaz; art arda hatalarda aralık 5 → 10 → 20 → 30 dakikaya uzar. Aralık tur başlangıcından
   sayılır, iki tur arasında en az 30 saniye beklenir. Çalışan kaynakların hepsi hata verirse (tam ağ kesintisi) tur başarısızdır;
   kapalı kaynaklar ve o tur ağa soracak bir şeyi olmayanlar hesaba katılmaz, "değişmedi" (304) yanıtı başarıdır. Tek bir
@@ -180,7 +180,7 @@ gizlidir (yedek, API anahtarlarını da içerebilir); paylaşma. Son yedek `/api
 ```
 
 Geri yükleme yedeği ayrı bir dosyada denetler (bütünlük, Heimdal veritabanı olması, bu sürüme göçü), mevcut veritabanını son yazılarıyla
-birlikte `heimdal.db.before-restore-<zaman>` olarak saklar (en yeni iki kopya kalır) ve dosyayı tek adımda değiştirir. Hangi adımda
+birlikte `heimdal.db.before-restore-<zaman>` olarak saklar (en yeni iki kopya ve geri yüklenen kopya kalır) ve dosyayı tek adımda değiştirir. Hangi adımda
 kesilirse kesilsin yerinde ya eski ya yeni veritabanı durur. Diskte yedeğin açılmış hâli ile mevcut veritabanının kopyası kadar boş
 yer gerekir.
 
@@ -189,12 +189,12 @@ yer gerekir.
 - VAPID anahtarı yalnızca yerinde anahtar yoksa yedekten konur; olan anahtarın üzerine yazılmaz. Yeni bir makineye taşırken iki
   dosyayı aynı klasöre koy, yoksa mevcut push abonelikleri geçersizleşir.
 - Geri yüklemeden sonraki **ilk tur sessizdir**: yedekten bu yana olan ve büyük bölümü zaten bildirilmiş yükselmeler yeniden
-  gönderilmez, listede ve günlük özette görünür. Yedek alındığında gönderilmeyi bekleyen 24 saatten yeni olaylar yine gider. Yarıda
+  gönderilmez, listede ve günlük özette görünür. Bu turda sırası gelmemiş kaynaklar da okunur. Yedek alındığında gönderilmeyi bekleyen 24 saatten yeni olaylar yine gider. Yarıda
   kesilen, hiçbir kaynağın okunamadığı ya da yalnızca seçili kaynakları tarayan (`--only`) tur sessizliği bitirmez.
 
 Railway'de: `railway ssh` ile `ls /data/backups` çalıştırıp yedeği seç. Başlatma komutunu (`railway.json` → `startCommand`)
 `python scheduler.py --restore-once /data/backups/<dosya> && uvicorn api.app:app --host 0.0.0.0 --port ${PORT:-8000}` yapıp yeniden deploy et
-(geri yükleme sunucu açılmadan önce çalışır). `--restore-once` aynı dosyayı (adı ve boyutu `DATA_DIR/.restored` içinde) ikinci kez
+(geri yükleme sunucu açılmadan önce çalışır). `--restore-once` aynı dosyayı (adı ve boyutu `DATA_DIR/.restored` içinde ve veritabanının kendisinde) ikinci kez
 yüklemez: komut unutulsa da sonraki yeniden başlatmalar yeni veriyi ezmez. Açıldıktan sonra komutu eski haline getir. Yedekler aynı
 volume'de durur; volume'ün kendisine karşı korunmak için ara sıra bir yedeği ve anahtarını bilgisayarına indir.
 

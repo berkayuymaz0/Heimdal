@@ -353,7 +353,7 @@ def _env(home):
                   "HTTP_PROXY": "http://127.0.0.1:9"}
 
 
-@pytest.mark.parametrize("step", [*STEPS, "_mark_restored"])
+@pytest.mark.parametrize("step", [*STEPS, "_write_marker"])
 def test_killed_restore_always_leaves_a_usable_database(home, step):
     saved = backup.make_backup()
     conn = db.connect()                                                 # son yazı yalnızca WAL'da
@@ -363,12 +363,12 @@ def test_killed_restore_always_leaves_a_usable_database(home, step):
     for when in ("before", "after"):
         r = subprocess.run([sys.executable, "-c", KILL, str(saved), step, when], env=_env(home), capture_output=True, text=True)
         assert r.returncode == 9, r.stderr
-        replaced = step == "_mark_restored" or (step, when) == ("replace", "after")
+        replaced = step == "_write_marker" or (step, when) == ("replace", "after")
         assert cves() == ({CVES[0]} if replaced else {CVES[0], CVES[1]})
         assert any(cves(c) == {CVES[0], CVES[1]} for c in copies(home)) or not replaced
     conn.close()
-    done = backup.restore(saved, once=True)                             # sonraki deneme tamamlar
-    assert (done is None) == (step == "_mark_restored") and cves() == {CVES[0]} and leftovers(home) == []
+    done = backup.restore(saved, once=True)                             # sonraki deneme tamamlar; değiştiyse yinelemez
+    assert (done is None) == (step in ("replace", "_write_marker")) and cves() == {CVES[0]} and leftovers(home) == []
     assert len(copies(home)) <= 2 and any(cves(c) == {CVES[0], CVES[1]} for c in copies(home))
 
 
@@ -392,6 +392,94 @@ def test_restore_once_accepts_another_file(home):
     newer = backup.make_backup(datetime(2026, 12, 2, tzinfo=timezone.utc))
     backup.restore(saved, once=True)
     assert backup.restore(newer, once=True) == db.DB_PATH and cves() == {CVES[0], CVES[1]}
+
+
+@pytest.mark.parametrize("command", ["--restore", "--restore-once"])
+def test_restoring_the_older_safety_copy_keeps_it(home, command, capsys):
+    saved = backup.make_backup()
+    for n in (1, 2):                                                    # kopyalar: {0, 1} ve {0, 2}
+        add(CVES[n])
+        backup.restore(saved)
+    older, newer = copies(home)
+    wal = Path(f"{older}-wal")
+    wal.write_bytes(b"")
+    add(CVES[3])
+    assert scheduler.main([command, str(older)]) == 0, capsys.readouterr().err
+    assert cves() == {CVES[0], CVES[1]} and older.exists() and wal.exists()
+    assert len(copies(home)) == 3 and cves(copies(home)[-1]) == {CVES[0], CVES[3]}
+    add(CVES[4])
+    if command == "--restore-once":
+        assert scheduler.main([command, str(older)]) == 0 and CVES[4] in cves()     # sonraki açılış
+
+
+def _deny(monkeypatch, name):
+    def fail(*a, **k):
+        raise OSError("disk hatası")
+    monkeypatch.setattr(*name, fail)
+
+
+def test_failure_after_replace_does_not_fail_the_command(home, monkeypatch, caplog):
+    """İşaret dosyası yazılamasa da "bu yedek yüklendi" bilgisi yeni veritabanının içindedir: ikinci kez yüklenmez."""
+    first = backup.make_backup(datetime(2026, 12, 1, tzinfo=timezone.utc))
+    backup.restore(first, once=True)
+    add(CVES[1])
+    saved = backup.make_backup(datetime(2026, 12, 2, tzinfo=timezone.utc))
+    real = db.write_private
+    with monkeypatch.context() as m:
+        m.setattr(db, "write_private", lambda path, data: 1 / 0 if path.name != ".restored" else _raise_os())
+        _deny(m, (backup, "_prune_safety_copies"))
+        assert scheduler.main(["--restore-once", str(saved)]) == 0
+        assert caplog.text.count("disk hatası") == 2 and not (home / ".restored").exists()
+        add(CVES[2])
+        assert backup.restore(saved, once=True) is None                 # işaret hâlâ yazılamıyor
+    assert db.write_private is real and backup.restore(saved, once=True) is None and CVES[2] in cves()
+    assert json.loads((home / ".restored").read_text())["file"] == saved.name       # ilk fırsatta yazılır
+    assert backup.restore(first, once=True) == db.DB_PATH               # başka dosya yine yüklenir
+
+
+def _raise_os():
+    raise OSError("disk hatası")
+
+
+def test_restored_record_survives_other_restores_and_backups(home):
+    other = backup.make_backup(datetime(2026, 12, 1, tzinfo=timezone.utc))
+    saved = backup.make_backup()
+    backup.restore(saved, once=True)
+    (home / ".restored").unlink()
+    add(CVES[1])
+    backup.make_backup()                                                # aynı gün, aynı ad, başka boyut
+    (home / ".restored").unlink(missing_ok=True)
+    assert backup.restore(saved, once=True) is None and CVES[1] in cves()
+    (home / ".restored").unlink()
+    backup.restore(other)                                               # başlatma komutunda saved duruyor
+    add(CVES[2])
+    assert backup.restore(saved, once=True) is None and cves() == {CVES[0], CVES[2]}
+
+
+def test_deleted_database_is_restored_again(home):
+    saved = backup.make_backup()
+    backup.restore(saved, once=True)
+    db.DB_PATH.unlink()
+    assert backup.restore(saved, once=True) == db.DB_PATH and cves() == {CVES[0]}
+
+
+def test_already_restored_needs_no_owner(home, monkeypatch):
+    saved = backup.make_backup()
+    backup.restore(saved, once=True)
+    monkeypatch.setattr(os, "geteuid", lambda: home.stat().st_uid + 1)
+    assert backup.restore(saved, once=True) is None
+
+
+def test_symlinked_database_target_is_restored(home, tmp_path):
+    saved = backup.make_backup()
+    add(CVES[1])
+    disk = tmp_path / "disk"
+    disk.mkdir()
+    os.replace(db.DB_PATH, disk / "asil.db")
+    db.DB_PATH.symlink_to(disk / "asil.db")
+    backup.restore(saved)
+    assert db.DB_PATH.is_symlink() and cves(disk / "asil.db") == cves() == {CVES[0]}
+    assert [cves(f) for f in disk.glob("asil.db.before-restore-*")] == [{CVES[0], CVES[1]}]
 
 
 # ---------------- Süreçler arası kilit ----------------
@@ -510,11 +598,33 @@ def test_without_fcntl_works_as_before(home, monkeypatch, caplog):
     assert backup.restore(saved) and caplog.text.count("dosya kilidi kullanılamıyor") == 1
 
 
-def test_scheduler_loop_starts_watchdog(home, monkeypatch):
+@pytest.mark.parametrize("args,work", [([], "loop"), (["--once"], "scan")])
+def test_scheduler_starts_watchdog(home, monkeypatch, args, work):
     calls = []
     monkeypatch.setattr(Scanner, "start_watchdog", lambda self: calls.append("watchdog"))
-    monkeypatch.setattr(Scanner, "loop", lambda self: calls.append("loop"))
-    assert scheduler.main([]) == 0 and calls == ["watchdog", "loop"]
+    monkeypatch.setattr(Scanner, work, lambda self, **kw: calls.append(work) or [])
+    assert scheduler.main(args) == 0 and calls == ["watchdog", work]
+
+
+@pytest.mark.parametrize("error", [PermissionError(13, "izin yok"), OSError(9, "EBADF")])
+def test_unusable_lock_file_does_not_stop_scanning(home, monkeypatch, caplog, error):
+    def acquire(self, wait=0):
+        raise error
+    monkeypatch.setattr(scanner_mod.ScanLock, "acquire", acquire)
+    monkeypatch.setattr(scanner_mod.ScanLock, "_unsupported_logged", False)
+    s = Scanner([Fresh([1, 2])])
+    assert [s.scan(force=True)[0]["status"] for _ in range(2)] == ["ok", "ok"]
+    assert caplog.text.count("dosya kilidi kullanılamıyor") == 1
+    with pytest.raises(OSError):
+        backup.restore(backup_file(home))                               # geri yükleme kilitsiz yapılmaz
+
+
+def backup_file(home):
+    f = home / "x.db"
+    conn = sqlite3.connect(f)
+    db.connect().backup(conn)
+    conn.close()
+    return f
 
 
 # ---------------- Sessiz ilk tur ----------------
@@ -577,6 +687,19 @@ def test_silence_covers_every_dispatch_but_not_pending_events(home, sent):
     Scanner([Fresh([1]), Slow([2]), Fresh([3])]).scan(force=True)
     assert sent == [CVES[6]]
     assert [notified(CVES[n]) for n in (1, 2, 3, 6, 7)] == [[1]] * 5 and markers() == set()
+
+
+def test_silent_round_reads_sources_that_are_not_due(home, sent):
+    """Yedekten sonra bildirdiği olayı sırası sonra gelen kaynak ikinci turda yeniden bildirmesin."""
+    class Hourly(Fresh):
+        name, interval_minutes = "hourly", 60
+    seen_before("fresh", "hourly")
+    backup.restore(backup.make_backup())
+    s = Scanner([Fresh([1, 3]), Hourly([2])])
+    s.scan()
+    assert notified(CVES[2]) == [1] and sent == [] and markers() == set()
+    s.scan()                                                            # sonrası olağan: yalnızca sırası gelen
+    assert sent == [CVES[3]]
 
 
 def test_killed_round_does_not_end_silence(home, sent, monkeypatch):
