@@ -458,7 +458,7 @@ def test_vendor_reply(tg, tmp_path, monkeypatch):
     assert "🏢 <b>Acme</b>" in t and "CVE-2026-0003" not in t
     assert t.index("CVE-2026-0001") < t.index("CVE-2026-0002")                     # 🌐 önde
     assert "🔴 1 aktif sömürü · 🟠 1 silahlanmış seviyesine yükseldi" in t
-    assert "🔴 E3 1 · 🟠 E2 1 · 🌐 E2+ 1" in t and "/?q=acme" in t
+    assert "🔴 E3 1 · 🟠 E2 1 · 🌐 E2+ 1" in t and "/?vendor=acme" in t
     assert "Gate" in telegram_bot.vendor_reply(conn, "gate", None, NOW)            # ürün adıyla da bulur
     assert "eşleşen" in telegram_bot.vendor_reply(conn, "yokboyle", None, NOW)
     assert "Kullanım" in telegram_bot.vendor_reply(conn, "n/a", None, NOW)

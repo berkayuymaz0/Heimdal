@@ -1,6 +1,5 @@
 """Zafiyet listesi ve detayı: /api/vulns, /api/vulns/{cve_id}, /api/facets/vendors, /api/events."""
 import json
-import re
 
 from fastapi import APIRouter, HTTPException, Query, Request
 
@@ -8,7 +7,8 @@ from core import db, exposure, poctrust
 from core.exploitability import CONFLICT_SQL, LEVEL_LABEL, last_rises
 from core.fixed_versions import fixed_versions
 from core.provenance import cve_groups
-from core.vendors import only_suffixes, vendor_key
+from core.vendor_search import similar_vendors, vendor_counts
+from core.vendors import vendor_key
 
 from .. import filters
 from . import error_text, iso_since
@@ -53,53 +53,6 @@ RECLASSIFIED_SQL = """(e.kind = 'drop' AND e.source = 'exploitdb' AND e.old_leve
                 AND julianday(f.seen_at) - julianday(e.at) BETWEEN 0 AND 0.01)
     AND EXISTS (SELECT 1 FROM evidence x WHERE x.cve_id = e.cve_id AND x.source = 'exploitdb' AND x.kind = 'poc'
                 AND x.detail LIKE '% · doğrulanmış' AND x.first_seen <= e.at))"""
-
-_SEPARATORS = " -_,"
-_WORD_START = re.compile(r"(?:^|(?<=[ \-_,])|(?<![^\W_])(?=[^\W_])).")
-
-
-def _join(s: str) -> str:
-    return s.translate(dict.fromkeys(map(ord, _SEPARATORS)))
-
-
-def _joined_at_word(name: str, joined: str) -> bool:
-    """Ayraçları atılmış metin, adın bir kelimesinin başından mı başlıyor? ("a c": "NVIDIA Corporation" hayır)"""
-    name = db.fold(name)
-    return any(_join(name[m.start():]).startswith(joined) for m in _WORD_START.finditer(name))
-
-
-def _vendor_counts(conn, q: str, limit: int) -> list[dict]:
-    """Adında q geçen üreticiler, E1+ kayıt sayısına göre; ad en çok kaydı olan yazımdır. Sayı, üretici filtresi gibi bütün
-    yazımları kapsar. Hiçbiri yoksa boşluk, "-", "_" ve virgül atılarak yeniden aranır ("palo-alto" -> "Palo Alto Networks").
-    Birden çok kelimede önce, ayraçsız aramada her zaman eşleşme bir kelimenin başından başlamalıdır ("a c", "NVIDIA Corporation"
-    demek değildir). Gruplama SQL'dedir: binlerce ad Python'a alınmaz."""
-    def find(cond: str, args: list, name: str = "vendor") -> list[dict]:
-        # name ve koşul kayıt başına değil ad başına bir kez hesaplanır: LIMIT -1, SQLite'ın iç sorguları dışarıyla birleştirmesini önler
-        rows = conn.execute(
-            "SELECT trim(vendor) AS vendor, SUM(n) AS count, MAX(n) FROM"      # MAX: vendor, n'si en büyük satırdan gelir
-            f" (SELECT vendor_key, vendor, COUNT(*) n FROM vulns WHERE e_level >= 1 AND {db.LISTED} AND vendor_key IN"
-            f"  (SELECT vendor_key FROM (SELECT vendor_key, vendor, {name} AS name FROM"
-            "    (SELECT DISTINCT vendor_key, vendor FROM vulns WHERE vendor_key IS NOT NULL LIMIT -1) LIMIT -1)"
-            f"  WHERE {cond}) GROUP BY vendor_key, vendor)"
-            " GROUP BY vendor_key ORDER BY count DESC, vendor_key LIMIT ?", (*args, limit)).fetchall()
-        return [{"vendor": r["vendor"], "count": r["count"]} for r in rows]
-
-    conn.create_function("joined_at_word", 2, _joined_at_word, deterministic=True)
-    word = db.fold(q)
-    joined = _join(word)
-    several = joined != word.strip(_SEPARATORS)
-    cond, args = filters.contains("name", word)
-    plain = (f"vendor_key = ? OR {cond}", [vendor_key(q), *args])
-    found = find(f"{plain[0]} AND joined_at_word(vendor, ?)", [*plain[1], joined]) if several else find(*plain)
-    if found or not joined:
-        return found
-    name = "vendor"
-    for sep in _SEPARATORS:
-        name = f"replace({name}, '{sep}', '')"
-    cond, args = filters.contains("name", joined)
-    found = find(f"{cond} AND joined_at_word(vendor, ?)", [*args, joined], name)
-    return found or (find(*plain) if several else [])      # son çare: kelime ortasından başlayan yazım ("soft corp")
-
 
 def _exact_note(conn, cve_id: str) -> str | None:
     """Tam CVE araması boş döndü: kayıt geri çekilmiş ("rejected"), diğer filtrelere takılmış ("filtered") ya da yok (None)."""
@@ -160,7 +113,7 @@ def vulns(request: Request, limit: int = Query(50, ge=1, le=500), offset: int = 
     note = _exact_note(conn, f.exact) if f.exact and not total else None
     unknown = f.vendor and not total and not conn.execute("SELECT 1 FROM vulns WHERE vendor_key = ?",
                                                           (vendor_key(f.vendor),)).fetchone()
-    suggestions = [v["vendor"] for v in _vendor_counts(conn, f.vendor, 5)] if unknown and not only_suffixes(f.vendor) else []
+    suggestions = similar_vendors(conn, f.vendor) if unknown else []
     conn.close()
     items = []
     for r in rows:
@@ -186,7 +139,7 @@ def vendor_facets(q: str = "", limit: int = Query(20, ge=1, le=100)):
     except ValueError as e:
         raise HTTPException(422, str(e))
     conn = db.connect()
-    found = _vendor_counts(conn, q, limit)
+    found = vendor_counts(conn, q, limit)
     conn.close()
     return found
 

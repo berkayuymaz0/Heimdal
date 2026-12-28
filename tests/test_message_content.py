@@ -338,22 +338,48 @@ def test_broken_warning_falls_back_to_minimal(q, out, monkeypatch):
 
 # ---------------- /vendor ----------------
 
+def test_vendor_matches_by_key_like_panel(dbx):
+    """Üretici, panelin vendor filtresiyle aynı anahtarla bulunur: yazımlar birleşir, adı benzeyen başka üretici karışmaz."""
+    for i, (v, p) in enumerate([("Fortinet, Inc.", "FortiOS"), ("Fortinet", "FortiWeb"), ("fortinet", "FortiWeb"),
+                                ("Fortinet Fan Club", "Fortinet Eklentisi")]):
+        vuln(dbx, f"CVE-2026-200{i}", 3, vendor=v, product=p)
+    dbx.execute("UPDATE vulns SET record_status = 'rejected' WHERE cve_id = 'CVE-2026-2002'")
+    text = telegram_bot.vendor_reply(dbx, "FORTINET inc", "https://h")
+    assert "🔴 E3 2 " in text and "CVE-2026-2003" not in text and "adlı üretici yok" not in text
+    assert 'href="https://h/?vendor=FORTINET%20inc"' in text
+
+
+def test_vendor_suggests_similar_names(dbx):
+    """Eşleşme yoksa panelle aynı benzer adlar; Telegram'da HTML'den kaçırılır."""
+    from core.vendor_search import similar_vendors
+    vuln(dbx, "CVE-2026-2001", 3, vendor="Palo Alto Networks", product="PAN-OS")
+    vuln(dbx, "CVE-2026-2002", 3, vendor="Palo <b> & Co", product="X")
+    text = telegram_bot.vendor_reply(dbx, "palo", None)
+    assert "eşleşen" in text and "CVE-" not in text
+    assert set(similar_vendors(dbx, "palo")) == {"Palo Alto Networks", "Palo <b> & Co"}
+    assert "<code>/vendor Palo Alto Networks</code>" in text and "<code>/vendor Palo &lt;b&gt; &amp; Co</code>" in text
+    assert "Benzer" not in telegram_bot.vendor_reply(dbx, "yokboyle", None)
+    assert "Benzer" not in telegram_bot.vendor_reply(dbx, "inc.", None)
+
+
 def test_vendor_word_boundary_and_escape(dbx):
-    for i, (v, p) in enumerate([("SAP SE", "NetWeaver"), ("Facebook", "WhatsApp")]):
-        db.ensure_vuln(dbx, f"CVE-2026-200{i}")
-        dbx.execute("UPDATE vulns SET vendor=?, product=?, e_level=3 WHERE cve_id=?", (v, p, f"CVE-2026-200{i}"))
+    vuln(dbx, "CVE-2026-2000", 3, vendor="SAP SE", product="NetWeaver")
+    vuln(dbx, "CVE-2026-2001", 3, vendor="Facebook", product="WhatsApp")
     assert "Facebook" not in telegram_bot.vendor_reply(dbx, "sap", None)
     assert "eşleşen" in telegram_bot.vendor_reply(dbx, "%%", None)
     assert "eşleşen" in telegram_bot.vendor_reply(dbx, "__", None)
 
 
-def test_vendor_falls_back_to_contains(dbx):
+def test_vendor_falls_back_to_product(dbx):
+    """Üretici bulunamazsa ürün adına bakılır ve bu söylenir: önce adında bu kelimeyle başlayanlar, yoksa ad içinde geçenler."""
     vuln(dbx, "CVE-2026-2001", 3, vendor="Facebook", product="WhatsApp")
-    text = telegram_bot.vendor_reply(dbx, "sap", None)
-    assert "Facebook" in text and "ad içinde geçenler" in text
+    text = telegram_bot.vendor_reply(dbx, "sap", "https://h")
+    assert "Facebook" in text and "adlı üretici yok" in text and "ad içinde geçenler" in text and "/?q=sap" in text
     vuln(dbx, "CVE-2026-2002", 3, vendor="Cisco", product="ASA/IOS_XE")     # noktalamadan sonra da kelime başı
+    vuln(dbx, "CVE-2026-2003", 3, vendor="Iosoft", product="Y")
     text = telegram_bot.vendor_reply(dbx, "ios", None)
-    assert "Cisco" in text and "ad içinde geçenler" not in text
+    assert "Cisco" in text and "adlı üretici yok" in text and "ad içinde geçenler" not in text
+    assert "Benzer üreticiler: <code>/vendor Iosoft</code>" in text and "CVE-2026-2003" not in text
 
 
 def test_vendor_argument_is_cut(dbx):

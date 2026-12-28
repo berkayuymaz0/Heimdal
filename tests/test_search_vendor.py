@@ -332,12 +332,12 @@ def test_separator_free_match_does_not_add_noise(api):
 @pytest.mark.parametrize("q", ["ışçğöü", "palo-alto", "bulunmayan"])
 def test_separator_free_search_costs_per_name_not_per_record(conn, q):  # noqa: F811
     """Ayraçlar her kayıtta ve her karşılaştırmada yeniden atılırsa tek istemci küçük bir sunucunun işlemcisini doldurur."""
-    from api.routes.vulns import _vendor_counts
+    from core.vendor_search import vendor_counts
     conn.executemany("INSERT INTO vulns(cve_id, first_seen, vendor, e_level) VALUES (?, 'x', ?, 1)",
                      [(f"CVE-2025-{10000 + i}", f"Firma {i % 5}") for i in range(500)])
     calls = []
     conn.create_function("replace", 3, lambda s, a, b: calls.append(1) or s.replace(a, b), deterministic=True)
-    assert _vendor_counts(conn, q, 5) == []
+    assert vendor_counts(conn, q, 5) == []
     names = conn.execute("SELECT COUNT(DISTINCT vendor) FROM vulns").fetchone()[0]
     assert names < 12 and len(calls) == 4 * names          # ad başına dört ayraç
 

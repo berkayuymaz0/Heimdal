@@ -10,10 +10,11 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
 from collectors import ALL
-from core.db import fold, like
+from core.db import fold
 from core.exploitability import CONFLICT_SQL
 from core.exposure import EXPOSURE_SQL
 from core.trend import TRENDING_HOURS
+from core.vendor_search import contains
 from core.vendors import vendor_key
 
 CVE_EXACT = re.compile(r"^CVE-\d{4}-\d{4,}$", re.I)
@@ -112,25 +113,6 @@ def words(q: str | None, limit: int | None = MAX_WORDS) -> list[str]:
     düz karakter sayılır. 'palo "pan os"' -> ["palo", "pan os"]"""
     parts = (" ".join((phrase or word).split()) for phrase, word in re.findall(r'"([^"]*)"|(\S+)', fold(q or "")))
     return list(dict.fromkeys(p for p in parts if p))[:limit]
-
-
-# SQLite'ın LIKE'ı yalnızca İngilizce harflerde büyük/küçük ayırmaz; Türkçe harfler ayrıca eşlenir (saklanan -> aranan)
-_TR_LETTERS = (("İ", "i"), ("ı", "i"), ("Ş", "ş"), ("Ç", "ç"), ("Ğ", "ğ"), ("Ö", "ö"), ("Ü", "ü"))
-
-
-def contains(col: str, word: str) -> tuple[str, list[str]]:
-    """col içinde word (fold edilmiş) geçiyor mu: (SQL koşulu, argümanlar)."""
-    pairs = [(a, b) for a, b in _TR_LETTERS if b in word]
-    plain = rf"{col} LIKE ? ESCAPE '\'"
-    if not pairs:
-        return plain, [like(word)]
-    # Harf çevirme pahalıdır: yalnızca düz aramanın tutmadığı, o harflerin yerinde başka karakterle eşleşen ve çevrilecek
-    # harflerden birini gerçekten içeren metinde yapılır
-    folded, loose = col, like(word)
-    for a, b in pairs:
-        folded, loose = f"replace({folded}, '{a}', '{b}')", loose.replace(b, "_")
-    has_letter = " OR ".join(f"instr({col}, '{a}')" for a, _ in pairs)
-    return rf"({plain} OR {plain} AND ({has_letter}) AND {folded} LIKE ? ESCAPE '\')", [like(word), loose, like(word)]
 
 
 @dataclass

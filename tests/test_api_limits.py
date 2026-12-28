@@ -103,7 +103,7 @@ def test_text_length_limit(name):
 
 
 def test_like_escapes_wildcards(conn):  # noqa: F811
-    assert filters.like("100%_a\\b") == "%100\\%\\_a\\\\b%"
+    assert db.like("100%_a\\b") == "%100\\%\\_a\\\\b%"
     conn.execute("UPDATE vulns SET title = 'yük %50 a_b c\\d' WHERE cve_id = 'CVE-2026-0002'")
     conn.execute("UPDATE vulns SET title = 'yük 150 axb cd' WHERE cve_id = 'CVE-2026-0004'")
     assert run(conn, q="yük") == ["CVE-2026-0002", "CVE-2026-0004"]
