@@ -184,7 +184,12 @@ def test_fixed_versions_skip_wildcards_and_compound():
         {"version": "6.0", "lessThan": "6.0.*", "status": "affected"},
         {"version": "0", "lessThan": "2.0.50727.9073 AND 4.7.4150.0", "status": "affected"},
         {"version": "5.10", "lessThan": "5.10.200", "status": "affected"}])}]
-    assert fixed_versions(aff) == [{"vendor": "Linux", "product": "Linux", "versions": ["5.10.200"]}]
+    # 6.0.* bütün 6.0 dalıdır; birleşik değerin nerede bittiği bilinmez, o aralık açık sayılır ve hiçbir aday kalmaz
+    assert fixed_versions(aff) == {"items": [], "more_products": 0}
+    versions = json.loads(aff[0]["versions"])
+    aff[0]["versions"] = json.dumps([versions[0], versions[2]])
+    assert fixed_versions(aff) == {"items": [{"vendor": "Linux", "product": "Linux", "more": 0, "versions": [
+        {"branch": "5.10", "fixed": "5.10.200"}]}], "more_products": 0}
 
 
 def test_osv_partial():

@@ -204,7 +204,8 @@ def test_fixed_versions():
             ' {"version": "8.0", "status": "affected", "changes": [{"at": "8.0.3", "status": "unaffected"}]},'
             ' {"version": "abc", "lessThan": "0123456789abcdef0123", "status": "affected", "versionType": "git"},'
             ' {"version": "0", "status": "unaffected"}]'}]
-    assert fixed_versions(aff) == [{"vendor": "Acme", "product": "Gate", "versions": ["7.2.5", "8.0.3"]}]
+    assert fixed_versions(aff) == {"items": [{"vendor": "Acme", "product": "Gate", "more": 0, "versions": [
+        {"branch": "7.0", "fixed": "7.2.5"}, {"branch": "8.0", "fixed": "8.0.3"}]}], "more_products": 0}
 
 
 def test_csaf_workarounds_skip_generic():

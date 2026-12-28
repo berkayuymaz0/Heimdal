@@ -401,10 +401,7 @@ function renderDetail(dr, v) {
   const cweRow = v.cwe
     ? `<dt>Zafiyet türü</dt><dd><a href="https://cwe.mitre.org/data/definitions/${esc(v.cwe.slice(4))}.html" target="_blank" rel="noopener">${esc(v.cwe)}</a>${v.cwe_name ? ` · ${esc(v.cwe_name)}` : ""}${v.cwe_type_label ? ` <span class="badge">${esc(v.cwe_type_label)}</span>` : ""}</dd>`
     : "";
-  const fixedRow = (v.fixed_versions || []).length
-    ? `<dt>Düzeltildiği sürüm</dt><dd>${v.fixed_versions.map(f => `<div>${esc([f.vendor, f.product].filter(x => x && x !== "n/a").join(" · ") || "–")}: <b>${f.versions.map(esc).join(", ")}</b></div>`).join("")}
-        <div class="sub">CVE kaydındaki sürüm aralıklarından (bu sürüm ve sonrası etkilenmiyor)</div></dd>`
-    : "";
+  const fixedRow = fixedVersionsRow(v.fixed_versions);
   const PATCH = { fixed: ["düzeltildi", "b-ok"], partial: ["kısmen düzeltildi", "b-warn"], pending: ["yama bekliyor", "b-warn"], not_affected: ["etkilenmiyor", ""], no_record: ["kayıt yok", "b-low"] };
   const DISTRO = { redhat: "Red Hat", ubuntu: "Ubuntu", debian: "Debian" };
   // Üç dağıtımda da kaydı olmayan (Linux dışı ürünler) CVE'lerde satır gösterilmez
@@ -499,6 +496,20 @@ function markRow(cve) {
   if (cve) document.querySelector(`#rows tr[data-cve="${CSS.escape(cve)}"]`)?.classList.add("sel");
 }
 
+// Düzeltildiği sürüm: dal yazılıysa sürüm yalnızca o dal içindir (14.1 dalı: 43.56)
+function fixedVersionsRow(f) {
+  const items = f?.items || [];
+  if (!items.length) return "";
+  const lines = items.map(i => {
+    const name = [i.vendor, i.product].filter(x => x && x !== "n/a").join(" · ") || "–";
+    const versions = i.versions.map(x => `${x.branch ? esc(x.branch) + (x.branch.endsWith(" öncesi") ? ": " : " dalı: ") : ""}<b>${esc(x.fixed)}</b>`).join(", ");
+    return `<div>${esc(name)}: ${versions}${i.more ? ` <span class="sub">+${esc(i.more)} sürüm</span>` : ""}</div>`;
+  }).join("");
+  const note = items.some(i => i.versions.length > 1)
+    ? "Kendi sürüm dalınız için geçerlidir; üretici bülteniyle doğrulayın" : "CVE kaydındaki sürüm aralığından";
+  return `<dt>Düzeltildiği sürüm</dt><dd>${lines}${f.more_products ? `<div class="sub">+${esc(f.more_products)} ürün</div>` : ""}
+        <div class="sub">${note}</div></dd>`;
+}
 function pocSection(v) {
   if (!v.poc_repos.length) return "";
   const bad = v.poc_repos.filter(r => r.verdict === "supheli" || r.verdict === "kaldirilmis").length;

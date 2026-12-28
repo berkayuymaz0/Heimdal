@@ -56,3 +56,18 @@ for (const k of ["conflict", "single_source", "zdi_0day", "distro_pending"]) ass
 assert.strictEqual(back.get("cwe_type"), "cmd");
 assert.strictEqual(cur(sv), null);
 console.log("JS yeni filtre testleri geçti");
+// Düzeltildiği sürüm: dal, not, kesilme bilgisi; dışarıdan gelen metin kaçışlı; eski (dizi) ya da eksik yanıt satır göstermez
+const src = fs.readFileSync(__dirname + "/../../web/index.js", "utf8");
+const fixedVersionsRow = new Function(src.match(/^const esc = .*$/m)[0] + src.slice(src.indexOf("function fixedVersionsRow("), src.indexOf("function pocSection(")) + "; return fixedVersionsRow;")();
+const item = (versions, more = 0, product = "ADC") => ({ vendor: "NetScaler", product, versions, more });
+const two = fixedVersionsRow({ items: [item([{ branch: "14.1", fixed: "43.56" }, { branch: null, fixed: "58.32" }], 2)], more_products: 3 });
+assert.ok(two.includes("NetScaler · ADC: 14.1 dalı: <b>43.56</b>, <b>58.32</b>"));
+assert.ok(two.includes("Kendi sürüm dalınız için geçerlidir; üretici bülteniyle doğrulayın"));
+assert.ok(two.includes("+2 sürüm") && two.includes("+3 ürün"));
+const single = fixedVersionsRow({ items: [item([{ branch: null, fixed: "2.5.1" }])], more_products: 0 });
+assert.ok(single.includes("CVE kaydındaki sürüm aralığından") && !single.includes("dalı") && !single.includes("+"));
+assert.ok(fixedVersionsRow({ items: [item([{ branch: "3.0 öncesi", fixed: "2.0.8" }])], more_products: 0 }).includes("ADC: 3.0 öncesi: <b>2.0.8</b>"));
+const bad = "<img src=x onerror=alert(1)>";
+assert.ok(!fixedVersionsRow({ items: [{ vendor: bad, product: bad, versions: [{ branch: bad, fixed: bad }], more: 0 }], more_products: 0 }).includes("<img"));
+for (const none of [undefined, null, [], [{ versions: ["1.0"] }], { items: [], more_products: 0 }]) assert.strictEqual(fixedVersionsRow(none), "");
+console.log("JS düzeltildiği sürüm testleri geçti");
