@@ -93,7 +93,27 @@ STATED_ROWS = [f"Exploitation | {c} | CERT-FR | Validé" for c in (
     "Date inconnue", "Depuis plusieurs semaines", "Non datée", "Aucune date", "Pas de date précise", "Inconnue",
     "Aucune information sur la date", "Aucun détail public", "Pas de détails", "Aucune information sur la date d'exploitation",
     "Aucune information sur la date d'une exploitation", "Aucune date d'exploitation", "Aucun détail sur l'exploitation",
-    "Aucune source ne confirme la date", "N'a pas été datée", "N'a pas été exploitée avant le 12 mai", "Aucune source", "-", "", "12 mai 2026")]
+    "Aucune source ne confirme la date", "N'a pas été datée", "N'a pas été exploitée avant le 12 mai", "Aucune source", "-", "", "12 mai 2026",
+    # Yadsıma yalnızca kapsamı daraltıyor, hücrenin geri kalanı gerçekleşmiş sömürüyü bildiriyor
+    "N'a pas été exploitée massivement, mais une exploitation ciblée a été constatée",
+    "N’a pas été exploitée massivement mais des exploitations ciblées ont été observées le 12 mai 2026 par l’éditeur.",
+    "Aucune exploitation massive, toutefois des attaques limitées et ciblées ont été signalées par le CERT-FR",
+    "Pas d'exploitation massive. Cependant, des cas d'exploitation active ont été confirmés depuis mai 2026",
+    "Aucune exploitation massive, mais la vulnérabilité est activement exploitée")]
+# Karşıtlık var ama hücre bu açığın gerçekten sömürüldüğünü açıkça söylemiyor: olumsuz kalır
+NEGATED_ROWS += [f"Exploitation | {c} | CERT-FR | Validé" for c in (
+    "N'a pas été exploitée, mais une exploitation est possible", "N'a pas été exploitée, mais une exploitation ciblée est probable",
+    "Pas d'exploitation connue, mais une preuve de concept a été constatée", "Aucune, mais un code d'exploitation a été observé",
+    "Pas d'exploitation connue, mais une exploitation ciblée a été constatée en laboratoire",
+    "Pas d'exploitation connue, mais une exploitation ciblée n'a pas été exclue",
+    "Pas d'exploitation connue, mais une exploitation ciblée a été constatée pour une autre vulnérabilité",
+    "Pas d'exploitation connue, mais une exploitation ciblée de CVE-2020-0001 a été constatée",
+    "Pas d'exploitation connue, mais une autre vulnérabilité est activement exploitée",
+    "Aucune exploitation connue, mais si une exploitation ciblée a été constatée, contacter le CERT-FR",
+    "Aucune exploitation connue, mais l'éditeur craint qu'une exploitation ciblée a été constatée",
+    "Pas d'exploitation massive, mais une exploitation ciblée aurait été constatée",
+    "Pas d'exploitation massive, mais une exploitation ciblée a été constatée, mais non confirmée",
+    "Pas d'exploitation massive, mais son exploitation a été confirmée", "Pas d'exploitation massive ni ciblée constatée")]
 
 
 @pytest.mark.parametrize("row,active", [(r, False) for r in EMPTY_ROWS + NEGATED_ROWS] + [(r, True) for r in STATED_ROWS])
@@ -1161,6 +1181,36 @@ def test_msrc_flip_without_revision_is_dated_today(monkeypatch, conn):
     assert _pending(conn) == [(A, 3)]
 
 
+OLD_REVISION = [{"Date": "2026-09-08T08:00:00", "Description": {"Value": "Information published."}}]
+
+
+def test_msrc_document_read_by_previous_version_counts_as_read(monkeypatch, conn):
+    """Önceki sürüm işaret yazmıyordu, yalnızca ETag'i sakladı: belge okunmuştu, yeni beyan iki okuma arasındadır."""
+    db.set_source_state(conn, "msrc", "ok")
+    conn.execute("INSERT INTO http_cache(url, etag) VALUES ('https://m/2026-09', 'x')")
+    _msrc(monkeypatch, _msrc_doc(9, cves=[(A, "Yes", OLD_REVISION)]))[0].run(conn)
+    assert conn.execute("SELECT source_date FROM evidence").fetchone()[0] == db.now()[:10] and _pending(conn) == [(A, 3)]
+
+
+@pytest.mark.parametrize("read_first", [False, True])
+def test_msrc_missing_document_is_not_counted_as_read(monkeypatch, conn, read_first):
+    """404 veren belge her turda istenmez ama okunmuş da sayılmaz: sonra gelirse içindeki eski beyan bugünün değildir."""
+    db.set_source_state(conn, "msrc", "ok")
+    recent = [_msrc_doc(i) for i in (7, 8, 9)]
+    january = lambda hours, body=None: (_msrc_doc(1, _ago(hours=hours))[0], body)
+    if read_first:
+        _msrc(monkeypatch, *recent, january(30, {"Vulnerability": []}))[0].run(conn)
+    c, fetched = _msrc(monkeypatch, *recent, january(20, _http_error(404)))
+    c.run(conn)
+    c.run(conn)
+    assert fetched.count("https://m/2026-01") == 1
+    claim = _msrc_doc(1, cves=[(A, "Yes", OLD_REVISION)])[1]
+    _msrc(monkeypatch, *recent, january(10, claim))[0].run(conn)
+    day = conn.execute("SELECT source_date FROM evidence").fetchone()[0]
+    assert (day, _pending(conn)) == ((db.now()[:10], [(A, 3)]) if read_first else ("2026-09-08", []))
+    assert not conn.execute("SELECT 1 FROM feed_items WHERE item_key LIKE 'gone:%'").fetchone()
+
+
 def test_msrc_unread_document_keeps_revision_date(monkeypatch, conn):
     db.set_source_state(conn, "msrc", "ok")
     revs = [{"Date": "2026-09-08T08:00:00", "Description": {"Value": "Information published."}}]
@@ -1261,6 +1311,17 @@ def test_unread_old_bulletin_stays_silent_until_read(monkeypatch, conn, kind):
     recompute(conn, {A}, emit_events=False)
     _bulletins(monkeypatch, kind, [(published, "x"), (published, NOTE)]).run(conn)
     assert _pending(conn) == [(A, 3)]
+
+
+@pytest.mark.parametrize("last_ok, pending", [("2026-02-05", [(A, 3)]), ("2026-03-05", [])])
+def test_android_bulletin_failing_in_first_run_is_judged_by_month(monkeypatch, conn, last_ok, pending):
+    """Adres yalnızca ayı verir ("2026-02-01"); bülten ayın 7'sinde çıkmış olabilir, eski sürüm onu okumamıştır."""
+    db.set_source_state(conn, "android", "ok")
+    conn.execute("UPDATE source_state SET last_ok = ?", (f"{last_ok}T00:00:00Z",))
+    page = lambda t: [("2026-01-05", "x"), ("2026-01-05", "x"), ("2026-02-07", t)]        # üçüncü adres 2026-02-01
+    _bulletins(monkeypatch, "android", page(ConnectionError("x"))).run(conn)
+    _bulletins(monkeypatch, "android", page(NOTE)).run(conn)
+    assert _level(conn) == 3 and _pending(conn) == pending
 
 
 # --- Haber sayfaları (B11, K2) ---

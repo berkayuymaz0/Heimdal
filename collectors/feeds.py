@@ -688,18 +688,39 @@ _NOT_EXPLOITED = re.compile(
     rf"|(?:(?:elle|(?:la|cette|les|ces) (?:vulnérabilités?|failles?)) )?(?:n['’](?:a|est|ont)|ne sont) (?:pas|jamais) "
     rf"(?:encore |été |activement ){{0,3}}{_SEEN}(?!.*\bavant\b))", re.I)
 
+# Yadsıma yalnızca kapsamı daraltıyor ("N'a pas été exploitée massivement, mais une exploitation ciblée a été constatée").
+# Kapalı liste: karşıtlıktan hücre sonuna kadar yalnızca nitelikli, gerçekleşmiş bir sömürü cümlesi olmalı. Koşul, başka bir
+# açık, laboratuvar, ikinci bir olumsuzluk gibi her ek söz hücreyi olumsuz bırakır (yanlış E3, kaçırılandan kötüdür)
+_CONTRAST = re.compile(r"[\s,;.(]{1,5}(?:mais|toutefois|cependant|néanmoins),? ")
+_HOW = r"(?:ciblée|active|limitée|ponctuelle|isolée|restreinte|sporadique)s?"
+_WHEN = (r"(?:(?: (?:le|en|depuis(?: le)?))? (?:\d{1,2}(?:er)?[ /.-])?(?:\d{1,2}[/.-]|(?:janvier|février|mars|avril|mai|juin|juillet"
+         r"|août|septembre|octobre|novembre|décembre) )?\d{4})?")
+_BY = r"(?: par (?:l['’](?:éditeur|anssi)|le cert-fr|la cisa))?"
+_BUT_EXPLOITED = re.compile(
+    rf"(?:(?:une|des|l['’]|quelques) ?(?:(?:cas d['’]|tentatives? réussies? d['’])?exploitations?|attaques?) {_HOW}(?: et {_HOW})?"
+    r" (?:a|ont) (?:déjà )?été (?:constaté|observé|signalé|confirmé|détecté|rapporté|avéré)e?s?"
+    r"|(?:elle|la vulnérabilité|cette vulnérabilité) est (?:désormais |maintenant )?(?:activement exploitée|exploitée (?:activement|de (?:manière|façon) ciblée)))"
+    rf"{_WHEN}{_BY}{_WHEN}[\s*_.)]*", re.I)
+
+
+def _denies_exploitation(cell: str) -> bool:
+    """Hücre sömürünün olmadığını söylüyor ve ardından gerçekleşmiş bir sömürü bildirmiyor mu?"""
+    m = _NOT_EXPLOITED.match(cell)
+    but = m and _CONTRAST.search(cell, m.end() - 1)
+    return bool(m) and not (but and _BUT_EXPLOITED.fullmatch(cell, but.end()))
+
 
 def certfr_row_kind(row: str, below: str = "") -> str | None:
     """Zaman çizelgesi satırının türü; sütun başlığıysa None. Başlık: "Exploitation" satırında ikinci hücresi başlık
     sözcüğü olan ("Exploitation | Date | Référence") ya da altında ayraç olup hiçbir hücresinde rakam bulunmayan satır.
     Tarihsiz gerçek satırlar ("Depuis plusieurs semaines", "Date inconnue") sayılır; içi boş ya da sömürüyü yadsıyan
-    ("Aucune connue", "Non") "Exploitation" satırı sayılmaz."""
+    ("Aucune connue", "Non") "Exploitation" satırı sayılmaz (_denies_exploitation)."""
     cells = [c.strip().lower() for c in row.strip().strip("|").split("|")]
     exploitation = cells[0] == "exploitation" and len(cells) > 1
     if (_TABLE_RULE.fullmatch(below.strip()) and not re.search(r"\d", row)) or (exploitation and cells[1] in _HEADER_WORDS):
         return None
     if exploitation:
-        nothing = all(_NO_CONTENT.fullmatch(c) for c in cells[1:]) or _NOT_EXPLOITED.match(cells[1])
+        nothing = all(_NO_CONTENT.fullmatch(c) for c in cells[1:]) or _denies_exploitation(cells[1])
         return None if nothing else "active"
     if any(w in row.lower() for w in ("preuve de concept", "preuves de concept", "code d'exploitation")):
         return "poc"

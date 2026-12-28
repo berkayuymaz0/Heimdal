@@ -331,7 +331,9 @@ class BulletinCollector(Collector):
         return super().run(conn)
 
     def _is_old(self, url: str, released: str | None) -> bool:
-        return url in self._waiting or (self._first_pass and (released or "") < self._since)
+        """released yalnızca ay ("2026-12") olabilir: o zaman ay ay karşılaştırılır."""
+        released = released or ""
+        return url in self._waiting or (self._first_pass and released < self._since[:len(released) or None])
 
     def bulletin_failed(self, url: str, released: str | None, exc: Exception) -> None:
         if not self.item_failed(url, exc) and self._is_old(url, released):

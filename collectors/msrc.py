@@ -77,16 +77,19 @@ class MsrcCollector(Collector):
         docs = http.get(UPDATES, headers=JSON).json()["value"]
         if not docs:
             raise RuntimeError("MSRC belge listesi boş, biçim değişmiş olabilir")
-        seen = {f"doc:{k}" for k in self._markers("doc:")}
-        read_ids = {k[4:].split("|")[0] for k in seen}
+        read = self._markers("doc:")
+        seen = {f"doc:{k}" for k in read | self._markers("gone:")}
+        read_ids = {k.split("|")[0] for k in read}
         fails = {f"doc:{k}": int(n) for k, n in (x.rsplit("|", 1) for x in self._markers("fail:"))}
         self._done, self._failures, self._confirmed, self._withdrawn = [], {}, set(), set()
+        self._gone = set()           # kalıcı olarak yok (404/410): yeniden istenmez ama okunmuş sayılmaz
         changed = False
         recent, rest = self._pick(docs, seen, fails)
         for doc in recent + rest:
-            # Hiç okunmamış eski belge (işaret de ETag kaydı da yok): içindeki tarihsiz beyanlar yeni gelişme değildir
-            backlog = doc not in recent and doc["ID"] not in read_ids and not self._conn.execute(
-                "SELECT 1 FROM http_cache WHERE url = ?", (doc["CvrfUrl"],)).fetchone()
+            # Bu ya da önceki sürüm (yalnızca ETag kaydı bırakıyordu) belgeyi başarıyla okudu mu?
+            read_before = doc["ID"] in read_ids or self._conn.execute(
+                "SELECT 1 FROM http_cache WHERE url = ?", (doc["CvrfUrl"],)).fetchone() is not None
+            backlog = doc not in recent and not read_before      # içindeki tarihsiz beyanlar yeni gelişme değildir
             try:
                 cvrf = self.fetch(doc["CvrfUrl"], headers=JSON, timeout=120).json()
             except NotModified:
@@ -95,6 +98,7 @@ class MsrcCollector(Collector):
             except Exception as e:                       # tek belge diğerlerini kilitlemesin
                 if self.item_failed(doc["ID"], e):
                     self._done.append(self._marker(doc))
+                    self._gone.add(self._marker(doc))
                 else:
                     self._failures[self._marker(doc)] = fails.get(self._marker(doc), 0) + 1
                 continue
@@ -116,7 +120,7 @@ class MsrcCollector(Collector):
                         "url": url,
                         "detail": f"MSRC {doc['ID']}: {(v.get('Title') or {}).get('Value', '')} (Exploited:Yes)",
                         "title": (v.get("Title") or {}).get("Value"),
-                        "source_date": noted or self._claimed(cve, url, v, backlog, doc["ID"] in read_ids),
+                        "source_date": noted or self._claimed(cve, url, v, backlog, read_before),
                         "silent": backlog and not noted,
                     }
                 elif any(EXPLOITED_NO.search(t) for t in texts):
@@ -145,6 +149,10 @@ class MsrcCollector(Collector):
             conn.execute("DELETE FROM feed_items WHERE source = ? AND item_key LIKE ?", (self.name, f"fail:{doc_id}|%"))
             if key in self._failures:
                 self._mark(conn, f"fail:{key.removeprefix('doc:')}|{self._failures[key]}")
+                continue
+            conn.execute("DELETE FROM feed_items WHERE source = ? AND item_key LIKE ?", (self.name, f"gone:{doc_id}|%"))
+            if key in self._gone:          # önceki sürümü okunduysa "doc:" işareti kalır
+                self._mark(conn, f"gone:{key.removeprefix('doc:')}")
             else:
                 conn.execute("DELETE FROM feed_items WHERE source = ? AND item_key LIKE ?", (self.name, f"doc:{doc_id}|%"))
                 self._mark(conn, key)

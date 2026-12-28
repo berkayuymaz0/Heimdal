@@ -63,12 +63,13 @@ class AndroidCollector(BulletinCollector):
         if not links:
             raise RuntimeError("bülten listesinde aylık bülten linki bulunamadı, biçim değişmiş olabilir")
         for url in links:
+            month = url.rsplit("/", 1)[-1][:7]
             try:
                 page = http.get(url, timeout=60).content.decode("utf-8", "replace")
             except Exception as e:
-                self.bulletin_failed(url, published_date("", url), e)
+                # Yayın günü okunamadı, adresteki "01" gün değildir: ayın 7'sinde çıkan yeni bülten eski sayılmasın
+                self.bulletin_failed(url, month, e)
                 continue
-            month = url.rsplit("/", 1)[-1][:7]
             published = published_date(page, url)
             for cve, snippet in parse_bulletin(page).items():
                 yield self.exploited(cve, url, published, f"Android bülteni {month} — “{snippet}”")
