@@ -1,7 +1,7 @@
 [hidden] { display: none !important; }
 :root {
   --bg: #0e1116; --panel: #161b22; --line: #2a313c; --text: #e6edf3; --muted: #8b949e;
-  --e3: #f85149; --e2: #f0883e; --e1: #d29922; --e0: #6e7681; --accent: #58a6ff;
+  --e3: #f85149; --e2: #f0883e; --e1: #d29922; --e0: #7d8590; --accent: #58a6ff;
   --ok: #3fb950; --trend: #db61a2; --hover: #1c2230; --sel: #1c2a3f;
   --r: 10px; --hdr: 58px;
 }
@@ -55,6 +55,7 @@ header { position: sticky; top: 0; z-index: 30; display: flex; align-items: cent
 #scanStatus span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #scanStatus::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); flex: none;
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 20%, transparent); }
+#scanStatus.old::before { background: var(--e1); box-shadow: 0 0 0 3px color-mix(in srgb, var(--e1) 20%, transparent); }
 #scanStatus.busy { color: var(--e1); border-color: color-mix(in srgb, var(--e1) 40%, var(--line)); }
 #scanStatus.busy::before { background: var(--e1); box-shadow: 0 0 0 3px color-mix(in srgb, var(--e1) 20%, transparent); animation: pulse 1.1s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: .25; } }
@@ -62,6 +63,7 @@ header { position: sticky; top: 0; z-index: 30; display: flex; align-items: cent
 #scanStatus.bad::before { background: var(--e3); box-shadow: 0 0 0 3px color-mix(in srgb, var(--e3) 20%, transparent); }
 #netbar { background: color-mix(in srgb, var(--e3) 14%, var(--panel)); border-bottom: 1px solid color-mix(in srgb, var(--e3) 45%, var(--line));
   color: var(--text); font-size: 13px; padding: 8px 20px; text-align: center; }
+@media (min-width: 861px) { #netbar.health { display: none; } }   /* geniş ekranda tarama etiketinde yazar */
 .st-warn { color: var(--e1); }
 
 main { padding: 20px 24px 48px; max-width: 1440px; margin: 0 auto; }
@@ -183,6 +185,7 @@ details.dd select { height: 30px; }
 tr.r3 { --c: var(--e3); } tr.r2 { --c: var(--e2); } tr.r1 { --c: var(--e1); } tr.r0 { --c: var(--e0); }
 .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .cve { white-space: nowrap; font-size: 13px; }
+.c-date .sub { max-width: 135px; margin-left: auto; white-space: normal; }
 .title { max-width: 520px; }
 .title .t { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .title .sub { margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 480px; }
@@ -217,8 +220,12 @@ td.empty { text-align: center; padding: 56px 12px !important; color: var(--muted
 .b-ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 55%, transparent); background: color-mix(in srgb, var(--ok) 9%, transparent); }
 .b-conflict { color: var(--e2); border-color: var(--e2); border-style: double; border-width: 3px; line-height: 14px; font-weight: 600; }
 
-.legend { display: flex; flex-wrap: wrap; gap: 8px 20px; margin-top: 16px; padding: 0 4px; color: var(--muted); font-size: 12px; }
-.legend span.item { display: inline-flex; align-items: center; gap: 7px; }
+/* ---- seviye ve rozet açıklaması ---- */
+#legend { margin-bottom: 14px; padding: 0 4px; color: var(--muted); font-size: 12.5px; }
+#legend > summary { width: fit-content; cursor: pointer; }
+#legend > summary:hover { color: var(--text); }
+#legend ul { list-style: none; margin: 8px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 4px 24px; }
+#legend .lvl { margin-right: 4px; }
 
 /* ---- detay çekmecesi ---- */
 #backdrop { position: fixed; inset: 0; z-index: 40; background: #000a; opacity: 0; pointer-events: none; transition: opacity .18s; }
@@ -289,13 +296,29 @@ dt { color: var(--muted); } dd { margin: 0; overflow-wrap: anywhere; }
   header { flex-wrap: wrap; padding: 10px 14px; } #scanStatus { display: none; }
   main { padding: 14px; }
   .stats-sub { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .c-cvss, .c-ev { display: none; }
+  .c-cvss { display: none; }
   .title, .title .sub { max-width: none; } .title .sub { white-space: normal; }
   .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .keyrow { grid-template-columns: 1fr; }
   .resultbar { flex-direction: column-reverse; gap: 0; }
-  .tablewrap { overflow-x: auto; }
-  #vulnTable th { position: static; }
+  /* tablo -> kart: 1. satır seviye · CVE · EPSS, 2. satır başlık/ürün, 3. satır sinyal rozetleri, 4. satır sıralanan tarih.
+     Kaynak rozetleri ayrıntıdadır */
+  #vulnTable thead { display: none; }
+  #vulnTable, #vulnTable tbody { display: block; }
+  #vulnTable tbody tr { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 10px; align-items: center;
+    padding: 10px 12px; border-bottom: 1px solid var(--line); box-shadow: inset 3px 0 0 var(--c, transparent); }
+  #vulnTable td { padding: 0; border: 0; }
+  #vulnTable tbody tr td:first-child { box-shadow: none; }
+  #vulnTable td.title { grid-column: 1 / -1; grid-row: 2; max-width: none; margin-top: 6px; }
+  #vulnTable td:nth-child(5) { grid-column: 3; grid-row: 1; font-size: 12.5px; }
+  #vulnTable td:nth-child(5)::before { content: "EPSS "; color: var(--muted); font-size: 11px; }
+  #vulnTable td.ev { grid-column: 1 / -1; grid-row: 3; max-width: none; }
+  .srcs { display: none; }
+  #vulnTable td.c-date { grid-column: 1 / -1; grid-row: 4; text-align: left; margin-top: 4px; font-size: 12px; color: var(--muted); }
+  #vulnTable td.c-date::before { content: attr(data-label) " "; }
+  #vulnTable td.c-date .sub { display: inline; margin-left: 4px; }
+  #vulnTable td.empty { display: block; grid-column: 1 / -1; padding: 40px 12px !important; }
+  .meter { margin-top: 4px; }
 }
 /* ---- telefon ---- */
 @media (max-width: 600px) {
@@ -329,22 +352,6 @@ dt { color: var(--muted); } dd { margin: 0; overflow-wrap: anywhere; }
   details.dd > div { left: 0; right: 0; min-width: 0; max-width: none; max-height: 60vh; }
   details.dd label { white-space: normal; }
   #sort { width: 100%; }
-  /* tablo -> kart: 1. satır seviye · CVE · EPSS, 2. satır başlık/ürün */
-  #vulnTable thead { display: none; }
-  #vulnTable, #vulnTable tbody { display: block; }
-  #vulnTable tbody tr { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 10px; align-items: center;
-    padding: 10px 12px; border-bottom: 1px solid var(--line); box-shadow: inset 3px 0 0 var(--c, transparent); }
-  #vulnTable td { padding: 0; border: 0; }
-  #vulnTable tbody tr td:first-child { box-shadow: none; }
-  #vulnTable td.title { grid-column: 1 / -1; grid-row: 2; max-width: none; margin-top: 6px; }
-  #vulnTable td:nth-child(5) { grid-column: 3; grid-row: 1; font-size: 12.5px; }
-  #vulnTable td:nth-child(5)::before { content: "EPSS "; color: var(--muted); font-size: 11px; }
-  #vulnTable td.c-pub { grid-column: 1 / -1; grid-row: 3; text-align: left; margin-top: 4px; font-size: 12px; color: var(--muted); }
-  #vulnTable td.c-pub::before { content: "Yayın "; }
-  #vulnTable td.c-pub .sub { display: inline; margin-left: 4px; }
-  #vulnTable td.empty { display: block; grid-column: 1 / -1; padding: 40px 12px !important; }
-  .title .sub { max-width: none; }
-  .meter { margin-top: 4px; }
   .pager { padding: 10px; }
   .dhead { padding: 12px 14px; }
   .dbody { padding: 14px 14px 32px; }

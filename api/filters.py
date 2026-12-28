@@ -19,7 +19,7 @@ from core.vendors import vendor_key
 CVE_EXACT = re.compile(r"^CVE-\d{4}-\d{4,}$", re.I)
 DEFAULT_LEVELS = (3, 2, 1)
 DATE_FIELDS = ("change", "published", "kev", "any")
-DATE_LABELS = {"change": "seviye değişimi", "published": "yayın", "kev": "KEV'e eklenme", "any": "herhangi bir aktivite"}
+DATE_LABELS = {"change": "seviye yükselmesi", "published": "yayın", "kev": "KEV'e eklenme", "any": "herhangi bir aktivite"}
 # Düşük güvenli kanıt üreten kaynaklar: seçilirlerse düşük güvenli kanıt da sayılır
 # (Rapid7 yalnızca kendi gözlemini yüksek güvenle verir; aktardığı haberler düşük güvenlidir)
 LOW_ONLY_SOURCES = {"thehackernews", "bleepingcomputer", "securityweek", "therecord", "helpnetsecurity", "rapid7"}

@@ -10,7 +10,7 @@ from urllib.parse import parse_qsl, urlsplit
 import pytest
 
 from core import db
-from core.exploitability import recompute
+from core.exploitability import _refresh_last_change, recompute
 
 pytest.importorskip("httpx2")
 from fastapi.testclient import TestClient  # noqa: E402
@@ -218,3 +218,33 @@ def test_every_linked_number_equals_its_list(conn, get):
     for n in numbers:
         assert n["shown"] > 0, n                          # veri her sayıyı sınıyor
         assert get("/api/vulns", **dict(parse_qsl(urlsplit(n["url"]).query)))["total"] == n["shown"], n
+
+
+def test_list_gives_levels_of_the_last_rise(conn, get):
+    """old_level/new_level, last_change'i belirleyen olayındır: iptal edilen, geri yükselen, geç gelen ve şimdiki
+    seviyenin altından başlamayan yükselmeler ona karışmaz; düşüşten sonra da tarihle uyumlu kalır."""
+    def rise(cve):
+        v = get("/api/vulns?levels=3,2,1,0&sort=changed&q=" + cve)["items"][0]
+        return v["last_change"] and v["last_change"][:10], v["old_level"], v["new_level"]
+
+    vuln(conn, "CVE-2026-7001", 3)
+    event(conn, "CVE-2026-7001", 0, 1, "2026-12-01T00:00:00Z")
+    event(conn, "CVE-2026-7001", 1, 3, "2026-12-10T00:00:00Z")
+    event(conn, "CVE-2026-7001", 3, 2, "2026-12-12T00:00:00Z", kind="drop")
+    event(conn, "CVE-2026-7001", 2, 3, "2026-12-13T00:00:00Z", kind="restore")
+    event(conn, "CVE-2026-7001", 0, 3, "2026-12-14T00:00:00Z", notified=2)
+    vuln(conn, "CVE-2026-7002", 1)                                  # E3'ten E1'e düştü: E1'den başlayan yükselme geçersiz
+    event(conn, "CVE-2026-7002", 0, 1, "2026-12-01T00:00:00Z")
+    event(conn, "CVE-2026-7002", 1, 3, "2026-12-10T00:00:00Z")
+    vuln(conn, "CVE-2026-7003", 3)                                  # aynı saniyede iki basamak: sonuncusu
+    event(conn, "CVE-2026-7003", 0, 1, "2026-12-10T00:00:00Z")
+    event(conn, "CVE-2026-7003", 1, 3, "2026-12-10T00:00:00Z")
+    vuln(conn, "CVE-2026-7004", 3)                                  # ilk taramada sessizce E3
+    event(conn, "CVE-2026-7004", 1, 3, "2026-12-10T00:00:00Z", kind="late")
+    for cve, level in (("CVE-2026-7001", 3), ("CVE-2026-7002", 1), ("CVE-2026-7003", 3), ("CVE-2026-7004", 3)):
+        _refresh_last_change(conn, cve, level)
+    conn.commit()
+    assert rise("CVE-2026-7001") == ("2026-12-10", 1, 3)
+    assert rise("CVE-2026-7002") == ("2026-12-01", 0, 1)
+    assert rise("CVE-2026-7003") == ("2026-12-10", 1, 3)
+    assert rise("CVE-2026-7004") == (None, None, None)

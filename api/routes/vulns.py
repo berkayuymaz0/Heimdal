@@ -5,7 +5,7 @@ import re
 from fastapi import APIRouter, HTTPException, Query, Request
 
 from core import db, exposure, poctrust
-from core.exploitability import CONFLICT_SQL, LEVEL_LABEL
+from core.exploitability import CONFLICT_SQL, LEVEL_LABEL, last_rises
 from core.fixed_versions import fixed_versions
 from core.provenance import cve_groups
 from core.vendors import only_suffixes, vendor_key
@@ -87,7 +87,8 @@ def _exact_note(conn, cve_id: str) -> str | None:
 def vulns(request: Request, limit: int = Query(50, ge=1, le=500), offset: int = Query(0, ge=0, le=1_000_000)):
     """Filtreler için bkz. api/filters.py. Yanıtta seviye facet'leri ve uygulanan filtre özeti de döner.
     levels: gerçekten uygulanan seviyeler (tam CVE aramasında hepsi). note: tam CVE araması neden boş (_exact_note).
-    suggestions: üretici adı hiçbir kayıtla eşleşmediyse benzer adlar."""
+    suggestions: üretici adı hiçbir kayıtla eşleşmediyse benzer adlar. Kayıtlarda old_level/new_level: last_change
+    tarihli yükselmenin seviyeleri (yükselme yoksa null)."""
     try:
         f = filters.parse(dict(request.query_params))
     except ValueError as e:
@@ -130,6 +131,7 @@ def vulns(request: Request, limit: int = Query(50, ge=1, le=500), offset: int = 
             FROM vulns v WHERE {w} ORDER BY {filters.SORTS[f.sort]} LIMIT ? OFFSET ?""",
         [*args, limit, offset],
     ).fetchall()
+    rises = last_rises(conn, [r["cve_id"] for r in rows])
     note = _exact_note(conn, f.exact) if f.exact and not total else None
     unknown = f.vendor and not total and not conn.execute("SELECT 1 FROM vulns WHERE vendor_key = ?",
                                                           (vendor_key(f.vendor),)).fetchone()
@@ -144,6 +146,7 @@ def vulns(request: Request, limit: int = Query(50, ge=1, le=500), offset: int = 
         d["trending"] = bool(d["trending_at"] and d["trending_at"] >= fresh)
         if not (d["hype_at"] and d["hype_at"] >= fresh):      # cvemon puanı yalnızca son 48 saatte listelendiyse
             d["hype"] = d["hype_rank"] = None
+        d["old_level"], d["new_level"] = rises.get(d["cve_id"], (None, None))
         d["level_label"] = LEVEL_LABEL[d["e_level"]]
         d["conflict"], d["zdi_0day"] = bool(d["conflict"]), bool(d["zdi_0day"])
         d["cwe_type"] = filters.cwe_type(d["cwe"])

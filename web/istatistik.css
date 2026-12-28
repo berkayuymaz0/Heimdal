@@ -1,6 +1,6 @@
 :root {
   --bg: #0e1116; --panel: #161b22; --line: #2a313c; --grid: #222934; --text: #e6edf3; --muted: #8b949e;
-  --e3: #f85149; --e2: #f0883e; --e1: #d29922; --e0: #6e7681; --accent: #58a6ff; --hover: #1c2230; --r: 10px;
+  --e3: #f85149; --e2: #f0883e; --e1: #d29922; --e0: #7d8590; --accent: #58a6ff; --hover: #1c2230; --r: 10px;
 }
 * { box-sizing: border-box; }
 html { color-scheme: dark; }

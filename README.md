@@ -254,7 +254,8 @@ Her grafiğin altında tablo görünümü vardır.
   istatistiğinde kullanılır. Bildirim, zaman çizelgesindeki yükselme anı ve "son 24 saatte yükselen" sayısı ise
   Heimdal'ın yükselmeyi gördüğü andır.
 - Detay panelinde "Exploit hızı": ilk kamuya açıklamadan ilk public exploit'e, ilk silaha ve ilk sömürüye kaç gün
-  geçtiği (negatifse açıklamadan önce, yani 0-day). İlk açıklama: CVE kaydının yayını, üretici/CERT bülteni (MSRC,
+  geçtiği. Yalnızca açıklamadan önceki **sömürü** "0-day" diye yazılır; CVE kaydından önceki PoC "CVE kaydından N gün önce"dir
+  (eski kayıtlarda numara sonradan verilmiştir). İlk açıklama: CVE kaydının yayını, üretici/CERT bülteni (MSRC,
   Apple, Chrome, Android, Fortinet, Cisco, Palo Alto, Ivanti, CISA ICS), ZDI advisory'si ve Project Zero'nun yama
   tarihinden en erkeni. CVE kaydı çoğu zaman bültenden haftalar-aylar sonra yayımlanır (Chrome CVE-2019-5786: bülten
   Mart, kayıt Haziran); yalnızca kayda göre ölçülse 0-day'ler şişerdi. Sıralama: *exploit hızı*; filtre: *Diğer → Exploit hızı*.
@@ -266,6 +267,21 @@ Her grafiğin altında tablo görünümü vardır.
 `http://localhost:8000/nasil.html` (üst bardaki "❓ Nasıl çalışır"): karar akışı, seviye ve güven kuralları, kaynak tablosu (canlı),
 tarama döngüsü, gündem ve PoC güven analizi. **Karar inceleyici** bir CVE için seviyenin hangi kanıtlarla, hangi adımlarla
 belirlendiğini gösterir; detay panelindeki "Bu karar nasıl verildi?" bağlantısı da buraya gelir.
+
+## Liste ve çekmece
+
+- **Son sütun etkin sıralamanın tarihidir**, tarih yoksa "–" yazar: seviye, son yükselme ve acil sıralamasında *Yükselme* (son yükselmenin
+  seviyeleriyle, ör. "E1 → E3"; API'de `last_change`, `old_level`, `new_level`), KEV'de *KEV'e eklenme*, KEV yama tarihinde *Son tarih*,
+  exploit hızında *İlk sömürü* (açıklamaya göre gün farkıyla). Yayın, EPSS, CVSS ve gündem sıralamasında *Yayın*.
+- Kaynak rozetinin üzerine gelince kaynağın tam adı, kanıt türü ve sayısı yazar. Kesikli rozet düşük güvenlidir (haber, topluluk, şüpheli
+  PoC). Bütün seviye ve rozetlerin açıklaması tablonun üstündeki "Seviyeler ve rozetler ne anlama geliyor?" bölümündedir.
+- 860 px ve altında satırlar karttır: sinyal rozetleri (🌐, ransomware, ⚖, ⚠…) görünür, kaynak rozetleri yalnızca çekmecededir. Üst barda yer
+  olmadığı için tarama arızası bant olarak çıkar.
+- "Son tarama" bugün değilse saat yerine yaşı yazar ("10 gün önce") ve noktası sarıdır; son bir saat içindeki tarama gece yarısını geçse de
+  eski sayılmaz.
+- Çekmecede CVSS puanının sürümü yazar, etkilenen ürünlerin ilk 20'si açık gelir.
+- Klavye: Enter satırı açar, Esc çekmeceyi ya da açık filtre menüsünü kapatır. Liste kendiliğinden yenilenince odak ve açık kaydın vurgusu
+  aynı CVE'de kalır. Satırdan metin seçmek çekmeceyi açmaz.
 
 ## Filtreler ve hazır görünümler
 
@@ -387,7 +403,7 @@ CVE numarası geçen hikâye/yorumlar (`collectors/ycombinator.py`, Algolia HN S
 **farklı kişi** olarak sayılır. Otomatik hesaplar sayılmaz: son 30 günde 50 veya daha fazla farklı CVE paylaşan
 yazarlar (CVE botları, `lore.kernel.org`, HKCERT gibi yayın siteleri). Ölçümde bahsetmelerin %85'i bu hesaplardan
 geliyordu; ham sayımda yeni bir CVE'yi beş bot paylaşınca gündem oluşuyordu. Liste sabit değildir, her hesapta yenilenir.
-24 saatte ≥5 kişi ve önceki 7 günün günlük ortalamasının ≥3 katı olursa CVE **🔥 Gündemde** işaretlenir
+24 saatte en az 5 farklı kişi ve önceki 7 günün günlük ortalamasının en az 3 katı kişi bahsederse CVE **🔥 Gündemde** işaretlenir
 (aynı CVE için 7 günde bir). Gündem, seviyeden bağımsızdır: henüz kanıtı olmayan (E0) bir CVE de gündeme girebilir.
 
 **X (Twitter) ve diğer kapalı platformlar.** X'in okuma API'si ücretli (2026'dan beri gönderi başına), Nitter kapatıldı;

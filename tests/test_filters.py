@@ -161,3 +161,8 @@ def test_missing_records_hidden_by_default(conn):
     assert "CVE-2026-9999" not in run(conn, levels="3,2,1,0")
     assert "CVE-2026-9999" in run(conn, levels="3,2,1,0", include_missing=1)
     assert run(conn, q="CVE-2026-9999") == ["CVE-2026-9999"]          # tam CVE aramasında bulunur
+
+
+def test_days_chip_says_rise():
+    _, _, applied = filters.build(filters.parse({"days": "7"}))
+    assert applied[0]["label"] == "Son 7 gün (seviye yükselmesi)"

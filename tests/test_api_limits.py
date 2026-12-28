@@ -31,12 +31,13 @@ def test_known_sources_cover_collectors_and_removed_ones():
 
 def test_ui_source_labels_are_accepted():
     """web/index.js'teki SRC etiketleri ile API'nin kabul ettiği kaynaklar birbirinden kopmasın."""
-    block = re.search(r"const SRC = \{(.*?)\};", (WEB / "index.js").read_text(), re.S).group(1)
-    keys = set(re.findall(r"(\w+):\s*\"", block))
+    js = (WEB / "index.js").read_text()
+    keys = set(re.findall(r"(\w+):\s*\"", re.search(r"const SRC = \{(.*?)\};", js, re.S).group(1)))
+    keys -= set(re.findall(r'"([^"]+)"', re.search(r"const LABEL_ONLY = new Set\(\[(.*?)\]\)", js, re.S).group(1)))
     assert len(keys) > 25 and {"therecord", "helpnetsecurity", "cisa_ssvc"} <= keys
     assert keys <= filters.KNOWN_SOURCES
     assert set(filters.parse({"sources": ",".join(sorted(keys))}).sources) == keys
-    # Arayüz SRC'de olmayan kaynağı süzgece almaz (cleanState): dışarıda kalanlar kanıt üretmeyen toplayıcılardır
+    # Arayüz LABEL_ONLY kaynaklarını süzgece almaz (cleanState): dışarıda kalanlar kanıt üretmeyen toplayıcılardır
     assert filters.KNOWN_SOURCES - keys == {"cvelist", "epss", "nvd", "patchstatus", "poc_trust", "vulnrichment", "zdi"}
 
 

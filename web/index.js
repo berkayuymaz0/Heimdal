@@ -3,7 +3,24 @@ const SRC = { cisa_kev: "KEV", cisa_ssvc: "SSVC", metasploit: "MSF", nuclei: "Nu
   thehackernews: "THN", bleepingcomputer: "Bleeping", circl: "CIRCL", circl_kev: "CIRCL-KEV", shadowserver: "Shadowserver", cvemon: "cvemon", ycombinator: "HN",
   zeroday_itw: "P0-ITW", certcc: "CERT/CC", jpcert: "JPCERT", ivanti: "Ivanti", apple: "Apple", chrome: "Chrome",
   android: "Android", certfr: "CERT-FR", cisa_ics: "CISA ICS", trickest: "Trickest", cna_exploits: "CNA",
-  securityweek: "SecWeek", therecord: "Record", helpnetsecurity: "HelpNet", rapid7: "Rapid7" };
+  securityweek: "SecWeek", therecord: "Record", helpnetsecurity: "HelpNet", rapid7: "Rapid7",
+  cvelist: "CVE Program", vulnrichment: "Vulnrichment", poc_trust: "PoC analizi", nvd: "NVD", epss: "EPSS", zdi: "ZDI",
+  patchstatus: "Linux yama", onarım: "Düzeltme" };
+// Rozet kısaltmalarının açılımı (rozetin ipucunda ve çekmecede)
+const SRC_NAME = { cisa_kev: "CISA KEV", cisa_ssvc: "CISA SSVC", metasploit: "Metasploit", nuclei: "Nuclei", exploitdb: "Exploit-DB",
+  poc_github: "PoC-in-GitHub", euvd: "ENISA EUVD", msrc: "Microsoft MSRC", vulncheck_kev: "VulnCheck KEV", fortinet: "Fortinet PSIRT",
+  cisco: "Cisco PSIRT", paloalto: "Palo Alto PSIRT", thehackernews: "The Hacker News", bleepingcomputer: "BleepingComputer",
+  circl: "CIRCL Vulnerability-Lookup", circl_kev: "CIRCL KEV katalogları", shadowserver: "Shadowserver honeypot", cvemon: "Intruder cvemon",
+  ycombinator: "Hacker News (Y Combinator)", zeroday_itw: "Project Zero 0-day ITW", certcc: "CERT/CC", jpcert: "JPCERT/CC", ivanti: "Ivanti PSIRT",
+  apple: "Apple güvenlik bülteni", chrome: "Google Chrome Releases", android: "Android güvenlik bülteni", certfr: "CERT-FR", cisa_ics: "CISA ICS",
+  trickest: "Trickest CVE (GitHub PoC)", cna_exploits: "CNA beyanı (CVE kaydı)", securityweek: "SecurityWeek", therecord: "The Record",
+  helpnetsecurity: "Help Net Security", rapid7: "Rapid7 Labs", cvelist: "CVE Program", vulnrichment: "CISA Vulnrichment",
+  poc_trust: "PoC güven analizi", nvd: "NVD", epss: "FIRST EPSS", zdi: "Zero Day Initiative", patchstatus: "Linux yama durumu",
+  onarım: "Heimdal düzeltmesi" };
+const srcName = s => SRC_NAME[s] || s;
+// Seviye olaylarında adı geçebilen ama kanıt yazmayan kaynaklar: süzgeçte yer almaz
+const LABEL_ONLY = new Set(["cvelist", "vulnrichment", "poc_trust", "nvd", "epss", "zdi", "patchstatus", "onarım"]);
+const isEvidenceSource = s => Object.hasOwn(SRC, s) && !LABEL_ONLY.has(s);
 const KIND = { cisa_kev: "active", cisa_ssvc: "active", euvd: "active", msrc: "active", vulncheck_kev: "active",
   fortinet: "active", cisco: "active", paloalto: "active", metasploit: "weaponized", nuclei: "weaponized",
   exploitdb: "poc", poc_github: "poc", thehackernews: "low", bleepingcomputer: "low", circl: "poc", circl_kev: "active", shadowserver: "active",
@@ -23,6 +40,9 @@ let offset = 0;
 
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const safeUrl = u => /^https?:\/\//i.test(u || "") ? u : "#";
+// Dış bağlantı (html: kaçışlı içerik); http(s) olmayan adres tıklanabilir olmaz, yalnızca metin kalır
+const extLink = (u, html, title = "") => safeUrl(u) === "#" ? html
+  : `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer"${title ? ` title="${esc(title)}"` : ""}>${html}</a>`;
 const pct = x => x == null ? "–" : (x * 100).toFixed(x < 0.1 ? 2 : 1) + "%";
 // Saat bilgisi olan değerler yerel saatle "gg.aa.yyyy ss:dd", yalnızca tarih olanlar (ör. KEV) "gg.aa.yyyy".
 // Saati tam gece yarısı UTC olanlar (CVE kayıtlarında saatsiz yayın tarihi) da yalnızca tarih: yerel saate
@@ -154,7 +174,7 @@ function cleanState(st) {
   const list = v => Array.isArray(v) ? [...new Set(v.map(String))] : [];
   const levels = list(given.levels).filter(x => /^[0-3]$/.test(x)).map(Number);
   if (levels.length) out.levels = levels;
-  out.sources = list(given.sources).filter(s => Object.hasOwn(SRC, s));
+  out.sources = list(given.sources).filter(isEvidenceSource);
   for (const k of ["q", "vendor"]) if (typeof given[k] === "string") out[k] = given[k].trim().slice(0, MAX_TEXT).trim();
   for (const [k, allowed] of Object.entries(CHOICES)) if (allowed.includes(String(given[k]))) out[k] = String(given[k]);
   if (/^\d{1,9}$/.test(given.days) && +given.days >= 1 && +given.days <= MAX_DAYS) out.days = String(+given.days);
@@ -202,6 +222,10 @@ function showDays(days) {
   }
   el.value = days;
 }
+function pressed(button, cls, on) {
+  button.classList.toggle(cls, on);
+  button.setAttribute("aria-pressed", String(on));
+}
 function syncControls() {
   for (const k of ["q", "vendor"]) {
     // Yazarken sondaki boşluk korunsun: kutudaki metin zaten bu filtreyse dokunulmaz
@@ -211,7 +235,7 @@ function syncControls() {
   showDays(state.days);
   for (const k of Object.keys(CHOICES)) document.getElementById(k).value = state[k];
   for (const k of BOOL_KEYS) document.getElementById(k).checked = state[k];
-  document.querySelectorAll("#levelChips button").forEach(b => b.classList.toggle("on", state.levels.includes(+b.dataset.level)));
+  document.querySelectorAll("#levelChips button").forEach(b => pressed(b, "on", state.levels.includes(+b.dataset.level)));
   document.querySelectorAll("#srcBoxes input").forEach(c => (c.checked = state.sources.includes(c.value)));
   document.getElementById("srcCount").textContent = state.sources.length ? `(${state.sources.length})` : "";
   document.getElementById("srcDD").classList.toggle("has", state.sources.length > 0);
@@ -220,7 +244,7 @@ function syncControls() {
   document.getElementById("moreDD").classList.toggle("has", more > 0);
   document.getElementById("date_field").disabled = !state.days;
   const cur = currentPreset();
-  document.querySelectorAll("#presets button[data-preset]").forEach(b => b.classList.toggle("active", b.dataset.preset === cur));
+  document.querySelectorAll("#presets button[data-preset]").forEach(b => pressed(b, "active", b.dataset.preset === cur));
   document.getElementById("presetHint").textContent = cur ? "" : "Özel görünüm";
 }
 
@@ -286,6 +310,7 @@ function renderActive(d) {
 }
 
 const KIND_ORDER = { active: 0, weaponized: 1, poc: 2, low: 3 };
+const KIND_TEXT = { active: "aktif sömürü", weaponized: "silahlanmış exploit", poc: "public PoC", low: "düşük güvenli (haber, topluluk, şüpheli PoC)" };
 // Detayda aynı türün kanıtları: önce resmî kataloglar, sonra üretici (PSIRT/CNA), CERT'ler, honeypot, exploit
 // depoları, derleyiciler (VulnCheck, CIRCL, Project Zero) ve en son haber/blog. Aynı sıradakiler tarihe göre kalır.
 const SRC_TIER = [
@@ -313,16 +338,41 @@ function dueBadge(v) {
 // "2026-12-16" < "2026-12-16T19:22" olduğundan KEV eklenmesi aynı günkü CVE yayınının önüne geçiyordu
 const timeKey = s => /^\d{4}-\d{2}-\d{2}$/.test(s) ? s + "T23:59:59Z" : s;
 const earlyDisclosure = v => v.disclosed_at && v.published && v.disclosed_at < v.published.slice(0, 10);
+// 0-day yalnızca açıklamadan önceki sömürüdür. Kayıttan önceki PoC için öyle denmez: eski CVE'lerde numara sonradan verilmiştir
 function speedText(v) {
-  const ref = v.disclosed_at || v.published;
-  if (!ref) return "";
-  const part = (label, at) => {
-    if (!at) return null;
-    const d = dayDiff(ref, at);
-    return `${label}: <b>${d < 0 ? `açıklamadan ${-d} gün önce (0-day)` : d === 0 ? "aynı gün" : d + " gün"}</b>`;
+  const published = v.published?.slice(0, 10), ref = v.disclosed_at || published;
+  const has = kind => Array.isArray(v.evidence) && v.evidence.some(e => e.kind === kind && e.confidence === "high");
+  const when = (at, exploited) => {
+    const d = ref ? dayDiff(ref, at) : NaN;
+    if (Number.isNaN(d)) return `<b>${esc(day(at))}</b> (açıklama tarihi bilinmiyor)`;
+    const after = d > 0 ? `açıklamadan ${d} gün sonra` : d === 0 ? "açıklamayla aynı gün" : "";
+    if (exploited) return `<b>${after || `açıklamadan ${-d} gün önce (0-day)`}</b>`;
+    const beforeRecord = published && at < published && `CVE kaydından ${dayDiff(at, published)} gün önce`;
+    return `<b>${[after, beforeRecord].filter(Boolean).join(", ") || `açıklamadan ${-d} gün önce`}</b>`;
   };
-  return [part("ilk public exploit", v.first_poc_at), part("ilk silah", v.first_weapon_at),
-          part("ilk sömürü", v.first_active_at)].filter(Boolean).join(" · ");
+  const part = (label, at, kind) => at ? `${label}: ${when(at, kind === "active")}` : has(kind) ? `${label}: tarihi bilinmiyor` : null;
+  return [part("ilk public exploit", v.first_poc_at, "poc"), part("ilk silah", v.first_weapon_at, "weaponized"),
+          part("ilk sömürü", v.first_active_at, "active")].filter(Boolean).join(" · ");
+}
+// Son sütun etkin sıralamanın tarihidir: [başlık, tarih, ek bilgi]. Tarih yoksa "–" yazılır, yerine başka tarih konmaz.
+// Seviye sıralamasında eşit seviyeler son yükselmeye göre dizilir; EPSS, CVSS ve gündemin tarihi yoktur, yayın gösterilir
+const PUBLISHED_COLUMN = ["Yayın", v => v.published];
+const RISE_COLUMN = ["Yükselme", v => v.last_change, v => v.old_level == null ? "" : `E${v.old_level} → E${v.new_level ?? v.e_level}`];
+const DATE_COLUMNS = {
+  level: RISE_COLUMN, changed: RISE_COLUMN, urgent: RISE_COLUMN,
+  kev: ["KEV'e eklenme", v => v.kev_date], kev_due: ["Son tarih", v => v.kev_due],
+  speed: ["İlk sömürü", v => v.first_active_at, v => {
+    const d = dayDiff(v.disclosed_at || v.published, v.first_active_at);
+    return Number.isNaN(d) ? "" : d < 0 ? `açıklamadan ${-d} gün önce (0-day)` : d === 0 ? "açıklamayla aynı gün" : `açıklamadan ${d} gün sonra`;
+  }],
+};
+const dateColumn = () => DATE_COLUMNS[state.sort] || PUBLISHED_COLUMN;
+const setDateHead = () => { document.getElementById("dateHead").textContent = dateColumn()[0]; };
+function dateCell(v) {
+  const [label, at, extra] = dateColumn(), value = at(v);
+  const [date, time] = day(value).split(" ");
+  const sub = [value && extra?.(v), time].filter(Boolean).join(" · ");
+  return `<td class="num c-date" data-label="${esc(label)}">${esc(date)}${sub ? `<div class="sub">${esc(sub)}</div>` : ""}</td>`;
 }
 // İnternetten sömürülebilirlik (core/exposure.py ile aynı tanım)
 const EXPO = {
@@ -343,15 +393,15 @@ function rowHtml(v) {
   const kindOf = s => (v.evidence_kind || {})[s] || KIND[s] || "poc";
   const ev = Object.entries(v.evidence)
     .sort((a, b) => (KIND_ORDER[kindOf(a[0])] ?? 2) - (KIND_ORDER[kindOf(b[0])] ?? 2) || b[1] - a[1])
-    .map(([s, n]) => `<span class="badge b-${esc(kindOf(s))}">${esc(SRC[s] || s)}${n > 1 ? `<span class="n">×${n}</span>` : ""}</span>`).join("");
+    .map(([s, n]) => `<span class="badge b-${esc(kindOf(s))}" title="${esc(`${srcName(s)} · ${KIND_TEXT[kindOf(s)] || kindOf(s)} · ${n} kanıt`)}">${esc(SRC[s] || s)}${n > 1 ? `<span class="n">×${n}</span>` : ""}</span>`).join("");
   const bad = (v.poc_trust.supheli || 0) + (v.poc_trust.kaldirilmis || 0);
   const sig = [
     expoBadge(v.exposure),
     v.e_level === 3 && v.e3_basis && `<span class="badge b-low" title="Aktif sömürü kanıtı yalnızca derleyici kaynağa (${esc(v.e3_basis)}) dayanıyor; CISA, üretici veya CERT henüz doğrulamadı. Derleyiciler başka raporları toplar, kriterleri daha geniştir.">yalnız ${esc(v.e3_basis)}</span>`,
     v.ransomware && '<span class="badge b-ransom">Ransomware</span>',
-    v.hype != null && `<span class="badge b-trend" title="Intruder cvemon: sosyal medyada (X dahil) son 24 saatin en çok konuşulan CVE'leri arasında, sıra #${v.hype_rank}. Hype puanı 0–100, yılın en çok konuşulanlarına göre.">📣 sosyal · ${v.hype}</span>`,
-    v.trending ? `<span class="badge b-trend" title="24 saatte ${v.seen_24h} farklı kişi bahsetti (otomatik CVE hesapları hariç)">🔥 Gündemde · ${v.seen_24h}</span>`
-      : v.seen_24h ? `<span class="badge" title="24 saatte bahseden farklı kişi (otomatik CVE hesapları hariç)">💬 ${v.seen_24h}</span>` : "",
+    v.hype != null && `<span class="badge b-trend" title="Intruder cvemon: sosyal medyada (X dahil) son 24 saatin en çok konuşulan CVE'leri arasında, sıra #${esc(v.hype_rank)}. Hype puanı 0–100, yılın en çok konuşulanlarına göre.">📣 sosyal · ${esc(v.hype)}</span>`,
+    v.trending ? `<span class="badge b-trend" title="24 saatte ${esc(v.seen_24h)} farklı kişi bahsetti (otomatik CVE hesapları hariç)">🔥 Gündemde · ${esc(v.seen_24h)}</span>`
+      : v.seen_24h ? `<span class="badge" title="24 saatte bahseden farklı kişi (otomatik CVE hesapları hariç)">💬 ${esc(v.seen_24h)}</span>` : "",
     bad && `<span class="badge b-warn" title="Şüpheli veya kaldırılmış PoC deposu">⚠ şüpheli PoC ×${bad}</span>`,
     v.poc_trust.guvenilir && `<span class="badge b-ok">✓ güvenilir PoC ×${v.poc_trust.guvenilir}</span>`,
     v.ssvc_automatable === "yes" && '<span class="badge" title="SSVC: otomatize edilebilir">🤖 otomatize</span>',
@@ -360,7 +410,6 @@ function rowHtml(v) {
     v.zdi_0day && '<span class="badge" title="Zero Day Initiative bu zafiyeti üretici yamasından önce (0Day) açıkladı; üretici sonradan yamalamış olabilir">⏳ ZDI 0-day</span>',
   ].filter(Boolean).join("");
   const prod = productText(v);
-  const [pd, pt] = day(v.published).split(" ");
   return `<tr class="r${v.e_level}" data-cve="${esc(v.cve_id)}">
     <td><span class="lvl l${v.e_level}" title="${esc(v.level_label)}">E${v.e_level}</span></td>
     <td class="cve"><a class="cvelink" href="/?cve=${encodeURIComponent(v.cve_id)}">${esc(v.cve_id)}</a></td>
@@ -368,10 +417,10 @@ function rowHtml(v) {
       ? '<span class="badge b-low" title="CVE Program\'da bu ID için kayıt yok: yayınlanmamış veya hatalı bir ID olabilir">👻 CVE kaydı yok</span>'
       : esc(v.title || "(metadata bekleniyor)")}</div>
       ${prod ? `<div class="sub" title="${esc(prod)}">${esc(prod)}</div>` : ""}</td>
-    <td class="ev c-ev"><div>${ev}</div>${sig ? `<div class="sig">${sig}</div>` : ""}</td>
+    <td class="ev"><div class="srcs">${ev}</div>${sig ? `<div class="sig">${sig}</div>` : ""}</td>
     <td class="num">${pct(v.epss)}${v.epss != null ? `<div class="meter"><i class="${epc(v.epss)}" style="width:${Math.max(2, v.epss * 100)}%"></i></div>` : ""}</td>
-    <td class="num c-cvss"><span class="cvss ${sev(v.cvss)}">${v.cvss ?? "–"}</span></td>
-    <td class="num c-pub">${esc(pd)}${pt ? `<div class="sub">${esc(pt)}</div>` : ""}</td>
+    <td class="num c-cvss"><span class="cvss ${sev(v.cvss)}">${esc(v.cvss ?? "–")}</span></td>
+    ${dateCell(v)}
   </tr>`;
 }
 
@@ -412,10 +461,16 @@ async function loadList() {
   table.classList.toggle("stale", false);
   document.getElementById("listWarn").hidden = true;
   renderActive(d);
+  // Satırlar yeniden çizilince klavye odağı ve açık kaydın vurgusu aynı CVE'de kalır
+  const focused = cveOf(document.activeElement);
+  setDateHead();
   document.getElementById("rows").innerHTML = d.items.map(rowHtml).join("") || emptyRow(emptyText(d));
+  markRow(detailCve);
+  focusRow(focused);
   const end = Math.min(offset + PAGE, d.total);
-  document.getElementById("count").textContent = d.total
+  const count = document.getElementById("count"), range = d.total
     ? `${fmt(offset + 1)}–${fmt(end)} / ${fmt(d.total)} · sayfa ${fmt(Math.floor(offset / PAGE) + 1)}/${fmt(Math.ceil(d.total / PAGE))}` : "";
+  if (count.textContent !== range) count.textContent = range;   // ekran okuyucu her yenilemede yeniden okumasın
   document.getElementById("prev").disabled = offset === 0;
   document.getElementById("next").disabled = end >= d.total;
 }
@@ -443,7 +498,7 @@ function listFailed(e, query) {
 }
 
 // Çekmece açıkken arka plan klavye ve ekran okuyucu için devre dışı (inert); kapanınca odak açan öğeye döner
-let detailOpener = null, detailSeq = 0;
+let detailOpener = null, detailSeq = 0, detailCve = null;   // detailCve: çekmecede açık kayıt
 function setBackgroundInert(on) {
   for (const el of document.body.children) {
     if (!["drawer", "backdrop", "toast"].includes(el.id) && el.tagName !== "SCRIPT") el.inert = on;
@@ -466,7 +521,7 @@ async function openDetail(cve) {
   dr.classList.add("open");
   dr.setAttribute("aria-hidden", "false");
   document.getElementById("backdrop").classList.add("show");
-  markRow(cve);
+  markRow(detailCve = cve);
   try {
     const v = await getJSON("/api/vulns/" + encodeURIComponent(cve));
     if (seq === detailSeq) renderDetail(dr, v);
@@ -481,13 +536,13 @@ async function openDetail(cve) {
   }
 }
 function renderDetail(dr, v) {
-  const evItem = e => `<li><div class="evl"><span class="badge b-${e.confidence === "high" ? esc(e.kind) : "low"}">${esc(SRC[e.source] || e.source)}${e.more?.length ? `<span class="n">×${e.more.length + 1}</span>` : ""}</span>
-      <a href="${esc(safeUrl(e.url))}" target="_blank" rel="noopener noreferrer">${esc(e.detail || e.url)}</a></div>
+  const evItem = e => `<li><div class="evl"><span class="badge b-${e.confidence === "high" ? esc(e.kind) : "low"}" title="${esc(srcName(e.source))}">${esc(SRC[e.source] || e.source)}${e.more?.length ? `<span class="n">×${e.more.length + 1}</span>` : ""}</span>
+      ${extLink(e.url, esc(e.detail || e.url))}</div>
       <div class="sub">${e.source_date && e.source_date !== e.first_seen.slice(0, 10)
         ? `<span title="Kaynağın iddiayı yayımladığı gün (bildirim tazeliği, exploit hızı ve KEV karşılaştırmasında bu kullanılır)">kaynak tarihi: ${esc(day(e.source_date))}</span> · Heimdal gördü: ${esc(day(e.first_seen))}`
         : `Heimdal gördü: ${esc(day(e.first_seen))}${e.source_date ? "" : ' <span title="Kaynak tarih vermiyor">(kaynak tarihi yok)</span>'}`}${e.confidence !== "high" ? " · düşük güven" : ""}${e.unanalyzed
         ? ` · <span class="unanalyzed" title="Sahte PoC depoları arka kapı veya bilgi çalan zararlı içerebilir">⚠ henüz güven analizi yapılmadı — kodu incelemeden çalıştırmayın</span>` : ""}${e.more?.length
-        ? ` · diğer bağlantılar: ${e.more.map((u, i) => `<a href="${esc(safeUrl(u))}" target="_blank" rel="noopener noreferrer">${i + 2}</a>`).join(" ")}` : ""}</div></li>`;
+        ? ` · diğer bağlantılar: ${e.more.map((u, i) => extLink(u, i + 2)).join(" ")}` : ""}</div></li>`;
   // Aynı kaynak + aynı açıklama (ör. aynı Apple notu iOS/macOS/tvOS bültenlerinde) tek satırda, diğer linkler numaralı
   const grouped = [];
   const byKey = new Map();
@@ -507,7 +562,7 @@ function renderDetail(dr, v) {
   const groups = v.independent_groups || [];
   const singleNote = v.e_level === 3 && groups.length === 1
     ? `<div class="warnbox">Aktif sömürü kanıtı tek bir bağımsız kaynağa dayanıyor: <b>${esc(groups[0])}</b>${activeSrc.length > 1
-        ? ` (${activeSrc.map(x => esc(SRC[x] || x)).join(", ")} aynı kurumun kayıtları veya derlemeleri)` : ""}. Başka bir kurum henüz doğrulamadı.${
+        ? ` (${activeSrc.map(x => esc(srcName(x))).join(", ")} aynı kurumun kayıtları veya derlemeleri)` : ""}. Başka bir kurum henüz doğrulamadı.${
         activeSrc.length === 1 && TEXT_SOURCES.has(activeSrc[0]) ? " Bu kanıt bülten metninin otomatik sınıflandırılmasına dayanır; aşağıdaki kaynak cümlesini kontrol edin." : ""}${
         v.e3_basis ? ` <b>${esc(v.e3_basis)}</b> bir derleyicidir: kamuya açık sömürü raporlarını toplar ve CISA'dan daha geniş bir kriterle listeler. Atıf yaptığı kaynağı aşağıdaki bağlantıdan kontrol edin.` : ""}</div>`
     : "";
@@ -517,13 +572,13 @@ function renderDetail(dr, v) {
     ? `<div class="warnbox">⚖ <b>Çelişkili kanıt.</b> Aktif sömürü kanıtı varken resmî bir kaynak ${denials.some(c => c.kind === "correction")
         ? "sömürü raporlarının yanlış olduğunu açıkladı" : "sonradan sömürüden haberdar olmadığını bildirdi"}:
         <ul class="lst">${denials.map(c => `<li><span class="badge b-conflict">${esc(SRC[c.source] || c.source)}</span>
-          <a href="${esc(safeUrl(c.url))}" target="_blank" rel="noopener noreferrer">${esc(c.value)}</a>
+          ${extLink(c.url, esc(c.value))}
           <div class="sub">${c.kind === "correction" ? "düzeltme" : "yalanlama"} · ${esc(day(c.source_date || c.seen_at))}</div></li>`).join("")}</ul>
         Seviye değişmedi; iki tarafın kaynağını karşılaştırın.</div>`
     : "";
   // Çelişki oluşturmayan eski beyanlar (sömürü başlamadan önceki "henüz sömürü yok")
   const priorDenials = !v.conflict && denials.length
-    ? `<dt>Resmî beyan</dt><dd>${denials.map(c => `<div><a href="${esc(safeUrl(c.url))}" target="_blank" rel="noopener noreferrer">${esc(SRC[c.source] || c.source)}</a>: <span class="sub">${esc(c.value)} · ${esc(day(c.source_date || c.seen_at))}</span></div>`).join("")}</dd>`
+    ? `<dt>Resmî beyan</dt><dd>${denials.map(c => `<div>${extLink(c.url, esc(srcName(c.source)))}: <span class="sub">${esc(c.value)} · ${esc(day(c.source_date || c.seen_at))}</span></div>`).join("")}</dd>`
     : "";
   const groupsRow = v.e_level === 3 && groups.length
     ? `<dt>Bağımsız kaynak</dt><dd><b>${groups.length}</b> bağımsız kaynak grubu: ${groups.map(esc).join(", ")}
@@ -536,31 +591,36 @@ function renderDetail(dr, v) {
   const patchRow = patchStatusRow(ctx);
   const zdi = ctx.filter(c => c.kind === "zdi" || c.kind === "zdi_0day");
   const zdiRow = zdi.length
-    ? `<dt>ZDI</dt><dd>${zdi.map(c => `<div>${c.kind === "zdi_0day" ? '<span class="badge b-warn" title="Üretici yama yayımlamadan açıklandı; sonradan yamalanmış olabilir">⏳ yamasız açıklandı</span> ' : ""}<a href="${esc(safeUrl(c.url))}" target="_blank" rel="noopener noreferrer">${esc(c.value)}</a> <span class="sub">· ${esc(day(c.source_date || c.seen_at))}</span></div>`).join("")}</dd>`
+    ? `<dt>ZDI</dt><dd>${zdi.map(c => `<div>${c.kind === "zdi_0day" ? '<span class="badge b-warn" title="Üretici yama yayımlamadan açıklandı; sonradan yamalanmış olabilir">⏳ yamasız açıklandı</span> ' : ""}${extLink(c.url, esc(c.value))} <span class="sub">· ${esc(day(c.source_date || c.seen_at))}</span></div>`).join("")}</dd>`
     : "";
   const workarounds = ctx.filter(c => c.kind === "workaround");
   const workaroundSection = workarounds.length
     ? `<h3>Geçici çözüm / azaltım</h3><ul class="lst">${workarounds.map(c => `<li><span class="badge">${esc(SRC[c.source] || DISTRO[c.source] || c.source)}</span>
-        ${esc(c.value)} <a href="${esc(safeUrl(c.url))}" target="_blank" rel="noopener noreferrer">kaynak ↗</a></li>`).join("")}</ul>
+        ${esc(c.value)} ${extLink(c.url, "kaynak ↗")}</li>`).join("")}</ul>
         <div class="sub">Üreticinin yayımladığı geçici önlem; kalıcı çözüm yamadır.</div>`
     : "";
   const ev = hi.sort((a, b) => (KIND_ORDER[a.kind] ?? 2) - (KIND_ORDER[b.kind] ?? 2)
       || srcRank(a.source) - srcRank(b.source)).map(evItem).join("")
-    + (lo.length ? `<li><details class="more"><summary>${fmt(lo.reduce((n, e) => n + 1 + e.more.length, 0))} düşük güvenli kanıt (haber, topluluk bildirimi · seviyeyi yükseltmez)</summary>
+    + (lo.length ? `<li><details class="more"><summary>${fmt(lo.reduce((n, e) => n + 1 + e.more.length, 0))} düşük güvenli kanıt (haber, topluluk, şüpheli PoC · seviyeyi yükseltmez)</summary>
         <ul class="lst">${lo.map(evItem).join("")}</ul></details></li>` : "");
   const aff = v.affected.map(a => {
-    const vers = JSON.parse(a.versions || "[]").map(x =>
-      [x.version, x.lessThan && "< " + x.lessThan, x.lessThanOrEqual && "≤ " + x.lessThanOrEqual, x.status].filter(Boolean).join(" ")).join("; ");
-    return `<li>${esc(a.vendor)} · ${esc(a.product)}<div class="sub">${esc(vers)}</div></li>`;
-  }).join("");
+    const vers = JSON.parse(a.versions || "[]").map(x => {
+      const range = [x.version !== "n/a" && x.version, x.lessThan && "< " + x.lessThan, x.lessThanOrEqual && "≤ " + x.lessThanOrEqual].filter(Boolean);
+      return range.length ? [...range, x.status].filter(Boolean).join(" ") : "";
+    }).filter(Boolean).join("; ");
+    return `<li class="aff">${esc(productText(a) || "Ürün adı verilmemiş")}${vers ? `<div class="sub">${esc(vers)}</div>` : ""}</li>`;
+  });
+  const affRest = aff.length - AFFECTED_SHOWN;
+  const affected = `<ul class="lst">${aff.slice(0, AFFECTED_SHOWN).join("") || "<li class='sub'>–</li>"}</ul>${affRest > 0
+    ? `<details class="more"><summary>${fmt(affRest)} ürün daha</summary><ul class="lst">${aff.slice(AFFECTED_SHOWN).join("")}</ul></details>` : ""}`;
   const timeline = [
     v.published && ["CVE kaydı yayınlandı", v.published, ""],
     earlyDisclosure(v) && ["İlk kamuya açıklama (üretici bülteni / yama)", v.disclosed_at, ""],
     v.kev_date && ["KEV'e eklendi", v.kev_date, "up"],
-    ...denials.map(c => [`${c.kind === "correction" ? "Resmî düzeltme" : "Resmî beyan: sömürüden haberdar değil"} · ${SRC[c.source] || c.source}`,
+    ...denials.map(c => [`${c.kind === "correction" ? "Resmî düzeltme" : "Resmî beyan: sömürüden haberdar değil"} · ${srcName(c.source)}`,
       c.source_date || c.seen_at, ""]),
     ...v.events.map(e => {
-      const by = e.source ? ` · ${SRC[e.source] || e.source}` : "";
+      const by = e.source ? ` · ${srcName(e.source)}` : "";
       if (e.kind === "trend") return ["🔥 Gündeme girdi", e.at, "up"];
       if (e.kind === "conflict") return [`⚖ Çelişki: resmî kaynak sömürüyü reddetti veya düzeltti${by}`, e.at, "down"];
       if (e.kind === "drop") return [`Seviye düştü: E${e.old_level} → E${e.new_level}${by} (kanıt kaldırıldı veya güveni düşürüldü)`, e.at, "down"];
@@ -583,34 +643,42 @@ function renderDetail(dr, v) {
       ${v.description ? `<p class="desc">${esc(v.description)}</p>` : ""}
       <div class="facts">
         <div class="fact"><small>EPSS</small><b>${pct(v.epss)}</b><div class="sub">${v.epss_pct != null ? "yüzdelik " + pct(v.epss_pct) : "&nbsp;"}</div></div>
-        <div class="fact"><small>CVSS</small><b><span class="cvss ${sev(v.cvss)}">${v.cvss ?? "–"}</span></b></div>
+        <div class="fact"><small>CVSS</small><b><span class="cvss ${sev(v.cvss)}">${esc(v.cvss ?? "–")}</span></b>${v.cvss != null && cvssVersion(v.cvss_vector) ? `<div class="sub">v${cvssVersion(v.cvss_vector)}</div>` : ""}</div>
         <div class="fact"><small>KEV</small><b>${esc(v.kev_date ? day(v.kev_date) : "–")}</b>${v.kev_due ? `<div class="sub" title="CISA'nın federal kurumlara verdiği yama son tarihi">yama son tarihi ${esc(day(v.kev_due))} · ${dueIn(v) < 0 ? `${-dueIn(v)} gün geçti` : dueIn(v) === 0 ? "bugün son gün" : `${dueIn(v)} gün kaldı`}</div>` : ""}${v.ransomware ? '<div><span class="badge b-ransom">Ransomware</span></div>' : ""}</div>
         <div class="fact"><small title="CVE kaydının CVE Program'da yayımlandığı gün">CVE kaydı</small><b>${esc(day(v.published).split(" ")[0])}</b>${earlyDisclosure(v) ? `<div class="sub" title="Üretici bülteni, ZDI veya Project Zero yaması CVE kaydından önce; exploit hızı buna göre ölçülür">ilk açıklama ${esc(day(v.disclosed_at))}</div>` : ""}</div>
       </div>
       <dl>
-        <dt>Ürün</dt><dd>${esc([v.vendor, v.product].filter(Boolean).join(" · ") || "–")}</dd>
+        <dt>Ürün</dt><dd>${esc(productText(v) || "–")}</dd>
         <dt>Erişim</dt><dd>${v.exposure ? `${expoBadge(v.exposure)} <b>${EXPO[v.exposure].label}</b><div class="sub">${esc(v.exposure_reason || "")}</div>`
           : '<span class="sub">İnternetten doğrudan sömürülebilir görünmüyor veya bilinmiyor (iç ağ, yerel, kullanıcı etkileşimi ya da yüksek yetki gerekir; CVSS vektörü yoksa bilinmez)</span>'}</dd>
         <dt>CVSS vektörü</dt><dd class="mono sub">${esc(v.cvss_vector || "–")}</dd>
         ${cweRow}${groupsRow}${priorDenials}${fixedRow}${patchRow}${zdiRow}
-        <dt>Exploit hızı</dt><dd>${speedText(v) || '<span class="sub">tarih bilgisi yok (ilk taramada gelen kanıtların gerçek tarihi bilinmeyebilir)</span>'}</dd>
+        <dt>Exploit hızı</dt><dd>${speedText(v) || '<span class="sub">ölçülecek exploit veya sömürü kanıtı yok</span>'}</dd>
         <dt>SSVC</dt><dd>Exploitation: ${esc(v.ssvc_exploitation || "–")} · Automatable: ${esc(v.ssvc_automatable || "–")} · Impact: ${esc(v.ssvc_impact || "–")}</dd>
       </dl>
       ${conflictNote}${singleNote}
-      <h3>Neden exploitable? (kanıtlar) · <a href="/nasil.html?cve=${encodeURIComponent(v.cve_id)}#inceleyici" style="text-transform:none;letter-spacing:0">Bu karar nasıl verildi? →</a></h3><ul class="lst">${ev || "<li class='sub'>Kanıt yok</li>"}</ul>
+      <h3>Kanıtlar · <a href="/nasil.html?cve=${encodeURIComponent(v.cve_id)}#inceleyici" style="text-transform:none;letter-spacing:0">Bu karar nasıl verildi? →</a></h3><ul class="lst">${ev || "<li class='sub'>Kanıt yok</li>"}</ul>
       ${workaroundSection}
       ${pocSection(v)}
       ${signalSection(v)}
       <h3>Zaman çizelgesi</h3><ul class="timeline">${timeline.map(([t, d, c]) => `<li class="${c}">${esc(t)} <span class="sub">· ${esc(day(d))}</span></li>`).join("")}</ul>
-      <h3>Etkilenen ürünler</h3><ul class="lst">${aff || "<li class='sub'>–</li>"}</ul>
       <h3>Bağlantılar</h3><div class="links">
         <a href="https://www.cve.org/CVERecord?id=${esc(v.cve_id)}" target="_blank" rel="noopener">cve.org ↗</a>
         <a href="https://nvd.nist.gov/vuln/detail/${esc(v.cve_id)}" target="_blank" rel="noopener">NVD ↗</a>
         <a href="https://euvd.enisa.europa.eu/search?search=${esc(v.cve_id)}" target="_blank" rel="noopener">ENISA EUVD ↗</a>
       </div>
+      <h3>Etkilenen ürünler${aff.length > 1 ? ` (${fmt(aff.length)})` : ""}</h3>${affected}
     </div>`;
   document.getElementById("close").onclick = closeDetail;
   document.getElementById("close").focus({ preventScroll: true });
+}
+const AFFECTED_SHOWN = 20;   // çekmecede açık gelen etkilenen ürün
+// "CVSS:4.0/AV:N/…" -> "v4.0"; sürüm 2 vektörünün öneki yoktur
+const cvssVersion = vector => /^CVSS:(\d\.\d)\//.exec(vector || "")?.[1] || (/^AV:.*\bAu:/.test(vector || "") ? "2.0" : "");
+// Öğenin (listeden kaldırılmış olsa da) bulunduğu satırın CVE'si
+const cveOf = node => node?.closest?.("tr[data-cve]")?.dataset.cve;
+function focusRow(cve) {
+  if (cve) document.querySelector(`#rows tr[data-cve="${CSS.escape(cve)}"] a.cvelink`)?.focus({ preventScroll: true });
 }
 function markRow(cve) {
   document.querySelectorAll("#rows tr.sel").forEach(t => t.classList.remove("sel"));
@@ -655,7 +723,7 @@ function patchStatusRow(ctx) {
     const [st, extra] = String(c.value || "").split(" · ");
     // Tanınmayan durum (yeni sürümün yazdığı) olduğu gibi gösterilir
     const [label, cls, title] = Object.hasOwn(PATCH, st) ? PATCH[st] : [st || "bilinmiyor", ""];
-    return `<a href="${esc(safeUrl(c.url))}" target="_blank" rel="noopener noreferrer" title="son kontrol: ${esc(day(c.seen_at))}">${DISTRO[d]}</a>
+    return `${extLink(c.url, DISTRO[d], "son kontrol: " + day(c.seen_at))}
       <span class="badge ${cls}"${title ? ` title="${esc(title)}"` : ""}>${esc(label)}${extra ? " · " + esc(extra) : ""}</span>`;
   });
   return `<dt>Linux yama durumu</dt><dd>${cells.join(" ")}<div class="sub">son kontrol: ${esc(day(patches.map(c => c.seen_at).sort().pop()))}</div></dd>`;
@@ -666,7 +734,7 @@ function pocSection(v) {
   const items = v.poc_repos.map(r => {
     const [label, cls] = VERDICT[r.verdict] || [r.verdict, ""];
     return `<li><span class="badge ${cls}">${esc(label)}</span>
-      <a href="${esc(safeUrl(r.url))}" target="_blank" rel="noopener noreferrer">${esc(r.url.replace("https://github.com/", ""))}</a>
+      ${extLink(r.url, esc(r.url.replace("https://github.com/", "")))}
       <span class="sub">${r.stars != null ? `★ ${fmt(r.stars)} · ` : ""}analiz: ${esc(day(r.analyzed_at))}</span>
       ${r.reasons.length ? `<ul class="reasons">${r.reasons.map(x => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}
       ${r.error ? `<div class="sub">Analiz hatası: ${esc(r.error)}</div>` : ""}</li>`;
@@ -678,12 +746,13 @@ function pocSection(v) {
     <div class="sub">Analiz edilmemiş PoC depoları kuyrukta (GitHub API limitine bağlı).</div>`;
 }
 
+const hostOf = u => /^https?:\/\/([^/?#]+)/i.exec(u)?.[1] || u;
 function signalSection(v) {
   const c = v.sightings.counts;
   const hypeFresh = v.hype_at && Date.now() - Date.parse(v.hype_at) < 48 * 3600e3 && v.hype != null;
   if (!Object.keys(c).length && !v.seen_7d && !hypeFresh) return "";
   const recent = v.sightings.recent_seen.map(r =>
-    `<li><a href="${esc(safeUrl(r.source))}" target="_blank" rel="noopener noreferrer">${esc(new URL(r.source).hostname)}</a>
+    `<li>${extLink(r.source, esc(hostOf(r.source)))}
      <span class="sub">${esc(day(r.ts))}${r.automated ? " · otomatik hesap" : ""}</span></li>`).join("");
   const auto = v.sightings.auto_7d || 0;
   return `<h3>Topluluk sinyalleri</h3>
@@ -709,9 +778,10 @@ function hideDetail() {
   dr.inert = true;
   setBackgroundInert(false);
   if (detailOpener?.isConnected) detailOpener.focus({ preventScroll: true });
+  else focusRow(cveOf(detailOpener));   // çekmece açıkken liste yenilendi: aynı CVE'nin yeni satırı
   detailOpener = null;
   document.getElementById("backdrop").classList.remove("show");
-  markRow(null);
+  markRow(detailCve = null);
 }
 // Açık kayıt adreste ?cve= ile durur. Listeden açılan kayıt geçmişe eklenir (geri tuşu kapatır); doğrudan bağlantıyla
 // açılanda kapatınca adrese listenin filtreleri yazılır (kayıtlı filtreler açılışta adrese eklenmemişti).
@@ -821,6 +891,7 @@ document.getElementById("rows").addEventListener("click", e => {
   const a = e.target.closest("a.cvelink");
   // Ctrl/⌘/orta tıklama bağlantıyı yeni sekmede açar; normal tıklama (veya Enter) çekmeceyi açar
   if (a && (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0)) return;
+  if (!a && String(getSelection())) return;   // satırdan metin seçiliyor
   e.preventDefault();
   if (!a) tr.querySelector("a.cvelink")?.focus({ preventScroll: true });
   const url = new URL(location.href);
@@ -834,7 +905,14 @@ addEventListener("popstate", () => {
   if (p.get("cve")) openDetail(p.get("cve"));
   else hideDetail();
 });
-document.addEventListener("keydown", e => { if (e.key === "Escape") closeDetail(); });
+document.addEventListener("keydown", e => {
+  if (e.key !== "Escape") return;
+  const menu = document.querySelector("details.dd[open]");
+  if (!menu || detailCve) return closeDetail();
+  const inside = menu.contains(document.activeElement);
+  menu.open = false;
+  if (inside) menu.querySelector("summary").focus();
+});
 
 function toast(msg) {
   const t = document.getElementById("toast");
@@ -859,8 +937,8 @@ async function loadSources() {
     boxes.innerHTML = [...list, { source: "cisa_ssvc", label: "CISA SSVC (Vulnrichment)" },
                        { source: "shadowserver", label: "Shadowserver honeypot" },
                        { source: "cna_exploits", label: "CNA exploit beyanı (CVE kaydı)" }]
-      // Kanıt üretmeyen toplayıcılar (EPSS, CVE kayıtları, ZDI, yama durumu…) SRC'de yoktur; son ikisi yalnızca gündem sayar
-      .filter(s => Object.hasOwn(SRC, s.source) && !["cvemon", "ycombinator"].includes(s.source))
+      // Kanıt üretmeyen toplayıcılar (EPSS, CVE kayıtları, ZDI, yama durumu…) süzgeçte yoktur; son ikisi yalnızca gündem sayar
+      .filter(s => isEvidenceSource(s.source) && !["cvemon", "ycombinator"].includes(s.source))
       .map(s => {
         SOURCE_LABEL[s.source] = s.label;
         return `<label><input type="checkbox" value="${esc(s.source)}"> <span>${esc(s.label)}</span>
@@ -890,13 +968,22 @@ let lastFinished = null, netFails = 0, pollTimer = null, pollSeq = 0, polledAt =
 function setNet(ok) {
   const bar = document.getElementById("netbar");
   if (ok) {
-    if (netFails) { bar.hidden = true; loadStats(); loadList(); loadSources(); toast("Sunucu bağlantısı geri geldi"); }
+    if (netFails) { bar.hidden = true; bar.className = ""; loadStats(); loadList(); loadSources(); toast("Sunucu bağlantısı geri geldi"); }
     netFails = 0;
   } else {
     netFails++;
     bar.textContent = `⚠ Sunucuya ulaşılamıyor (yeniden başlatılıyor olabilir). ${Math.round(nextPollMs() / 1000)} sn sonra yeniden denenecek; liste son alınan haliyle gösteriliyor.`;
+    bar.className = "";
     bar.hidden = false;
   }
+}
+// Tarama arızası dar ekranda (tarama etiketi orada yoktur) aynı bantta yazar; geniş ekranda bandı CSS gizler
+function setHealthBar(text) {
+  const bar = document.getElementById("netbar");
+  if (!text) { if (bar.className === "health") bar.hidden = true; return; }
+  if (bar.textContent !== text) bar.textContent = text;   // role=alert: aynı arıza her yoklamada yeniden okunmasın
+  bar.className = "health";
+  bar.hidden = false;
 }
 const nextPollMs = () => Math.max(document.hidden ? 60000 : 0, pollPause, Math.min(120000, 10000 * 2 ** Math.max(0, netFails - 1)));
 document.addEventListener("visibilitychange", () => {
@@ -919,11 +1006,12 @@ async function pollScan() {
     if (seq !== pollSeq) return;
     pollPause = limitWait(e) * 1000;
     if (serverDown(e)) setNet(false);
-    else document.getElementById("netbar").hidden = true;   // netFails kalır: ilk başarılı yoklama listeyi yeniler
+    else if (document.getElementById("netbar").className !== "health") document.getElementById("netbar").hidden = true;   // netFails kalır: ilk başarılı yoklama listeyi yeniler
     pollTimer = setTimeout(pollScan, nextPollMs());
     return;
   }
   const el = document.getElementById("scanStatus"), btn = document.getElementById("scanBtn");
+  setHealthBar(h && !h.ok ? `⚠ Tarama sorunu: ${h.problems.join("; ")}` : "");
   if (h && !h.ok) {
     el.className = "bad";
     el.innerHTML = `<span>Tarama sorunu: ${esc(h.problems.join("; "))}</span>`;
@@ -933,9 +1021,12 @@ async function pollScan() {
     el.innerHTML = `<span>Taranıyor (${esc(s.trigger)}): ${esc(s.current || "…")}</span>`;
     el.title = "";
   } else {
-    el.className = "";
-    el.innerHTML = `<span>Son tarama ${esc(time(s.last_finished))}${s.next_at ? ` · sonraki ${esc(time(s.next_at))}` : ""}</span>`;
-    el.title = `Otomatik tarama her ${Math.round(s.interval_seconds / 60)} dakikada bir`
+    // Bugün yapılmamış tarama saatiyle değil yaşıyla yazılır; son bir saatinki gece yarısını geçse de eski sayılmaz
+    const last = s.last_finished && new Date(s.last_finished);
+    const old = !last || (Date.now() - last > 3600e3 && last.toDateString() !== new Date().toDateString());
+    el.className = old ? "old" : "";
+    el.innerHTML = `<span>${last ? `Son tarama ${esc(old ? ago(s.last_finished) : time(s.last_finished))}` : "Henüz tarama yapılmadı"}${s.next_at ? ` · sonraki ${esc(time(s.next_at))}` : ""}</span>`;
+    el.title = (old && last ? `Son tarama: ${day(s.last_finished)} · ` : "") + `Otomatik tarama her ${Math.round(s.interval_seconds / 60)} dakikada bir`
       + (s.last_error ? ` · son hata: ${s.last_error}` : "");
   }
   if (h && h.warnings && h.warnings.length) el.title += (el.title ? "\n" : "") + "Uyarılar: " + h.warnings.join("; ");

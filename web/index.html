@@ -50,7 +50,7 @@
     </div>
     <div class="sub">Bildirimler Web Push ile gelir; sekme kapalıyken de ulaşır (tarayıcı uygulaması arka planda açık olmalı).
       Bir CVE'nin seviyesi eşiğe veya üstüne yükseldiğinde bildirim gönderilir. Çok sayıda olay tek özet bildirimde toplanır.
-      Gündem bildirimi: bir CVE'den sosyal medyada 24 saatte ≥5 ve önceki haftanın 3 katı bahsedildiğinde (seviyeden bağımsız).</div>
+      Gündem bildirimi: bir CVE'den sosyal medyada 24 saatte en az 5 farklı kişi ve önceki 7 günün günlük ortalamasının en az 3 katı kişi bahsettiğinde (seviyeden bağımsız).</div>
   </details>
   <details class="panel" id="keysPanel">
     <summary>🔑 API anahtarları <span class="st">· <span id="keysState">yükleniyor…</span></span></summary>
@@ -68,19 +68,19 @@
   <section id="stats"></section>
 
   <section class="card filtercard" id="filtercard">
-    <div class="presets" id="presets"></div>
+    <div class="presets" id="presets" role="group" aria-label="Hazır görünümler"></div>
     <div class="filters">
       <input type="search" id="q" maxlength="200" placeholder="CVE ID, ürün, başlık ara…" title="Tam CVE ID'si girilirse doğrudan o kayıt">
       <input type="search" id="vendor" list="vendorList" placeholder="Vendor" autocomplete="off" maxlength="200">
       <datalist id="vendorList"></datalist>
-      <span class="chips" id="levelChips" title="Gösterilecek seviyeler (birden fazla seçilebilir · Alt+tık: yalnızca bu)">
+      <span class="chips" id="levelChips" role="group" aria-label="Seviyeler" title="Gösterilecek seviyeler (birden fazla seçilebilir · Alt+tık: yalnızca bu)">
         <button data-level="3"><i class="dot"></i>E3<small></small></button>
         <button data-level="2"><i class="dot"></i>E2<small></small></button>
         <button data-level="1"><i class="dot"></i>E1<small></small></button>
         <button data-level="0"><i class="dot"></i>E0<small></small></button>
       </span>
       <span class="fgroup"><span>Zaman</span>
-        <select id="days">
+        <select id="days" aria-label="Zaman aralığı">
           <option value="">tüm zamanlar</option>
           <option value="1">son 24 saat</option>
           <option value="3">son 3 gün</option>
@@ -140,7 +140,7 @@
     </div>
     <div id="vendorHint" role="status" hidden></div>
     <div class="resultbar"><div class="activebar" id="activebar"></div>
-      <select id="sort">
+      <select id="sort" aria-label="Sıralama">
         <option value="level">Sırala: seviye</option>
         <option value="changed">Sırala: son seviye yükselmesi</option>
         <option value="urgent">Sırala: acil (bağımsız doğrulanmış önce)</option>
@@ -155,30 +155,46 @@
     </div>
   </section>
 
+  <details id="legend">
+    <summary>Seviyeler ve rozetler ne anlama geliyor?</summary>
+    <ul>
+      <li><span class="lvl l3">E3</span> aktif sömürü (KEV, EUVD, MSRC, vendor PSIRT, Shadowserver honeypot, SSVC active)</li>
+      <li><span class="lvl l2">E2</span> silahlanmış exploit (Metasploit, Nuclei)</li>
+      <li><span class="lvl l1">E1</span> public PoC (GitHub, EDB, SSVC poc)</li>
+      <li><span class="lvl l0">E0</span> kanıt yok</li>
+    </ul>
+    <ul>
+      <li><span class="badge b-active">KEV</span><span class="badge b-weaponized">MSF</span><span class="badge b-poc">EDB</span>
+        kanıtı veren kaynak; rengi kanıtın türü (E3, E2, E1), ×N kanıt sayısı. Üzerine gelince tam adı yazar. Dar ekranda yalnızca ayrıntıda görünür</li>
+      <li><span class="badge b-low">kesikli</span> düşük güvenli (haber, topluluk, şüpheli PoC): seviyeyi yükseltmez</li>
+      <li><span class="badge b-low">yalnız VulnCheck</span> aktif sömürüyü yalnızca bir derleyici bildiriyor; CISA, üretici veya CERT doğrulamadı</li>
+      <li><span class="badge b-net">🌐 internet</span> dışarıdan, giriş gerektirmeden ve kimse tıklamadan sömürülebilir; "hesap" yazıyorsa kullanıcı hesabı gerekir</li>
+      <li><span class="badge b-ransom">Ransomware</span> ransomware kampanyalarında kullanıldığı biliniyor</li>
+      <li><span class="badge b-warn">⚠ şüpheli PoC</span> zararlı olabilecek veya kaldırılmış PoC deposu var; <span class="badge b-ok">✓ güvenilir PoC</span> güven analizinden geçti</li>
+      <li><span class="badge b-conflict">⚖ çelişkili</span> resmî bir kaynak sömürüyü sonradan reddetmiş veya raporları düzeltmiş</li>
+      <li><span class="badge b-trend">🔥 Gündemde</span> bahseden kişi sayısında ani artış; <span class="badge b-trend">📣 sosyal</span> sosyal medyada en çok konuşulan 10 CVE'den biri;
+        <span class="badge">💬 N</span> 24 saatte bahseden kişi</li>
+      <li><span class="badge">🤖 otomatize</span> saldırı otomatikleştirilebilir (SSVC); <span class="badge">⏳ ZDI 0-day</span> üretici yamasından önce açıklandı;
+        <span class="badge b-low">👻</span> CVE Program'da kaydı yok</li>
+    </ul>
+  </details>
+
   <section class="card">
     <div id="listWarn" role="status" hidden></div>
     <div class="tablewrap">
     <table id="vulnTable">
       <thead><tr>
-        <th>Seviye</th><th>CVE</th><th>Başlık / ürün</th><th class="c-ev">Kanıtlar</th>
-        <th class="num">EPSS</th><th class="num c-cvss">CVSS</th><th class="num c-pub">Yayın</th>
+        <th>Seviye</th><th>CVE</th><th>Başlık / ürün</th><th>Kanıtlar</th>
+        <th class="num">EPSS</th><th class="num c-cvss">CVSS</th><th class="num" id="dateHead">Yayın</th>
       </tr></thead>
       <tbody id="rows"><tr><td colspan="7" class="empty">Yükleniyor…</td></tr></tbody>
     </table>
     </div>
     <div class="pager">
-      <span id="count"></span>
+      <span id="count" role="status"></span>
       <span class="pg"><button id="prev">‹ Önceki</button><button id="next">Sonraki ›</button></span>
     </div>
   </section>
-
-  <div class="legend">
-    <span class="item"><span class="lvl l3">E3</span> aktif sömürü (KEV, EUVD, MSRC, vendor PSIRT, Shadowserver honeypot, SSVC active)</span>
-    <span class="item"><span class="lvl l2">E2</span> silahlanmış exploit (Metasploit, Nuclei)</span>
-    <span class="item"><span class="lvl l1">E1</span> public PoC (GitHub, EDB, SSVC poc)</span>
-    <span class="item"><span class="lvl l0">E0</span> kanıt yok</span>
-    <span class="item"><span class="badge b-low">kesikli</span> haber kaynaklı, düşük güven (seviyeyi yükseltmez)</span>
-  </div>
 </main>
 <div id="backdrop"></div>
 <aside id="drawer" role="dialog" aria-modal="true" aria-labelledby="dcve" aria-hidden="true" inert></aside>

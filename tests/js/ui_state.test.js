@@ -137,7 +137,7 @@ for (const none of [undefined, null, [], [{ versions: ["1.0"] }], { items: [], m
 console.log("JS düzeltildiği sürüm testleri geçti");
 // Linux yama durumu: yeni durumlar, tanınmayan ve eksik değerler arayüzü bozmaz; dışarıdan gelen metin kaçışlı
 const cutTo = (a, b) => src.slice(src.indexOf(a), src.indexOf(b));
-const patchStatusRow = new Function("const day = String, safeUrl = String;" + src.match(/^const esc = .*$/m)[0]
+const patchStatusRow = new Function("const day = String;" + src.match(/^const esc = .*$/m)[0] + cutTo("const safeUrl", "const pct")
   + cutTo("// Linux yama durumu: [etiket", "function pocSection(") + "; return patchStatusRow;")();
 const ps = (source, value) => ({ kind: "patch_status", source, value, url: "https://x", seen_at: "2026-12-28" });
 const row = patchStatusRow([ps("redhat", "fixed_except_eol · 3 RHSA"), ps("ubuntu", "wont_fix"), ps("debian", "investigating")]);

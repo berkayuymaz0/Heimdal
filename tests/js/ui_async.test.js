@@ -127,15 +127,16 @@ async function startTests() {
 
 (async () => {
   // 1) Eski aramanın geç gelen yanıtı ya da hatası yeni sonucu ezmez
-  const saved = [], timers = [];
-  const newList = () => new Function("document", "getJSON", "saveFilters", "setTimeout", "clearTimeout", `
+  const saved = [], timers = [], marks = [];
+  const newList = () => new Function("document", "getJSON", "saveFilters", "setTimeout", "clearTimeout", "marks", `
     let state = { q: "" }, offset = 0, unsaved = false; const PAGE = 50, fmt = String, esc = String;
-    const stateToParams = s => new URLSearchParams(s), renderActive = () => {}, rowHtml = v => v;
+    const stateToParams = s => new URLSearchParams(s), renderActive = () => {}, rowHtml = v => v, setDateHead = () => {};
+    const detailCve = "CVE-ACIK", cveOf = node => node?.cve, markRow = c => marks.push(c), focusRow = c => marks.push(c);
     ${cut("// ---- Sunucu hataları ----", "const sev =").replace(/async function getJSON[\s\S]*?\n}\n/, "")}
     ${cut("const emptyRow", "// Çekmece açıkken arka plan")}
     const L = (q, at = 0) => { state = { q }; offset = at; unsaved = true; return loadList(); };
     return Object.assign(L, { refresh: () => loadList(), offset: () => offset });`)(
-    document, getJSON, () => saved.push(1), (fn, ms) => timers.push({ fn, ms }), () => { timers.length = 0; });
+    document, getJSON, () => saved.push(1), (fn, ms) => timers.push({ fn, ms }), () => { timers.length = 0; }, marks);
   const L = newList();
   const url = q => `/api/vulns?q=${q}&limit=50&offset=0`;
   L("eski"); L("yeni"); L("hatali-eski"); L("son");
@@ -161,6 +162,13 @@ async function startTests() {
   pending[url("son")].resolve({ items: ["SON2"], total: 120 });
   await tick();
   assert.deepStrictEqual([el("rows").innerHTML, el("listWarn").hidden], ["SON2", true]);
+  // Yenilemeden sonra açık kaydın vurgusu ve klavye odağı aynı CVE'nin yeni satırına geçer
+  document.activeElement = { cve: "CVE-ODAK" }; marks.length = 0;
+  L.refresh();
+  pending[url("son")].resolve({ items: ["SON2"], total: 120 });
+  await tick();
+  document.activeElement = document.body;
+  assert.deepStrictEqual(marks, ["CVE-ACIK", "CVE-ODAK"]);
 
   // Filtre değişince tablo meşgul; istek başarısızsa kayıtların önceki seçime ait olduğu söylenir, sayfa düğmeleri kapanır, filtre saklanmaz
   saved.length = 0;
@@ -245,6 +253,7 @@ async function startTests() {
   const D = new Function("document", "getJSON", "location", "history", `
     const errorText = e => e.message, pageUrl = () => "?" + new URLSearchParams({ levels: "3" });
     const esc = String, markRow = () => {}, renderDetail = (dr, v) => { dr.innerHTML = "DETAY " + v.cve_id; };
+    const cveOf = node => node?.cve, focusRow = c => { document.refocused = c; };
     ${cut("let detailOpener", "function renderDetail(")}
     ${cut("function hideDetail()", 'document.getElementById("q").addEventListener')}
     return { openDetail, closeDetail };`);
@@ -283,6 +292,12 @@ async function startTests() {
   openDetail("CVE-5");
   closeDetail();
   assert.strictEqual(location.href, "http://x/?levels=3");
+  // Çekmece açıkken liste yenilendiyse odak aynı CVE'nin yeni satırına döner
+  document.activeElement = { cve: "CVE-6", isConnected: false };
+  openDetail("CVE-6");
+  closeDetail();
+  document.activeElement = document.body;
+  assert.strictEqual(document.refocused, "CVE-6");
 
   // 7) Sağlık uyarıları her durumda tarama etiketinin ipucunda görünür
   const P = new Function("document", "getJSON", "fetch", "setTimeout", "loads", `

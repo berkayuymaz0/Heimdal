@@ -1,0 +1,212 @@
+// Liste satırı, çekmece ve durum satırlarının gösterimi: index.js'in ilgili bölümleri sahte DOM ile çalıştırılır.
+const fs = require("fs");
+const assert = require("assert");
+const src = fs.readFileSync(__dirname + "/../../web/index.js", "utf8"), page = fs.readFileSync(__dirname + "/../../web/index.html", "utf8");
+const css = fs.readFileSync(__dirname + "/../../web/index.css", "utf8");
+const cut = (from, to) => {
+  const a = src.indexOf(from), b = src.indexOf(to, a);
+  assert.ok(a >= 0 && b > a, `bölüm bulunamadı: ${from}`);
+  return src.slice(a, b);
+};
+const els = {};
+const el = id => els[id] ??= { id, innerHTML: "", textContent: "", className: "", hidden: true, focused: 0, focus() { this.focused++; } };
+const { rowHtml, speedText, renderDetail, setDateHead, SRC, SRC_NAME, state } = new Function("document", `
+  const closeDetail = () => {}, state = { sort: "published" };
+  ${cut("const SRC =", "// ---- Sunucu hataları ----")}
+  ${cut("const sev =", "async function loadStats()")}
+  ${cut("const KIND_ORDER", "const emptyRow")}
+  ${cut("function renderDetail(", "function hideDetail()")}
+  return { rowHtml, speedText, renderDetail, setDateHead, SRC, SRC_NAME, state };`)({ getElementById: el });
+const row = { cve_id: "CVE-2026-1", title: "Başlık", vendor: "Cisco", product: "IOS XE", cvss: 9.8, epss: 0.5, published: "2026-12-01T00:00:00Z", e_level: 3,
+  level_label: "Aktif sömürü", evidence: {}, evidence_kind: {}, poc_trust: {}, last_change: null, old_level: null, new_level: null };
+const detail = v => {
+  const dr = {};
+  renderDetail(dr, { ...row, evidence: [], affected: [], events: [], context: [], poc_repos: [], sightings: { counts: {}, recent_seen: [] }, ...v });
+  return dr.innerHTML;
+};
+const lastCell = html => html.slice(html.lastIndexOf("<td"));
+const text = html => html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+
+// --- Exploit hızı: 0-day yalnızca açıklamadan önceki sömürüdür ---
+const cve = { published: "2015-05-18T00:00:00Z" };
+assert.ok(!speedText({ ...cve, first_poc_at: "2015-04-13" }).includes("0-day"));
+assert.ok(speedText({ ...cve, first_poc_at: "2015-04-13" }).includes("CVE kaydından 35 gün önce"));
+assert.ok(speedText({ ...cve, first_active_at: "2015-04-13" }).includes("0-day"));
+const speed = v => text(speedText(v));
+assert.strictEqual(speed({ ...cve, first_active_at: "2015-04-13" }), "ilk sömürü: açıklamadan 35 gün önce (0-day)");
+assert.strictEqual(speed({ ...cve, first_weapon_at: "2015-05-17" }), "ilk silah: CVE kaydından 1 gün önce");
+assert.strictEqual(speed({ ...cve, first_active_at: "2015-05-18" }), "ilk sömürü: açıklamayla aynı gün");
+assert.strictEqual(speed({ ...cve, first_poc_at: "2015-05-20" }), "ilk public exploit: açıklamadan 2 gün sonra");
+// Bülten kayıttan önce: PoC ikisinin arasında; sömürü bültenden önce / sonra
+const early = { ...cve, disclosed_at: "2015-05-01" };
+assert.strictEqual(speed({ ...early, first_poc_at: "2015-05-08" }), "ilk public exploit: açıklamadan 7 gün sonra, CVE kaydından 10 gün önce");
+assert.strictEqual(speed({ ...early, first_poc_at: "2015-04-28" }), "ilk public exploit: CVE kaydından 20 gün önce");
+assert.strictEqual(speed({ ...early, first_active_at: "2015-05-08" }), "ilk sömürü: açıklamadan 7 gün sonra");
+// Bilinmeyen tarihler
+assert.strictEqual(speed({ first_poc_at: "2015-04-13" }), "ilk public exploit: 13.04.2015 (açıklama tarihi bilinmiyor)");
+assert.strictEqual(speed({ published: null, disclosed_at: "2015-05-01", first_poc_at: "2015-04-28" }), "ilk public exploit: açıklamadan 3 gün önce");
+assert.strictEqual(speed({ ...cve, evidence: [{ kind: "active", confidence: "high" }, { kind: "poc", confidence: "low" }] }), "ilk sömürü: tarihi bilinmiyor");
+assert.strictEqual(speedText(cve), "");
+
+// --- Satır ---
+assert.ok(!rowHtml({ ...row, vendor: "n/a", product: "n/a" }).includes("n/a"));
+assert.ok(rowHtml({ ...row, evidence: { vulncheck_kev: 2 }, evidence_kind: { vulncheck_kev: "active" } })
+  .includes('title="VulnCheck KEV · aktif sömürü · 2 kanıt"'));
+assert.ok(rowHtml({ ...row, evidence: { securityweek: 1 }, evidence_kind: { securityweek: "low" } })
+  .includes('title="SecurityWeek · düşük güvenli (haber, topluluk, şüpheli PoC) · 1 kanıt"'));
+for (const s of Object.keys(SRC)) assert.ok(SRC_NAME[s], "tam adı yok: " + s);
+
+// Son sütun: değer ve başlık etkin sıralamanındır; değer yoksa başka tarih değil "–"
+const dated = { ...row, last_change: "2026-12-20T10:00:00Z", old_level: 1, new_level: 3, kev_date: "2026-12-19", kev_due: "2027-01-09", first_active_at: "2026-11-28" };
+const expected = { published: ["Yayın", "01.12.2026"], changed: ["Yükselme", "20.12.2026"], urgent: ["Yükselme", "20.12.2026"], level: ["Yükselme", "20.12.2026"],
+  kev: ["KEV'e eklenme", "19.12.2026"], kev_due: ["Son tarih", "09.01.2027"], speed: ["İlk sömürü", "28.11.2026"],
+  epss: ["Yayın", "01.12.2026"], cvss: ["Yayın", "01.12.2026"], trend: ["Yayın", "01.12.2026"] };
+const sorts = [...page.match(/<select id="sort"[\s\S]*?<\/select>/)[0].matchAll(/value="(\w+)"/g)].map(m => m[1]);
+assert.deepStrictEqual(Object.keys(expected).sort(), sorts.sort());
+const none = { ...row, published: null };
+for (const [sort, [head, value]] of Object.entries(expected)) {
+  state.sort = sort;
+  setDateHead();
+  assert.strictEqual(el("dateHead").textContent, head, sort);
+  const cell = lastCell(rowHtml(dated));
+  assert.ok(text(cell).startsWith(value), `${sort}: ${cell}`);
+  assert.ok(cell.includes(`data-label="${head.replace("'", "&#39;")}"`), "telefonda başlık hücrededir: " + sort);
+  assert.strictEqual(text(lastCell(rowHtml(none))), "–", sort);
+}
+state.sort = "changed";
+assert.ok(rowHtml({ ...row, last_change: "2026-12-20T10:00:00Z" }).includes("20.12.2026"));
+assert.ok(lastCell(rowHtml(dated)).includes("E1 → E3"));
+assert.ok(lastCell(rowHtml({ ...dated, e_level: 2 })).includes("E1 → E3"), "yükselme olayının kendi seviyeleri");
+for (const v of [row, { ...row, last_change: "2026-12-20T10:00:00Z" }]) assert.ok(!rowHtml(v).includes("→"));
+assert.strictEqual(text(lastCell(rowHtml(row))), "–", "yayın tarihi yükselme diye gösterilmez");
+state.sort = "speed";
+assert.ok(lastCell(rowHtml(dated)).includes("açıklamadan 3 gün önce (0-day)"));
+assert.ok(lastCell(rowHtml({ ...dated, first_active_at: "2026-12-04" })).includes("açıklamadan 3 gün sonra"));
+state.sort = "published";
+
+// --- Çekmece ---
+assert.ok((detail({ affected: Array(100).fill({ vendor: "v", product: "p" }) }).split("<details")[0].match(/class="aff"/g) || []).length <= 20);
+const many = detail({ affected: Array(100).fill({ vendor: "v", product: "p" }) });
+assert.deepStrictEqual([many.split("<details")[0].match(/class="aff"/g).length, many.match(/class="aff"/g).length], [20, 100]);
+assert.ok(many.includes("80 ürün daha") && many.indexOf("Bağlantılar") < many.indexOf("Etkilenen ürünler"));
+assert.ok(!detail({ affected: Array(20).fill({ vendor: "v", product: "p" }) }).includes("<details"));
+assert.ok(!detail({ vendor: "n/a", product: "n/a", affected: [{ vendor: "n/a", product: "n/a", versions: '[{"version":"n/a","status":"affected"}]' }] }).includes("n/a"));
+assert.ok(detail({ affected: [{ vendor: "v", product: "p", versions: '[{"version":"n/a","lessThan":"2.0","status":"affected"}]' }] }).includes("&lt; 2.0 affected"));
+assert.ok(detail({}).includes("<h3>Kanıtlar"));
+for (const [vector, version] of [["CVSS:4.0/AV:N", "v4.0"], ["CVSS:3.1/AV:N", "v3.1"], ["AV:N/AC:L/Au:N/C:P/I:P/A:P", "v2.0"]])
+  assert.ok(detail({ cvss_vector: vector }).includes(`<div class="sub">${version}</div>`), version);
+for (const vector of [null, "", "bozuk"]) assert.ok(!/<div class="sub">v\d/.test(detail({ cvss_vector: vector })));
+// Olay kaynakları adıyla yazılır
+const events = detail({ events: ["cvelist", "vulnrichment", "poc_trust", "onarım"].map(source => ({ kind: "level", old_level: 0, new_level: 1, at: "2026-12-20T10:00:00Z", source })) });
+for (const name of ["CVE Program", "CISA Vulnrichment", "PoC güven analizi", "Heimdal düzeltmesi"]) assert.ok(events.includes(`E0 → E1 · ${name}`), name);
+
+// --- Dışarıdan gelen metin HTML olarak çalışmaz, http(s) olmayan adres bağlantı olmaz ---
+const bad = `"'><img src=x onerror=alert(1)>`, js = "javascript:alert(1)";
+const safe = html => {
+  assert.ok(!html.includes("<img"), html.slice(Math.max(0, html.indexOf("<img") - 80), html.indexOf("<img") + 40));
+  assert.ok(!/href="(javascript|#")/i.test(html));
+  assert.ok(!html.includes("undefined"));
+};
+for (const sort of sorts) {
+  state.sort = sort;
+  safe(rowHtml({ ...row, cve_id: bad, title: bad, vendor: bad, product: bad, level_label: bad, e3_basis: bad, evidence: { [bad]: 2 }, evidence_kind: { [bad]: bad },
+    published: bad, last_change: bad, kev_date: bad, kev_due: bad, first_active_at: bad, old_level: bad, new_level: bad, cvss: bad, hype: bad, hype_rank: bad, seen_24h: bad }));
+}
+state.sort = "published";
+const evil = detail({ cve_id: bad, title: bad, description: bad, vendor: bad, product: bad, level_label: bad, cvss_vector: bad, e3_basis: bad, independent_groups: [bad], cwe: bad, cwe_name: bad,
+  conflict: true, seen_24h: 1, seen_7d: 1, first_poc_at: bad, first_active_at: bad,
+  evidence: [{ source: bad, kind: "active", confidence: "high", url: js, detail: bad, first_seen: "2026-12-20T10:00:00Z", source_date: bad },
+             { source: "poc_github", kind: "poc", confidence: "low", url: js, detail: null, first_seen: "2026-12-20T10:00:00Z" }],
+  affected: [{ vendor: bad, product: bad, versions: JSON.stringify([{ version: bad, status: bad }]) }],
+  events: [{ kind: "level", old_level: 0, new_level: 1, at: "2026-12-20T10:00:00Z", source: bad }],
+  context: ["denial", "zdi", "workaround", "patch_status"].map(kind => ({ kind, source: bad, value: bad, url: js, source_date: bad, seen_at: bad })),
+  poc_repos: [{ url: js, verdict: bad, stars: 1, reasons: [bad], error: bad, analyzed_at: bad }],
+  sightings: { counts: { seen: 1 }, recent_seen: [{ source: js, ts: bad }] } });
+safe(evil);
+assert.ok(evil.includes("&lt;img"));
+assert.ok(detail({ evidence: [{ source: "euvd", kind: "active", confidence: "high", url: "https://x.example/a?b=1&c", detail: "d", first_seen: "2026-12-20T10:00:00Z" }] })
+  .includes('<a href="https://x.example/a?b=1&amp;c" target="_blank" rel="noopener noreferrer">d</a>'));
+
+// --- Satır tıklaması, odak, Esc ---
+const on = {}, opened = [], calls = [];
+let selection = "", active = null, menu = null;
+const doc = { getElementById: id => ({ addEventListener: (t, fn) => { on[id + ":" + t] = fn; }, classList: { contains: () => false } }),
+  querySelector: q => q.startsWith("details.dd") ? menu : q.endsWith("a.cvelink") ? { focus: () => calls.push(q) } : null, get activeElement() { return active; },
+  addEventListener: (t, fn) => { on["doc:" + t] = fn; } };
+const { focusRow, cveOf, setOpen } = new Function("document", "getSelection", "openDetail", "closeDetail", "CSS", "history", "location", "addEventListener", `
+  let detailCve = null;
+  ${cut('document.getElementById("rows").addEventListener("click"', 'addEventListener("popstate"')}
+  ${cut('document.addEventListener("keydown"', "function toast(")}
+  ${cut("const cveOf", "// Düzeltildiği sürüm")}
+  return { focusRow, cveOf, setOpen: c => { detailCve = c; } };`)(doc, () => selection, c => opened.push(c), () => calls.push("close"), { escape: String }, { pushState() {} }, { href: "http://x/" }, () => {});
+const tr = { dataset: { cve: "CVE-2026-1" }, querySelector: () => null };
+const click = link => { let prevented = false;
+  on["rows:click"]({ button: 0, preventDefault() { prevented = true; }, target: { closest: s => s === "tr[data-cve]" ? tr : s === "a.cvelink" && link ? {} : null } });
+  return prevented; };
+click(); assert.strictEqual(opened.length, 1);
+selection = "10.0.4"; click(); assert.strictEqual(opened.length, 1, "metin seçmek çekmeceyi açmaz");
+assert.ok(click(true)); assert.strictEqual(opened.length, 2, "CVE bağlantısı (Enter) seçim varken de açar");
+focusRow(cveOf({ closest: () => tr }));
+assert.deepStrictEqual(calls.splice(0), ['#rows tr[data-cve="CVE-2026-1"] a.cvelink']);
+focusRow(cveOf(null)); focusRow(cveOf({}));
+assert.deepStrictEqual(calls, []);
+const press = key => on["doc:keydown"]({ key });
+menu = { open: true, contains: () => true, querySelector: () => ({ focus: () => calls.push("summary") }) };
+press("a"); assert.ok(menu.open);
+press("Escape"); assert.deepStrictEqual([menu.open, calls.splice(0)], [false, ["summary"]]);
+menu = { open: true }; setOpen("CVE-1"); press("Escape"); assert.deepStrictEqual([menu.open, calls.splice(0)], [true, ["close"]], "önce çekmece kapanır"); setOpen(null);
+menu = null; press("Escape"); assert.deepStrictEqual(calls.splice(0), ["close"]);
+
+// --- Tarama etiketi ve telefondaki arıza bandı ---
+const poller = new Function("document", "getJSON", "fetch", "Date", `
+  const esc = String, day = s => "gün:" + s, toast = () => {}, setTimeout = () => 0, clearTimeout = () => {}, loadStats = toast, loadList = toast, loadSources = toast;
+  ${cut("// ---- Sunucu hataları ----", "const sev =").replace(/async function getJSON[\s\S]*?\n}\n/, "")}
+  ${cut("const time =", "// ---- Kaynaklar ----")}
+  ${cut("let lastFinished", 'document.getElementById("scanBtn").onclick')}
+  return pollScan;`);
+const now = new Date(2026, 11, 28, 14, 0);
+class Clock extends Date { constructor(...a) { super(...(a.length ? a : [now])); } static now() { return +now; } }
+const scans = [], health = { ok: true, problems: [] };
+const poll = poller({ getElementById: el, addEventListener() {}, hidden: false }, async () => { const s = scans.shift(); if (s instanceof Error) throw s; return s; }, async () => ({ json: async () => health }), Clock);
+const label = async last => { scans.push({ running: false, interval_seconds: 300, last_finished: last }); await poll(); return [text(el("scanStatus").innerHTML), el("scanStatus").className]; };
+(async () => {
+  const at = (...a) => new Date(2026, 11, ...a).toISOString();
+  assert.deepStrictEqual(await label(at(28, 13, 55)), ["Son tarama 13:55", ""]);
+  assert.deepStrictEqual(await label(at(28, 0, 5)), ["Son tarama 00:05", ""]);
+  assert.deepStrictEqual(await label(at(18, 14, 0)), ["Son tarama 10 gün önce", "old"]);
+  assert.deepStrictEqual(await label(at(27, 23, 0)), ["Son tarama 15 sa önce", "old"]);
+  assert.deepStrictEqual(await label(null), ["Henüz tarama yapılmadı", "old"]);
+  now.setHours(0, 3);   // gece yarısından hemen sonra: birkaç dakikalık tarama eski sayılmaz
+  assert.deepStrictEqual(await label(at(27, 23, 58)), ["Son tarama 23:58", ""]);
+  // Arıza: telefonda tarama etiketi yoktur, bantta yazar; düzelince kalkar. Bağlantı kopunca bant onu söyler
+  const band = () => [el("netbar").hidden, el("netbar").className, el("netbar").textContent];
+  assert.strictEqual(band()[0], true);
+  Object.assign(health, { ok: false, problems: ["tarama 90 dakikadır sürüyor"] });
+  await label(at(27, 23, 58));
+  assert.deepStrictEqual(band(), [false, "health", "⚠ Tarama sorunu: tarama 90 dakikadır sürüyor"]);
+  scans.push(Object.assign(new Error("429"), { status: 429, retryAfter: 5 })); await poll();
+  assert.strictEqual(band()[0], false, "hız sınırı arızayı gizlemez");
+  scans.push(new TypeError("ağ")); await poll();
+  assert.ok(!band()[0] && band()[1] === "" && band()[2].includes("ulaşılamıyor"));
+  await label(at(27, 23, 58));
+  assert.strictEqual(band()[1], "health");
+  health.ok = true; await label(at(27, 23, 58));
+  assert.strictEqual(band()[0], true);
+
+  // --- Sayfa ve stil ---
+  assert.ok(/<select id="days" aria-label="[^"]+"/.test(page) && /<select id="sort" aria-label="[^"]+"/.test(page));
+  assert.ok(/<span id="count" role="status">/.test(page));
+  const legend = page.match(/<details[^>]*id="legend"[\s\S]*?<\/details>/)[0];
+  assert.ok(!/^<details[^>]*\sopen/.test(legend) && page.indexOf('id="legend"') < page.indexOf('id="vulnTable"'));
+  assert.ok(legend.includes("düşük güvenli (haber, topluluk, şüpheli PoC)"));
+  assert.ok(page.includes("24 saatte en az 5 farklı kişi ve önceki 7 günün günlük ortalamasının en az 3 katı"));
+  const luminance = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255).map(c => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
+    .reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0);
+  const contrast = (a, b) => { const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x); return (hi + 0.05) / (lo + 0.05); };
+  for (const file of ["index.css", "nasil.css", "istatistik.css"]) {
+    const sheet = fs.readFileSync(__dirname + "/../../web/" + file, "utf8"), color = name => sheet.match(new RegExp(`--${name}: (#[0-9a-f]{6})`))[1];
+    assert.ok(contrast(color("e0"), color("bg")) >= 4.5, `${file}: E0 kontrastı ${contrast(color("e0"), color("bg")).toFixed(2)}`);
+  }
+  assert.ok(/max-width: 860px[\s\S]*?\.srcs \{ display: none; \}/.test(css) && !/\.c-ev[^{}]*\{ display: none/.test(css));
+  console.log("JS gösterim testleri geçti");
+})().catch(e => { console.error(e); process.exit(1); });
