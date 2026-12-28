@@ -337,7 +337,8 @@ async function startTests() {
   };
   const idle = { running: false, interval_seconds: 300 }, warnings = ["Yedek eski", "Diskte az yer"];
   assert.ok((await poll(idle, { ok: true, problems: [], warnings })).endsWith("\nUyarılar: Yedek eski; Diskte az yer"));
-  assert.strictEqual(await poll({ ...idle, running: true }, { ok: true, problems: [], warnings }), "Uyarılar: Yedek eski; Diskte az yer");
+  assert.strictEqual(await poll({ ...idle, running: true, trigger: "elle", current: "nvd" }, { ok: true, problems: [], warnings }),
+    "Taranıyor (elle): nvd\nUyarılar: Yedek eski; Diskte az yer");
   assert.ok((await poll(idle, { ok: false, problems: ["x"], warnings })).includes("Diskte az yer"));
   assert.ok(!(await poll(idle, { ok: true, problems: [], warnings: [] })).includes("Uyarılar"));
   assert.ok(!(await poll(idle, null)).includes("Uyarılar"));

@@ -349,6 +349,8 @@ katalog kayıtları). `/api/vulns/{cve}` yanıtındaki `trending`, gündem filtr
   PoC). Bütün seviye ve rozetlerin açıklaması tablonun üstündeki "Seviyeler ve rozetler ne anlama geliyor?" bölümündedir.
 - 860 px ve altında satırlar karttır: sinyal rozetleri (🌐, ransomware, ⚖, ⚠…) görünür, kaynak rozetleri yalnızca çekmecededir. Üst barda yer
   olmadığı için tarama arızası bant olarak çıkar.
+- 1240 px ve altında tarama etiketi yalnızca saati ya da yaşı yazar ("13:55", "10 gün önce", "Taranıyor", "Tarama sorunu"): tamamı ipucunda, arızanın
+  ayrıntısı bantta. 1024 px ve altında "⟳ Şimdi tara" yalnızca simgedir.
 - "Son tarama" bugün değilse saat yerine yaşı yazar ("10 gün önce") ve noktası sarıdır; son bir saat içindeki tarama gece yarısını geçse de
   eski sayılmaz.
 - Çekmecede CVSS puanının sürümü yazar, etkilenen ürünlerin ilk 20'si açık gelir.

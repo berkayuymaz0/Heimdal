@@ -995,7 +995,7 @@ function setNet(ok) {
     bar.hidden = false;
   }
 }
-// Tarama arızası dar ekranda (tarama etiketi orada yoktur) aynı bantta yazar; geniş ekranda bandı CSS gizler
+// Tarama arızasının ayrıntısı dar ekranda (tarama etiketi orada kısadır ya da yoktur) aynı bantta yazar; geniş ekranda bandı CSS gizler
 function setHealthBar(text) {
   const bar = document.getElementById("netbar");
   if (!text) { if (bar.className === "health") bar.hidden = true; return; }
@@ -1033,6 +1033,7 @@ async function pollScan() {
   if (listDue()) loadList();
   pollTimer = setTimeout(pollScan, nextPollMs());
 }
+// .wide: dar ekranda gizlenen ayrıntı ("11 gün önce", "13:55" ve "Taranıyor" kalır); tamamı ipucundadır
 function showScan(s, h) {
   const joined = v => [].concat(v ?? []).join("; ");
   const problems = h && !h.ok ? joined(h.problems) || "ayrıntı yok" : "", warnings = joined(h?.warnings);
@@ -1040,19 +1041,18 @@ function showScan(s, h) {
   setHealthBar(problems && `⚠ Tarama sorunu: ${problems}`);
   if (problems) {
     el.className = "bad";
-    el.innerHTML = `<span>Tarama sorunu: ${esc(problems)}</span>`;
-    el.title = "Son başarılı tarama: " + day(h.last_finished);
+    el.innerHTML = `<span>Tarama sorunu<span class="wide">: ${esc(problems)}</span></span>`;
+    el.title = `Tarama sorunu: ${problems}\nSon başarılı tarama: ${day(h.last_finished)}`;
   } else if (s.running) {
     el.className = "busy";
-    el.innerHTML = `<span>Taranıyor (${esc(s.trigger)}): ${esc(s.current || "…")}</span>`;
-    el.title = "";
+    el.innerHTML = `<span>Taranıyor<span class="wide"> (${esc(s.trigger)}): ${esc(s.current || "…")}</span></span>`;
+    el.title = `Taranıyor (${s.trigger}): ${s.current || "…"}`;
   } else {
     // Bugün yapılmamış tarama saatiyle değil yaşıyla yazılır; son bir saatinki gece yarısını geçse de eski sayılmaz
     const last = s.last_finished && new Date(s.last_finished);
     const old = !last || (Date.now() - last > 3600e3 && last.toDateString() !== new Date().toDateString());
     el.className = old ? "old" : "";
-    el.innerHTML = `<span>${last ? `Son tarama ${esc(old ? ago(s.last_finished) : time(s.last_finished))}` : "Henüz tarama yapılmadı"}${s.next_at ? ` · sonraki ${esc(time(s.next_at))}` : ""}</span>`;
-    // Dar ekranda etiket kısalır; tamamı ipucundadır
+    el.innerHTML = `<span>${last ? `<span class="wide">Son tarama </span>${esc(old ? ago(s.last_finished) : time(s.last_finished))}` : "Henüz tarama yapılmadı"}${s.next_at ? `<span class="wide"> · sonraki ${esc(time(s.next_at))}</span>` : ""}</span>`;
     el.title = (last ? `Son tarama: ${day(s.last_finished)} · ` : "") + (s.next_at ? `sonraki ${time(s.next_at)} · ` : "") + `Otomatik tarama her ${Math.round(s.interval_seconds / 60)} dakikada bir`
       + (s.last_error ? ` · son hata: ${s.last_error}` : "");
   }

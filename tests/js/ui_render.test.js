@@ -212,6 +212,24 @@ const label = async last => { scans.push({ running: false, interval_seconds: 300
   assert.deepStrictEqual(await label(null), ["Henüz tarama yapılmadı", "old"]);
   now.setHours(0, 3);   // gece yarısından hemen sonra: birkaç dakikalık tarama eski sayılmaz
   assert.deepStrictEqual(await label(at(27, 23, 58)), ["Son tarama 23:58", ""]);
+  // Dar ekranda .wide gizlenir: kalan yazı tek başına anlamlıdır, tamamı ipucundadır
+  {
+    const short = async (scan, h = { ok: true, problems: [] }) => {
+      const before = { ...health }; Object.assign(health, h);
+      scans.push({ running: false, interval_seconds: 300, ...scan }); await poll(); Object.assign(health, before);
+      let html = el("scanStatus").innerHTML;
+      while (/<span class="wide">[^<]*<\/span>/.test(html)) html = html.replace(/<span class="wide">[^<]*<\/span>/g, "");
+      return [text(html), el("scanStatus").title];
+    };
+    now.setHours(14, 0);
+    assert.strictEqual((await short({ last_finished: at(28, 13, 55), next_at: at(28, 14, 5) }))[0], "13:55");
+    assert.strictEqual((await short({ last_finished: at(18, 14, 0), next_at: at(28, 14, 5) }))[0], "10 gün önce");
+    assert.deepStrictEqual(await short({ running: true, trigger: "elle", current: "nvd" }), ["Taranıyor", "Taranıyor (elle): nvd"]);
+    const [bad, tip] = await short({}, { ok: false, problems: ["cvelist okunamadı"] });
+    assert.ok(bad === "Tarama sorunu" && tip.startsWith("Tarama sorunu: cvelist okunamadı"), tip);
+    await short({});
+    now.setHours(0, 3);
+  }
   // Arıza: telefonda tarama etiketi yoktur, bantta yazar; düzelince kalkar. Bağlantı kopunca bant onu söyler
   const band = () => [el("netbar").hidden, el("netbar").className, el("netbar").textContent];
   assert.strictEqual(band()[0], true);
@@ -253,6 +271,10 @@ const label = async last => { scans.push({ running: false, interval_seconds: 300
     assert.ok(rule.test(fs.readFileSync(__dirname + "/../../web/" + file, "utf8")), file);
   // Üst çubukta daralan yalnızca tarama etiketidir
   assert.ok(/#scanStatus \{ min-width: 0;/.test(css) && /\.toolbar > :not\(#scanStatus\) \{ flex: none; \}/.test(css) && /\.brand \{ flex: none; \}/.test(css));
+  // … ama kısa hâli hiç kaybolmaz; bant, etiketin ayrıntıyı yazmadığı bütün genişliklerde görünür
+  assert.ok(/max-width: 1240px\) \{ #scanStatus \{ min-width: 100px; \} #scanStatus \.wide \{ display: none; \} \}/.test(css));
+  assert.ok(/min-width: 1241px\) \{ #netbar\.health \{ display: none; \} \}/.test(css));
+  assert.ok(/id="scanBtn"[^>]*aria-label="Şimdi tara"/.test(page));
   assert.ok(page.includes("24 saatte en az 5 farklı kişi ve önceki 7 günün günlük ortalamasının en az 3 katı"));
   const luminance = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255).map(c => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
     .reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0);
