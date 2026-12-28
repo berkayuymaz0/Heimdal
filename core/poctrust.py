@@ -61,16 +61,22 @@ _NUMBER_OPTION = re.compile(r"\s--(?:retry|connect-timeout|max-time)\s+\d{1,5}(?
 _OTHER_FETCH = re.compile(
     r"://|(?<!command -v )(?<!which )\b(?:curl|wget|fetch|aria2c|ncat|nc|iwr|irm|invoke-webrequest)\s++(?!&&|\|\||;)"
     r"|[\w-]\.[a-z]{2,63}(?:/|:\d)|(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?![\d.])", re.I | re.A)
-# xargs, girdisindeki adresi argümansız görünen indirme komutuna (ya da çıkarılan bilinen komuta, \0) ekler. Tırnaklı ya da
-# kaçışlı ayraç (-d ';') komutu bitirmez; tarama sonraki xargs'ta durur, onu kendi eşleşmesi okur
+# xargs/parallel, girdisindeki adresi argümansız görünen indirme komutuna (ya da çıkarılan bilinen komuta, \0) ekler.
+# Tırnaklı ya da kaçışlı ayraç (-d ';') komutu bitirmez; tarama sonraki xargs'ta durur, onu kendi eşleşmesi okur
 _XARGS_FETCH = re.compile(
-    r"\bg?xargs\s(?:(?!g?xargs\s)(?:[^;&|]|(?<=['\"\\])[;&|]))*?(?:\0|\b(?:curl|wget|fetch|aria2c|ncat|nc|iwr|irm|invoke-webrequest)\b)",
-    re.I | re.A)
-# Paket kurma komutu: buradaki curl/wget paket adıdır, çalışmaz. Yalnızca komut yerinde sayılır (satır başı ya da ayraçtan
-# sonra): "curl apt install 3232235777" indirme komutudur. Nokta, '/' ya da ':' içeren argüman (adres) eşleşmez
+    r"\b(?:g?xargs|parallel)\s(?:(?!(?:xargs|parallel)\s)(?:[^;&|]|(?<=['\"\\])[;&|]))*?"
+    r"(?:\0|\b(?:curl|wget|fetch|aria2c|ncat|nc|iwr|irm|invoke-webrequest)\b)", re.I | re.A)
+_CONTINUATION = re.compile(r"\\\r?\n[ \t]*+")
+# Paket kurma komutu: buradaki curl/wget paket adıdır, çalışmaz. Yalnızca komut yerinde sayılır: satır başında ya da
+# ayraçtan sonra, araya yalnızca kabuk sözcüğü, "- run:", RUN, atama ve sudo girebilir ("curl apt install 3232235777"
+# indirme komutudur). Bu önek (1. grup) metinde kalır, içindeki adres görülür. Nokta, '/' ya da ':' içeren argüman eşleşmez
+_ASSIGNMENTS = r"(?:[A-Za-z_]\w{0,60}+=[^\s;&|()`$'\"]{0,100}+[ \t]++){0,5}+"
 _PACKAGE_INSTALL = re.compile(
-    r"(^|&&|\|\||[;|])[ \t]*+(?:RUN[ \t]++)?+(?:sudo[ \t]++)?+(?:apt-get|apt|yum|dnf|apk|zypper|brew)(?:[ \t]{1,5}-[\w-]{1,40}+){0,5}+[ \t]{1,5}(?:install|add)"
-    r"(?:[ \t]{1,5}[\w+-]{1,40}+){1,30}+[ \t]{0,5}(?=&&|\|\||;|$)", re.A)
+    r"((?:^|&&|\|\||[;|])[ \t]*+(?:(?:-[ \t]++)?+run:[ \t]++|RUN[ \t]++)?+(?:(?:then|do|else|\{)[ \t]++|\([ \t]*+){0,5}+"
+    + _ASSIGNMENTS +
+    r"(?:sudo(?:[ \t]++(?:-[ug][ \t]++[\w-]{1,40}+|--?[A-Za-z][\w-]{0,40}+(?:=[\w,]{1,100}+)?+))*+[ \t]++)?+" + _ASSIGNMENTS + r")"
+    r"(?:apt-get|apt|yum|dnf|apk|zypper|brew)(?:[ \t]{1,5}-[\w-]{1,40}+){0,5}+[ \t]{1,5}(?:install|add)"
+    r"(?:[ \t]{1,5}[\w+-]{1,40}+){1,30}+[ \t]{0,5}(?=&&|\|\||[;)]|$)", re.A)
 
 
 def is_temporary(reason: str) -> bool:
@@ -164,12 +170,17 @@ def _known_installer(command: str) -> bool:
 
 def _pipes_unknown_to_shell(text: str) -> bool:
     """İnternetten indirilip doğrudan shell'e verilen, bilinen kurulum adresi olmayan bir betik var mı? Bilinen komutun
-    satırında başka bir indirme ya da adres varsa o da bilinmeyen sayılır; her satıra bir kez bakılır."""
+    satırında başka bir indirme ya da adres varsa o da bilinmeyen sayılır. "\\" ile bölünmüş satır yalnızca xargs için birleşir."""
     text = text.replace("\0", " ")
     if not all(_known_installer(m.group()) for m in PIPE_SHELL.finditer(text)):
         return True
-    return any("\0" in line and (_XARGS_FETCH.search(line) or _OTHER_FETCH.search(_PACKAGE_INSTALL.sub(r"\1 ", line)))
-               for line in PIPE_SHELL.sub("\0", text).split("\n"))
+    text = PIPE_SHELL.sub("\0", text)
+    return _mixed_line(text, _OTHER_FETCH) or _mixed_line(_CONTINUATION.sub(" ", text), _XARGS_FETCH)
+
+
+def _mixed_line(text: str, fetch: re.Pattern) -> bool:
+    """Bilinen komutun (NUL) bulunduğu satırların birinde, paket kurma komutları dışında, fetch eşleşiyor mu?"""
+    return any("\0" in line and fetch.search(_PACKAGE_INSTALL.sub(r"\1 ", line)) for line in text.split("\n"))
 
 
 def analyze(meta: dict | None, owner: dict | None, tree: list[dict], files: dict[str, str], cve: str,
