@@ -70,8 +70,8 @@
   <section class="card filtercard" id="filtercard">
     <div class="presets" id="presets"></div>
     <div class="filters">
-      <input type="search" id="q" placeholder="CVE ID, ürün, başlık ara…" title="Tam CVE ID'si girilirse doğrudan o kayıt">
-      <input type="search" id="vendor" list="vendorList" placeholder="Vendor" autocomplete="off">
+      <input type="search" id="q" maxlength="200" placeholder="CVE ID, ürün, başlık ara…" title="Tam CVE ID'si girilirse doğrudan o kayıt">
+      <input type="search" id="vendor" list="vendorList" placeholder="Vendor" autocomplete="off" maxlength="200">
       <datalist id="vendorList"></datalist>
       <span class="chips" id="levelChips" title="Gösterilecek seviyeler (birden fazla seçilebilir · Alt+tık: yalnızca bu)">
         <button data-level="3"><i class="dot"></i>E3<small></small></button>
@@ -138,6 +138,7 @@
             <input type="checkbox" id="distro_pending"> 🐧 Linux dağıtımında yaması bekleyen E3</label>
         </div></details>
     </div>
+    <div id="vendorHint" role="status" hidden></div>
     <div class="resultbar"><div class="activebar" id="activebar"></div>
       <select id="sort">
         <option value="level">Sırala: seviye</option>
@@ -155,6 +156,7 @@
   </section>
 
   <section class="card">
+    <div id="listWarn" role="status" hidden></div>
     <div class="tablewrap">
     <table id="vulnTable">
       <thead><tr>

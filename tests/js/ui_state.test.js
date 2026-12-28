@@ -1,11 +1,19 @@
 const fs = require("fs");
 const assert = require("assert");
 const esc = x => x;
-const T = new Function("esc", "structuredClone", (() => { const h = fs.readFileSync(__dirname + "/../../web/index.js", "utf8"); return h.slice(h.indexOf("// ---- Filtre durumu ----"), h.indexOf("function syncControls()")); })()
-  + "; return { DEFAULT_STATE, PRESETS, presetState, stateToParams, paramsToState, norm, sameState };")(esc, structuredClone);
-const { DEFAULT_STATE, PRESETS, presetState, stateToParams, paramsToState, norm, sameState } = T;
-let state;
-const cur = st => PRESETS.find(p => sameState(norm(presetState(p.id)), norm(st)))?.id ?? null;
+const src = fs.readFileSync(__dirname + "/../../web/index.js", "utf8"), page = fs.readFileSync(__dirname + "/../../web/index.html", "utf8");
+// Sahte kontroller; açılır listelerin seçenekleri index.html'den
+const els = {};
+const el = id => els[id] ??= { value: "", checked: false, textContent: "", innerHTML: "", hidden: false, classList: { toggle() {} } };
+const optionsOf = id => [...page.match(new RegExp(`<select id="${id}"[\\s\\S]*?</select>`))[0].matchAll(/<option value="([^"]*)">([^<]*)/g)].map(m => ({ value: m[1], text: m[2] }));
+Object.assign(el("days"), { options: optionsOf("days"), add(o) { this.options.push(o); } });
+class Option { constructor(text, value) { Object.assign(this, { text, value, dataset: {} }); } remove() { el("days").options = el("days").options.filter(o => o !== this); } }
+const T = new Function("esc", "document", "Option", src.slice(src.indexOf("const SRC ="), src.indexOf("const KIND ="))
+  + src.slice(src.indexOf("// ---- Filtre durumu ----"), src.indexOf("function applyState("))
+  + `; return { DEFAULT_STATE, PRESETS, CHOICES, SRC, presetState, applyPreset, currentPreset, cleanState, stateToParams, paramsToState, norm, sameState, typing,
+       sync: st => { state = st; syncControls(); } };`)(esc, { getElementById: el, querySelectorAll: () => [] }, Option);
+const { DEFAULT_STATE, PRESETS, CHOICES, SRC, presetState, applyPreset, cleanState, stateToParams, paramsToState, norm, sameState, typing, sync } = T;
+const cur = T.currentPreset;
 
 // 1) Varsayılan durum URL'ye hiçbir şey yazmaz ve "all" preset'i olarak tanınır
 assert.strictEqual(stateToParams(DEFAULT_STATE).toString(), "");
@@ -26,7 +34,11 @@ assert.strictEqual(stateToParams(sum).toString(), "levels=2%2C1&days=1&sort=chan
 // 4) Seviye sırası farklı olsa da aynı preset (E2,E3 == E3,E2)
 assert.strictEqual(cur({ ...presetState("remote"), levels: [2, 3] }), "remote");
 // 5) Preset üzerinde değişiklik -> özel görünüm
-assert.strictEqual(cur({ ...presetState("early"), vendor: "Cisco" }), null);
+assert.strictEqual(cur({ ...presetState("early"), automatable: true }), null);
+// Hazır görünüm seçilince üretici ve arama korunur; görünüm seçili kalır
+const kept = applyPreset({ ...DEFAULT_STATE, vendor: "Microsoft", q: "exchange", trending: true }, "urgent");
+assert.deepStrictEqual(kept, { ...presetState("urgent"), vendor: "Microsoft", q: "exchange" });
+assert.strictEqual(cur(kept), "urgent");
 // 6) Geçersiz seviyeler atılır, boş kalırsa varsayılan
 assert.deepStrictEqual(paramsToState(new URLSearchParams("levels=9,x")).levels, [3, 2, 1]);
 // 7) Boolean ve çoklu kaynak
@@ -56,8 +68,57 @@ for (const k of ["conflict", "single_source", "zdi_0day", "distro_pending"]) ass
 assert.strictEqual(back.get("cwe_type"), "cmd");
 assert.strictEqual(cur(sv), null);
 console.log("JS yeni filtre testleri geçti");
+// Geçersiz adres varsayılana düşer
+assert.deepStrictEqual(paramsToState(new URLSearchParams("kev=evet&days=abc&sort=yok")), DEFAULT_STATE);
+assert.deepStrictEqual(paramsToState(new URLSearchParams("levels=,4,-1,1.5,3x&sources=uydurma,__proto__,toString&date_field=x&poc=x&kev_due=0&fast=-1&exposure=x&cwe_type=constructor")), DEFAULT_STATE);
+assert.deepStrictEqual(paramsToState(new URLSearchParams("levels=3,&sources=euvd,uydurma")), { ...DEFAULT_STATE, levels: [3], sources: ["euvd"] });
+assert.strictEqual(paramsToState(new URLSearchParams("days=14")).days, "14");          // geçerli, listede olmayan değer
+for (const [given, days] of [["1", "1"], ["3650", "3650"], ["007", "7"], ["0", ""], ["3651", ""], ["-7", ""], ["7.5", ""], ["²", ""], ["1e2", ""]])
+  assert.strictEqual(paramsToState(new URLSearchParams({ days: given })).days, days, given);
+assert.strictEqual(paramsToState(new URLSearchParams("kev=true")).kev, "yes");         // eski biçim
+assert.strictEqual(paramsToState(new URLSearchParams({ q: "a".repeat(300) })).q.length, 200);
+// Kayıtlı filtre: ne yazılmış olursa olsun sunucunun kabul edeceği, eksiksiz bir durum çıkar
+for (const junk of [null, undefined, 5, "x", [], [1], {}, { levels: 3, sources: "euvd", q: 5, vendor: null, days: {}, trending: "evet", eski: 1 }])
+  assert.deepStrictEqual(cleanState(junk), DEFAULT_STATE, JSON.stringify(junk));
+assert.deepStrictEqual(cleanState({ sources: ["kaldirildi", "euvd", "euvd"], levels: [], days: 7, trending: true, q: " a " }),
+  { ...DEFAULT_STATE, sources: ["euvd"], days: "7", trending: true, q: "a" });
+for (const p of PRESETS) assert.deepStrictEqual(cleanState(presetState(p.id)), presetState(p.id), p.id);
+assert.deepStrictEqual(cleanState({ ...sv, vendor: "Cisco" }), { ...sv, vendor: "Cisco" });
+assert.ok(sameState(norm(cleanState({ ...sv })), norm(sv)));   // alan sırası da aynı
+cleanState(null).levels.pop();
+assert.strictEqual(DEFAULT_STATE.levels.length, 3);
+// İzin listeleri sayfadaki seçeneklerle aynıdır
+for (const [k, allowed] of Object.entries(CHOICES))
+  assert.deepStrictEqual([...allowed].sort(), optionsOf(k).map(o => o.value).filter(Boolean).sort(), k);
+
+// Yazarken sondaki boşluk korunur; metin gerçekten değiştiyse kutu güncellenir
+el("q").value = "apache ";
+sync({ ...DEFAULT_STATE, q: "apache" });
+assert.strictEqual(el("q").value, "apache ");
+sync({ ...DEFAULT_STATE, q: "nginx" });
+assert.strictEqual(el("q").value, "nginx");
+// Henüz uygulanmamış metin başka bir filtre değişince silinmez
+el("vendor").value = "forti"; typing.vendor = true;
+sync({ ...DEFAULT_STATE, trending: true });
+assert.deepStrictEqual([el("vendor").value, el("trending").checked], ["forti", true]);
+typing.vendor = false;
+sync(DEFAULT_STATE);
+assert.strictEqual(el("vendor").value, "");
+// Listede olmayan süre geçici seçenekle gösterilir, sonra kalkar
+const days = () => el("days").options.map(o => o.value).join();
+sync({ ...DEFAULT_STATE, days: "14" });
+assert.deepStrictEqual([el("days").value, el("days").options.at(-1).text, days()], ["14", "Son 14 gün", ",1,3,7,30,90,14"]);
+sync({ ...DEFAULT_STATE, days: "45" });
+assert.strictEqual(days(), ",1,3,7,30,90,45");
+sync({ ...DEFAULT_STATE, days: "7" });
+assert.deepStrictEqual([el("days").value, days()], ["7", ",1,3,7,30,90"]);
+console.log("JS geçersiz durum ve kontrol testleri geçti");
+// Üretici ve ürün: Telegram'daki kural (core/telegram.py, _product)
+const productText = new Function(src.slice(src.indexOf("function productText("), src.indexOf("function rowHtml(")) + "; return productText;")();
+for (const [vendor, product, shown] of [["Android", "Android", "Android"], ["Red Hat", "Red Hat Enterprise Linux", "Red Hat Enterprise Linux"],
+  ["PHP Group", "PHP", "PHP"], ["Cisco", "IOS XE", "Cisco · IOS XE"], ["n/a", "Zimbra", "Zimbra"], ["Cisco", " N/A ", "Cisco"], [null, null, ""], ["Cisco", null, "Cisco"]])
+  assert.strictEqual(productText({ vendor, product }), shown);
 // Düzeltildiği sürüm: dal, not, kesilme bilgisi; dışarıdan gelen metin kaçışlı; eski (dizi) ya da eksik yanıt satır göstermez
-const src = fs.readFileSync(__dirname + "/../../web/index.js", "utf8");
 const fixedVersionsRow = new Function(src.match(/^const esc = .*$/m)[0] + src.slice(src.indexOf("function fixedVersionsRow("), src.indexOf("function pocSection(")) + "; return fixedVersionsRow;")();
 const item = (versions, more = 0, product = "ADC") => ({ vendor: "NetScaler", product, versions, more });
 const two = fixedVersionsRow({ items: [item([{ branch: "14.1", fixed: "43.56" }, { branch: null, fixed: "58.32" }], 2)], more_products: 3 });

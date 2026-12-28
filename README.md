@@ -166,7 +166,7 @@ veritabanında kalmış eski değerin (ör. yerelden taşınan yedek) önüne ge
   `X-Forwarded-For`'un son girdisi, o da yoksa ya da değer bir adres değilse bağlantı adresi. Başka bir vekil kullanıyorsan bu başlığı
   istemciden geleni ezerek yazdır, yoksa istemci kendi sınırını seçebilir.
 - **Girdi sınırları**: `/api/vulns` yalnızca bilinen kaynak adlarını kabul eder; `q` ve `vendor` en çok 200 karakter, `offset` en
-  çok 1.000.000 olabilir. Geçersiz değer 422 döner.
+  çok 1.000.000 olabilir. Geçersiz değer 422 döner; nedeni `detail` alanında Türkçe yazar.
 - **`/api/vulns` yanıtındaki ipuçları**: `suggestions`, `vendor` hiçbir kayıtla eşleşmediğinde benzer üretici adları; `note`, tam CVE araması
   boş döndüğünde nedeni (`rejected`: geri çekilmiş, `filtered`: kayıt var ama diğer filtreler eliyor; kayıt yoksa `null`).
 
@@ -270,7 +270,11 @@ belirlendiğini gösterir; detay panelindeki "Bu karar nasıl verildi?" bağlant
 ## Filtreler ve hazır görünümler
 
 Varsayılan sıralama **yayın tarihi** (en yeni CVE üstte). Filtreler VE ile birleşir; çok seçimli filtreler (seviye, kaynak) kendi içinde VEYA'dır. Filtre durumu URL'ye yazılır
-(link paylaşılabilir, sayfa yenilenince korunur).
+(link paylaşılabilir, sayfa yenilenince korunur). Son çalışan filtre tarayıcıda da saklanır; adreste ya da saklananda geçersiz veya artık
+bulunmayan bir değer varsa yerine varsayılan konur. Tek kayıt bağlantısına (`?cve=…`) saklanan filtreler eklenmez.
+
+Liste yenilenemezse eldeki kayıtlar silinmez, üstünde uyarı çıkar. "Sunucuya ulaşılamıyor" bandı yalnızca ağ hatasında ve 5xx'te görünür;
+hız sınırına (429) takılan sayfa sunucunun istediği kadar bekleyip kendiliğinden yeniden dener. Arka plandaki sekme durumu dakikada bir sorar.
 
 - **Seviye çipleri** (E3/E2/E1/E0): seçilen seviyeler gösterilir; her çipte diğer filtrelere göre kayıt sayısı. Alt+tık: yalnızca o seviye.
 - **Zaman**: süre + neye uygulandığı: *seviye yükselmesi* (Heimdal'ın gözlemlediği), *CVE yayını*, *KEV'e eklenme* veya *herhangi biri*.
@@ -278,9 +282,10 @@ Varsayılan sıralama **yayın tarihi** (en yeni CVE üstte). Filtreler VE ile b
   ifadedir (`"pan os" palo`); ilk 6 kelime kullanılır. Büyük/küçük harf İngilizce ve Türkçe harflerde sayılmaz, `İ`, `I`, `ı` ve `i` aynıdır
   (`MİCROSOFT` = `microsoft`); `ü`/`u` gibi ayrı harfler ve başka alfabelerin (ör. `É`/`é`) büyük/küçük farkı eşleşmez.
   Tam CVE numarası aranınca seviye filtresi uygulanmaz ve CVE Program'da kaydı olmayan da bulunur; seçtiğiniz diğer filtreler geçerlidir.
-  Geri çekilmiş (REJECTED) CVE listede çıkmaz, nedeni yazılır.
+  Kayıt diğer filtrelere takılıyorsa bu yazılır ve filtreler tek düğmeyle temizlenir. Geri çekilmiş (REJECTED) CVE listede çıkmaz, nedeni yazılır.
 - **Vendor**: Aynı üreticinin yazımları birlikte süzülür ("Microsoft" = "Microsoft Corporation", "Cisco" = "Cisco Systems, Inc."). Yalnızca
   şirket türü ekleri ve elle doğrulanmış kısa bir liste birleştirilir (`core/vendors.py`); emin olunmayan yazımlar ayrı kalır.
+  Yazılan ad hiçbir kayıtla eşleşmiyorsa filtre uygulanmaz; adında o metin geçen üreticiler önerilir.
 - **KEV**: hepsi / KEV'de / KEV'de değil. **Kaynak**: seçilen kaynaklardan en az birinde yüksek güvenli kanıt (haber kaynaklarında düşük güven de sayılır).
 - **Diğer**: 🌐 internetten sömürülebilir (aşağıya bakın), SSVC otomatize edilebilir, ransomware, gündemde, PoC güveni.
 
@@ -293,7 +298,8 @@ Varsayılan sıralama **yayın tarihi** (en yeni CVE üstte). Filtreler VE ile b
 | ⏰ Yama tarihi yaklaşan | CISA KEV yama son tarihi 14 gün içinde dolan E3'ler |
 | 🔥 Gündemde / 💀 Ransomware / ⚠ Şüpheli PoC | Seviyeden bağımsız ilgili kesit |
 
-Sayaç kartlarına tıklamak da ilgili görünümü açar.
+Hazır görünüm seçilince arama ve vendor filtresi korunur. Sayaç kartlarına tıklamak da ilgili görünümü açar; kart, sayısının
+tamamını gösterdiği için aramayı ve vendor'ı temizler.
 
 ## Çelişkili kanıt, bağımsız kaynaklar ve bağlam
 

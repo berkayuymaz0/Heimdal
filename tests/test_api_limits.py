@@ -36,6 +36,19 @@ def test_ui_source_labels_are_accepted():
     assert len(keys) > 25 and {"therecord", "helpnetsecurity", "cisa_ssvc"} <= keys
     assert keys <= filters.KNOWN_SOURCES
     assert set(filters.parse({"sources": ",".join(sorted(keys))}).sources) == keys
+    # Arayüz SRC'de olmayan kaynağı süzgece almaz (cleanState): dışarıda kalanlar kanıt üretmeyen toplayıcılardır
+    assert filters.KNOWN_SOURCES - keys == {"cvelist", "epss", "nvd", "patchstatus", "poc_trust", "vulnrichment", "zdi"}
+
+
+def test_ui_choices_are_accepted():
+    """web/index.js'teki izin listesinin her değeri sunucuda geçerli olmalı; sıralama ve CWE türleri eksiksiz olmalı."""
+    block = re.search(r"const CHOICES = \{(.*?)\};", (WEB / "index.js").read_text(), re.S).group(1)
+    choices = {k: re.findall(r'"([^"]+)"', v) for k, v in re.findall(r"(\w+): \[(.*?)\]", block, re.S)}
+    assert set(choices) == {"date_field", "kev", "poc", "kev_due", "fast", "exposure", "cwe_type", "sort"}
+    for name, values in choices.items():
+        for v in values:
+            assert str(getattr(filters.parse({name: v}), name)) == v
+    assert set(choices["sort"]) == set(filters.SORTS) and set(choices["cwe_type"]) == set(filters.CWE_TYPES)
 
 
 def test_sources_query_is_uncorrelated():

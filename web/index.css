@@ -193,6 +193,10 @@ tr.r3 { --c: var(--e3); } tr.r2 { --c: var(--e2); } tr.r1 { --c: var(--e1); } tr
 .cvss { display: inline-block; min-width: 36px; text-align: center; padding: 1px 6px; border-radius: 5px; font-weight: 600; font-size: 12.5px;
   color: var(--c); background: color-mix(in srgb, var(--c) 14%, transparent); }
 .s3 { --c: var(--e3); } .s2 { --c: var(--e2); } .s1 { --c: var(--e1); } .s0 { --c: var(--muted); }
+#vulnTable tbody { transition: opacity .15s; }
+#vulnTable[aria-busy="true"] tbody, #vulnTable.stale tbody { opacity: .5; }
+#listWarn { padding: 10px 12px; border-bottom: 1px solid var(--line); color: var(--e1); font-size: 13px; }
+#vendorHint { margin-top: 8px; color: var(--e1); font-size: 13px; }
 td.empty { text-align: center; padding: 56px 12px !important; color: var(--muted); cursor: default; }
 .pager { display: flex; justify-content: space-between; align-items: center; padding: 10px 12px; color: var(--muted); font-size: 13px; }
 .pager .pg { display: flex; gap: 6px; }

@@ -79,6 +79,14 @@ def test_list_limits(monkeypatch, tmp_path, public):
     assert c.get("/api/vulns?offset=99999999999999999999").status_code == 422
     assert c.get("/api/vulns?offset=1000001").status_code == 422
     assert c.get("/api/vulns?offset=1000000").status_code == 200
+    for url, detail in (("/api/vulns?limit=0", "limit en az 1 olmalı"), ("/api/vulns?limit=501", "limit en çok 500 olabilir"),
+                        ("/api/vulns?offset=-1", "offset en az 0 olmalı"), ("/api/vulns?offset=1000001", "offset en çok 1000000 olabilir"),
+                        ("/api/vulns?offset=abc", "offset bir tam sayı olmalı"), ("/api/vulns?limit=1.5", "limit bir tam sayı olmalı"),
+                        ("/api/vulns?offset=" + "9" * 5000, "offset"), ("/api/stats/series?days=6", "days en az 7 olmalı"),
+                        ("/api/facets/vendors?limit=101", "limit en çok 100 olabilir"), ("/api/events?limit=x&a=1", "limit bir tam sayı olmalı"),
+                        ("/api/vulns?limit=0&offset=-1", "limit en az 1 olmalı; offset en az 0 olmalı")):
+        r = c.get(url)
+        assert r.status_code == 422 and r.json()["detail"].startswith(detail) and len(r.text) < 200, url
     for path in ("/api/vulns", "/api/facets/vendors"):
         r = c.get(path, params={"q": "a" * 50001})
         assert r.status_code == 422 and "200 karakter" in r.json()["detail"], path

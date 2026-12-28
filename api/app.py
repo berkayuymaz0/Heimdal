@@ -173,9 +173,22 @@ class BodyLimit:
 app.add_middleware(BodyLimit)   # guard'ın dışında: önbellekten dönen yanıtlar da sınıra tabidir
 
 
+def _query_error(e: dict) -> str:
+    name, limits = e["loc"][-1], e.get("ctx", {})
+    if e["type"] == "greater_than_equal":
+        return f"{name} en az {limits['ge']} olmalı"
+    if e["type"] == "less_than_equal":
+        return f"{name} en çok {limits['le']} olabilir"
+    return f"{name} bir tam sayı olmalı" if e["type"].startswith("int_") else f"{name} geçersiz"
+
+
 @app.exception_handler(RequestValidationError)
 async def validation_error(_request: Request, exc: RequestValidationError):
-    """Hatalı girdi yanıtta yinelenmez: NaN veya yarım Unicode karakteri JSON'a yazılamaz, 422 yerine 500 dönerdi."""
+    """Hatalı girdi yanıtta yinelenmez: NaN veya yarım Unicode karakteri JSON'a yazılamaz, 422 yerine 500 dönerdi.
+    Sorgu parametresindeki sayı hatası (limit, offset, days), api/filters.py'deki gibi Türkçe tek metindir."""
+    query = [_query_error(e) for e in exc.errors() if e["loc"][0] == "query"]
+    if query and len(query) == len(exc.errors()):
+        return JSONResponse({"detail": "; ".join(query)}, 422)
     return JSONResponse({"detail": [{k: e[k] for k in ("type", "loc", "msg")} for e in exc.errors()]}, 422)
 
 
