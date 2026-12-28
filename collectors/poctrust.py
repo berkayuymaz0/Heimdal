@@ -13,7 +13,7 @@ from urllib.parse import quote
 import requests
 
 from core import db, http, poctrust, settings
-from core.exploitability import recompute, refresh_speed
+from core.exploitability import RISE_SQL, recompute, refresh_speed
 from core.poctrust import POC_SOURCES
 from .base import Collector
 
@@ -22,7 +22,7 @@ API = "https://api.github.com"
 REANALYZE_DAYS = 30
 MIN_REMAINING = 15
 RETRY_HOURS = 6             # analiz edilemeyen depo bu süre dolmadan yeniden denenmez
-NEW_DAYS = 14               # "yeni depo": kanıtı son bu kadar günde görülen
+NEW_DAYS = 14               # "yeni depo": kanıtının tarihi son bu kadar günde olan
 TIME_BUDGET = 60            # tur bu kadar saniyeyi aşınca başlanmış depo bitirilir, kalanlar sonraki tura kalır
 DEADLINE = 60               # tek GitHub isteğinin toplam süresi (sn)
 MAX_NETWORK_ERRORS = 3      # art arda bu kadar ağ hatası: GitHub'a ulaşılamıyor, tur biter
@@ -105,9 +105,11 @@ class PocTrustCollector(Collector):
     def queue(self, conn, limit: int) -> list[tuple[str, str]]:
         """Bu turda analiz edilecek (depo, CVE) listesi.
 
-        Bütçenin yarısı son 14 günde görülen, %40'ı diğer hiç analiz edilmemiş depolara, kalanı süresi dolanlara
+        Bütçenin yarısı son 14 günün yeni depolarına, %40'ı diğer hiç analiz edilmemiş depolara, kalanı süresi dolanlara
         (30 gün) ayrılır; boş kalan pay sıradakine geçer. Böylece binlerce depoluk birikim ve yenileme, bugün
-        yayımlanan bir PoC'yi bekletmez. Gruplar payları oranında iç içe sıralanır: süre sınırına takılan turda da her
+        yayımlanan bir PoC'yi bekletmez. Yenilik kanıtın tarihinden (source_date) anlaşılır: kaynağın sessiz ilk taraması
+        bütün depoları bugün görür ama tarihsiz yazar, onlar birikimdir. Tarihsiz depo yalnızca CVE'sini E1'e çıkaran
+        olayı doğurduysa (olay kanıtla aynı anda ya da sonra) yenidir. Gruplar payları oranında iç içe sıralanır: süre sınırına takılan turda da her
         grup payını alır. Hatası yeni olan (retry_at) depolar atlanır."""
         now = datetime.now(timezone.utc)
         cutoff, recent = _iso(now - timedelta(days=REANALYZE_DAYS)), _iso(now - timedelta(days=NEW_DAYS))
@@ -117,7 +119,7 @@ class PocTrustCollector(Collector):
         # yüksek olanlar, sonra en yeniler.
         marks = ",".join("?" * len(POC_SOURCES))
         rows = conn.execute(
-            f"SELECT e.url, e.cve_id, e.source, e.first_seen FROM evidence e LEFT JOIN vulns v ON v.cve_id = e.cve_id"
+            f"SELECT e.url, e.cve_id, e.source, e.first_seen, e.source_date FROM evidence e LEFT JOIN vulns v ON v.cve_id = e.cve_id"
             f" WHERE e.source IN ({marks}) AND e.url LIKE 'https://github.com/%'"
             f" ORDER BY NOT EXISTS (SELECT 1 FROM evidence o WHERE o.cve_id = e.cve_id AND o.confidence = 'high'"
             f"   AND o.source NOT IN ({marks})) DESC,"
@@ -125,12 +127,15 @@ class PocTrustCollector(Collector):
             POC_SOURCES + POC_SOURCES).fetchall()
         cves: dict[str, str] = {}          # depo -> en öncelikli CVE'si (sıra korunur)
         fresh: set[str] = set()
+        raised = dict(conn.execute(f"SELECT e.cve_id, MAX(e.at) FROM events e WHERE {RISE_SQL} AND e.new_level = 1"
+                                   " AND e.at >= ? GROUP BY e.cve_id", (recent,)).fetchall())
         for r in rows:
             if not poctrust.is_poc_repo_url(r["url"], from_poc_list=r["source"] in ("poc_github", "trickest")):
                 continue
             root = poctrust.repo_root(r["url"])
             cves.setdefault(root, r["cve_id"])
-            if r["first_seen"] >= recent:
+            if (r["source_date"] >= recent[:10] if r["source_date"]
+                    else recent <= r["first_seen"] <= raised.get(r["cve_id"], "")):
                 fresh.add(root)
         new, backlog, due = [], [], []
         self.waiting = 0

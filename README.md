@@ -506,7 +506,7 @@ depolar. VulnCheck XDB, Exploit-DB, Packet Storm, gist ve projelerin advisory/is
 etiketi yoktur. Analiz depo başına
 3 GitHub API isteği kullanır: **tokensız saatte ~15 depo**, `GITHUB_TOKEN` ile tur başına en fazla 150 depo. Bir tur 60 saniyeyi
 aşınca durur (hata sayılmaz), kalan depolar sonraki turlara kalır. 30 günde bir yenilenir.
-Turun yarısı son 14 günde görülen yeni depolara, %40'ı birikmiş analiz edilmemiş depolara, %10'u süresi dolanlara ayrılır;
+Turun yarısı kanıtı son 14 günle tarihli yeni depolara (yeni eklenen bir kaynağın ilk taramasında gelen tarihsiz depolar birikimdir), %40'ı birikmiş analiz edilmemiş depolara, %10'u süresi dolanlara ayrılır;
 boş kalan pay sıradakine geçer. İlk iki grupta sıra: önce seviyesi yalnızca GitHub PoC depolarına dayanan CVE'ler, sonra
 EPSS ve CVSS'i yüksek olanlar; süresi dolanlarda en eski analiz veya deneme önce. Kaynak durumu bekleyen depo sayısını ve yaklaşık
 günü yazar. Analiz edilmemiş depolar detayda "henüz güven analizi yapılmadı" uyarısıyla gösterilir.

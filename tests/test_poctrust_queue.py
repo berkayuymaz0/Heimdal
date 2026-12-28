@@ -27,12 +27,14 @@ def _suspicious(c):
     c.commit()
 
 
-def _repos(c, n, first_seen=None, verdict=None, epss=None, prefix="r", start=0):
-    """n depo ve CVE; verdict verilirse 30 günden eski analizleriyle."""
+def _repos(c, n, first_seen=None, verdict=None, epss=None, prefix="r", start=0, dated=None):
+    """n depo ve CVE; verdict verilirse 30 günden eski analizleriyle. dated: kanıtın tarihi görüldüğü gün mü (varsayılan:
+    first_seen verilmediyse), yoksa boş mu (kaynağın sessiz ilk taraması)."""
+    dated = first_seen is None if dated is None else dated
     urls = []
     for i in range(start, start + n):
         cve, url = f"CVE-2025-{10000 + i}", f"https://github.com/{prefix}/poc-{i}"
-        db.add_evidence(c, cve, "poc_github", "poc", url)
+        db.add_evidence(c, cve, "poc_github", "poc", url, seen_is_date=dated)
         if first_seen:
             c.execute("UPDATE evidence SET first_seen = ? WHERE url = ?", (first_seen, url))
         if epss is not None:
@@ -371,6 +373,32 @@ def test_queue_shares(dbx):  # noqa: F811
     assert split(50) == (20, 20, 10)                               # yeni ve birikimin boş payları sıradakine geçer
     dbx.execute("DELETE FROM evidence WHERE first_seen = ?", (OLD,))
     assert split(10) == (10, 0, 0)                                 # sonrakiler boşsa pay başa döner
+
+
+def test_silent_import_does_not_make_todays_repo_wait(dbx):  # noqa: F811
+    """Yeni kaynağın sessiz ilk taraması binlerce depoyu bugün "görür" ama tarihsiz yazar: onlar birikimdir."""
+    imported = _repos(dbx, 60, epss=0.9, dated=False)
+    today = _repos(dbx, 1, start=500)[0]
+    got = [r for r, _ in pt.PocTrustCollector().queue(dbx, 10)]
+    assert today in got and set(got) - {today} <= set(imported)
+
+
+def test_undated_repo_behind_a_real_e1_event_is_new(dbx):  # noqa: F811
+    """Eski sürümün tarihsiz yazdığı ama E1 bildirimini doğurmuş depo birikimi beklemez. Olaydan sonra sessizce
+    aktarılan, eski ya da iptal edilmiş olayın deposu ise yeni sayılmaz."""
+    _repos(dbx, 60, epss=0.9, dated=False)
+    behind, imported, cancelled, higher = _repos(dbx, 4, start=500, dated=False)
+    old = _repos(dbx, 1, start=600, first_seen=OLD)[0]
+    day = db.now()[:10]
+    for i, (at, level, notified) in enumerate([("T12:00:00Z", 1, 1), ("T09:00:00Z", 1, 1), ("T12:00:00Z", 1, 2),
+                                               ("T12:00:00Z", 3, 1)]):
+        cve = f"CVE-2025-{10500 + i}"
+        dbx.execute("UPDATE evidence SET first_seen = ? WHERE cve_id = ?", (day + "T12:00:00Z", cve))
+        dbx.execute("INSERT INTO events(cve_id, old_level, new_level, at, notified) VALUES (?,0,?,?,?)",
+                    (cve, level, day + at, notified))
+    dbx.execute("INSERT INTO events(cve_id, old_level, new_level, at, notified) VALUES ('CVE-2025-10600',0,1,?,1)", (OLD,))
+    got = [r for r, _ in pt.PocTrustCollector().queue(dbx, 10)]
+    assert behind in got and not {imported, cancelled, higher, old} & set(got)
 
 
 def test_always_failing_repos_leave_head_of_due_share(dbx):  # noqa: F811
