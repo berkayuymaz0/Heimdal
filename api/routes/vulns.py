@@ -1,5 +1,6 @@
 """Zafiyet listesi ve detayı: /api/vulns, /api/vulns/{cve_id}, /api/facets/vendors, /api/events."""
 import json
+from collections import Counter
 
 from fastapi import APIRouter, HTTPException, Query, Request
 
@@ -7,9 +8,11 @@ from core import db, exposure, poctrust
 from core.exploitability import CONFLICT_SQL, LEVEL_LABEL
 from core.fixed_versions import fixed_versions
 from core.provenance import cve_groups
+from core.vendors import vendor_key
 
 from .. import filters
 from . import error_text, iso_since
+from .stats import _merge_vendors
 
 router = APIRouter()
 
@@ -28,9 +31,26 @@ def _pairs(s: str | None) -> dict[str, int]:
     return {k: int(n) for k, n in (p.rsplit(":", 1) for p in (s or "").split(",") if p)}
 
 
+def _vendor_counts(conn, q: str, limit: int) -> list[dict]:
+    """Adında q geçen üreticiler, E1+ kayıt sayısına göre. Sayı, üretici filtresi gibi bütün yazımları kapsar."""
+    cond, args = filters.contains("vendor", db.fold(q))
+    rows = conn.execute(
+        f"SELECT vendor, COUNT(*) FROM vulns WHERE e_level >= 1 AND {db.LISTED} AND vendor_key IN"
+        f" (SELECT vendor_key FROM vulns WHERE vendor_key = ? OR {cond}) GROUP BY vendor", (vendor_key(q), *args)).fetchall()
+    return _merge_vendors(rows)[:limit]
+
+
+def _exact_note(conn, cve_id: str) -> str | None:
+    """Tam CVE araması boş döndü: kayıt geri çekilmiş ("rejected"), diğer filtrelere takılmış ("filtered") ya da yok (None)."""
+    r = conn.execute("SELECT record_status, title FROM vulns WHERE cve_id = ?", (cve_id,)).fetchone()
+    return r and ("rejected" if "rejected" in (r["record_status"], (r["title"] or "").lower()) else "filtered")
+
+
 @router.get("/api/vulns")
 def vulns(request: Request, limit: int = Query(50, ge=1, le=500), offset: int = Query(0, ge=0, le=1_000_000)):
-    """Filtreler için bkz. api/filters.py. Yanıtta seviye facet'leri ve uygulanan filtre özeti de döner."""
+    """Filtreler için bkz. api/filters.py. Yanıtta seviye facet'leri ve uygulanan filtre özeti de döner.
+    levels: gerçekten uygulanan seviyeler (tam CVE aramasında hepsi). note: tam CVE araması neden boş (_exact_note).
+    suggestions: üretici adı hiçbir kayıtla eşleşmediyse benzer adlar."""
     try:
         f = filters.parse(dict(request.query_params))
     except ValueError as e:
@@ -39,10 +59,19 @@ def vulns(request: Request, limit: int = Query(50, ge=1, le=500), offset: int = 
     w = " AND ".join(where)
     fw, fargs, _ = filters.build(f, include_levels=False)
     conn = db.connect()
-    total = conn.execute(f"SELECT COUNT(*) FROM vulns v WHERE {w}", args).fetchone()[0]
+    conn.execute("BEGIN")      # sayılar ve satırlar aynı andan okunur
     facets = {str(k): 0 for k in range(4)}
-    facets.update({str(r[0]): r[1] for r in conn.execute(
-        f"SELECT v.e_level, COUNT(*) FROM vulns v WHERE {' AND '.join(fw)} GROUP BY v.e_level", fargs)})
+    if f.q and not f.exact:
+        # Metin araması bütün tabloyu okur: eşleşenler bir kez bulunur, seviye sayıları ve sayfa onlardan çıkarılır
+        found = conn.execute(f"SELECT v.rowid, v.e_level FROM vulns v WHERE {' AND '.join(fw)}", fargs).fetchall()
+        for lv, n in Counter(str(r[1]) for r in found).items():
+            facets[lv] = n
+        w, args = "v.rowid IN (SELECT value FROM json_each(?))", [
+            json.dumps([r[0] for r in found if r[1] in f.effective_levels])]
+    else:
+        facets.update({str(r[0]): r[1] for r in conn.execute(
+            f"SELECT v.e_level, COUNT(*) FROM vulns v WHERE {' AND '.join(fw)} GROUP BY v.e_level", fargs)})
+    total = sum(facets[str(lv)] for lv in f.effective_levels)
     rows = conn.execute(
         f"""SELECT v.cve_id, v.title, v.vendor, v.product, v.cvss, v.cvss_vector, v.epss, v.epss_pct, v.published,
                    v.e_level, v.e_changed_at, v.kev_date, v.ransomware, v.ssvc_exploitation, v.ssvc_automatable,
@@ -63,6 +92,10 @@ def vulns(request: Request, limit: int = Query(50, ge=1, le=500), offset: int = 
             FROM vulns v WHERE {w} ORDER BY {filters.SORTS[f.sort]} LIMIT ? OFFSET ?""",
         [*args, limit, offset],
     ).fetchall()
+    note = _exact_note(conn, f.exact) if f.exact and not total else None
+    unknown = f.vendor and not total and not conn.execute("SELECT 1 FROM vulns WHERE vendor_key = ?",
+                                                          (vendor_key(f.vendor),)).fetchone()
+    suggestions = [v["vendor"] for v in _vendor_counts(conn, f.vendor, 5)] if unknown else []
     conn.close()
     items = []
     for r in rows:
@@ -78,7 +111,7 @@ def vulns(request: Request, limit: int = Query(50, ge=1, le=500), offset: int = 
         d["cwe_type"] = filters.cwe_type(d["cwe"])
         items.append(d)
     return {"total": total, "items": items, "facets": {"levels": facets}, "applied": applied,
-            "levels": list(f.levels), "sort": f.sort}
+            "levels": list(f.effective_levels), "sort": f.sort, "note": note, "suggestions": suggestions}
 
 
 @router.get("/api/facets/vendors")
@@ -89,12 +122,9 @@ def vendor_facets(q: str = "", limit: int = Query(20, ge=1, le=100)):
     except ValueError as e:
         raise HTTPException(422, str(e))
     conn = db.connect()
-    rows = conn.execute(
-        f"SELECT vendor, COUNT(*) n FROM vulns WHERE vendor IS NOT NULL AND vendor != '' AND e_level >= 1 AND {db.NOT_REJECTED}"
-        " AND lower(vendor) NOT IN ('n/a', 'unknown', 'na', '-')"   # CNA'ların yer tutucuları öneri değildir
-        r" AND vendor LIKE ? ESCAPE '\' GROUP BY lower(vendor) ORDER BY n DESC LIMIT ?", (filters.like(q), limit)).fetchall()
+    found = _vendor_counts(conn, q, limit)
     conn.close()
-    return [{"vendor": r["vendor"], "count": r["n"]} for r in rows]
+    return found
 
 
 @router.get("/api/vulns/{cve_id}")
@@ -135,9 +165,9 @@ def vuln_detail(cve_id: str, request: Request):
     groups = cve_groups(conn, cve_id)
     conflict = conn.execute(f"SELECT {CONFLICT_SQL} FROM vulns v WHERE v.cve_id = ?", (cve_id,)).fetchone()[0]
     # Güven analizi henüz yapılmamış PoC depoları: kullanıcı kodu çalıştırmadan önce uyarılsın
+    uniq = list(set(roots.values()))      # iki kanıt aynı deponun iki yazımı olabilir
     analyzed = {r[0] for r in conn.execute(
-        f"SELECT url FROM poc_repos WHERE analyzed_at IS NOT NULL AND url IN ({','.join('?' * len(roots))})",
-        list(set(roots.values())))} if roots else set()
+        f"SELECT url FROM poc_repos WHERE analyzed_at IS NOT NULL AND url IN ({','.join('?' * len(uniq))})", uniq)}
     conn.close()
     d = dict(v)
     d["level_label"] = LEVEL_LABEL[d["e_level"]]

@@ -35,6 +35,25 @@ const tick = () => new Promise(r => setTimeout(r, 0));
   await tick();
   assert.strictEqual(el("rows").innerHTML, "SON");
 
+  // 1b) Geri çekilmiş tam CVE aramasında "filtreleri temizle" önerilmez
+  L("geri");
+  pending[url("geri")].resolve({ items: [], total: 0, note: "rejected" });
+  await tick();
+  assert.ok(el("rows").innerHTML.includes("geri çekilmiş") && !el("rows").innerHTML.includes("data-reset"));
+
+  // 1c) Tam CVE aramasında sunucu bütün seviyeleri uygular (levels): özet onu yazar, "seviye filtresi gizliyor" denmez
+  el("sort").selectedOptions = [];
+  const A = new Function("document", `
+    const fmt = String, esc = String, state = { levels: [3] }, DEFAULT_STATE = {}, norm = x => x, sameState = () => false;
+    ${cut("function renderActive(d)", "\n}\n")} }
+    return renderActive;`)(document);
+  const active = levels => {
+    A({ total: 1, levels, applied: [{ key: "q", label: "Arama" }], facets: { levels: { 0: 1, 1: 0, 2: 0, 3: 0 } } });
+    return el("activebar").innerHTML;
+  };
+  assert.ok(active([3, 2, 1, 0]).includes("E3, E2, E1, E0") && !active([3, 2, 1, 0]).includes("gizli"));
+  assert.ok(active([3]).includes("1 × E0 seviye filtresi nedeniyle gizli"));
+
   // 2) Bulunamayan CVE: çekmecede açıklama ve kapatma düğmesi var, tekrar deneme yok
   const D = new Function("document", "getJSON", "location", "history", `
     const esc = String, markRow = () => {}, renderDetail = (dr, v) => { dr.innerHTML = "DETAY " + v.cve_id; };

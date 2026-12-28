@@ -167,6 +167,8 @@ veritabanında kalmış eski değerin (ör. yerelden taşınan yedek) önüne ge
   istemciden geleni ezerek yazdır, yoksa istemci kendi sınırını seçebilir.
 - **Girdi sınırları**: `/api/vulns` yalnızca bilinen kaynak adlarını kabul eder; `q` ve `vendor` en çok 200 karakter, `offset` en
   çok 1.000.000 olabilir. Geçersiz değer 422 döner.
+- **`/api/vulns` yanıtındaki ipuçları**: `suggestions`, `vendor` hiçbir kayıtla eşleşmediğinde benzer üretici adları; `note`, tam CVE araması
+  boş döndüğünde nedeni (`rejected`: geri çekilmiş, `filtered`: kayıt var ama diğer filtreler eliyor; kayıt yoksa `null`).
 
 ## Yedekleme ve geri yükleme
 
@@ -207,7 +209,7 @@ altına inerse uyarı verir (Telegram durum mesajında da görünür), %12'nin v
 ## İstatistik
 
 `/istatistik.html` (üst bardaki "📊 İstatistik"): günlük seviye yükselmeleri, KEV eklemeleri, en çok aktif sömürülen
-vendor'lar (tıklayınca radarda açılır), kaynak katkısı (hangi kaynak kaç E3'ü tek başına kanıtlıyor), exploit hızı dağılımı ve
+vendor'lar (yazımlar birleştirilir; tıklayınca radarda aynı sayıda kayıt açılır), kaynak katkısı (hangi kaynak kaç E3'ü tek başına kanıtlıyor), exploit hızı dağılımı ve
 **CISA KEV'den önce**: dönemde KEV'e eklenenlerden kaçında CISA dışı bir kaynağın aktif sömürü kanıtının KEV'den önce
 tarihli olduğu (medyan gün farkı, ilk kanıtı veren kaynak; CISA'nın kendi kayıtları — KEV, SSVC, ICS ve CIRCL'deki CISA kopyası — sayılmaz,
 başka kaynakların KEV kopyaları KEV'den önce tarihli olamayacağı için ayrıca elenmez; tarih kaynağın kendi tarihidir).
@@ -262,6 +264,13 @@ Varsayılan sıralama **yayın tarihi** (en yeni CVE üstte). Filtreler VE ile b
 
 - **Seviye çipleri** (E3/E2/E1/E0): seçilen seviyeler gösterilir; her çipte diğer filtrelere göre kayıt sayısı. Alt+tık: yalnızca o seviye.
 - **Zaman**: süre + neye uygulandığı: *seviye yükselmesi* (Heimdal'ın gözlemlediği), *CVE yayını*, *KEV'e eklenme* veya *herhangi biri*.
+- **Arama**: Kelimeler sırasız aranır; her biri CVE numarası, başlık, üretici, ürün veya açıklamadan en az birinde geçmelidir. Tırnak içi tek
+  ifadedir (`"pan os" palo`); ilk 6 kelime kullanılır. Büyük/küçük harf İngilizce ve Türkçe harflerde sayılmaz, `İ`, `I`, `ı` ve `i` aynıdır
+  (`MİCROSOFT` = `microsoft`); `ü`/`u` gibi ayrı harfler ve başka alfabelerin (ör. `É`/`é`) büyük/küçük farkı eşleşmez.
+  Tam CVE numarası aranınca seviye filtresi uygulanmaz ve CVE Program'da kaydı olmayan da bulunur; seçtiğiniz diğer filtreler geçerlidir.
+  Geri çekilmiş (REJECTED) CVE listede çıkmaz, nedeni yazılır.
+- **Vendor**: Aynı üreticinin yazımları birlikte süzülür ("Microsoft" = "Microsoft Corporation", "Cisco" = "Cisco Systems, Inc."). Yalnızca
+  şirket türü ekleri ve elle doğrulanmış kısa bir liste birleştirilir (`core/vendors.py`); emin olunmayan yazımlar ayrı kalır.
 - **KEV**: hepsi / KEV'de / KEV'de değil. **Kaynak**: seçilen kaynaklardan en az birinde yüksek güvenli kanıt (haber kaynaklarında düşük güven de sayılır).
 - **Diğer**: 🌐 internetten sömürülebilir (aşağıya bakın), SSVC otomatize edilebilir, ransomware, gündemde, PoC güveni.
 
@@ -431,6 +440,7 @@ Aynı nedenle gönderimde yönlendirme izlenmez (başarısız sayılır); anahta
 - `collectors/` kaynak başına modül; `feeds.py` RSS tabanlı vendor PSIRT ve haber kaynakları.
 - `core/exploitability.py` E-level hesabı ve seviye yükselme olayları.
 - `core/textclass.py` vendor/haber metninden exploitation sınıflandırması (olumsuz cümleleri ayıklar; resmî yalanlama/düzeltme ve haber belirsizliği).
+- `core/vendors.py` üretici adlarının ortak anahtarı (`vulns.vendor_key`; vendor yazılınca kendiliğinden güncellenir, açılışta denetlenir).
 - `core/provenance.py` bağımsız kaynak grupları; `collectors/rapid7.py`, `collectors/zdi.py`, `collectors/patchstatus.py` yeni kaynaklar.
 - `core/scanner.py` 5 dakikalık tarama motoru, `core/notifier.py` Web Push.
 - `core/backup.py` günlük yedek, `core/maintenance.py` günlük bakım ve disk durumu; `api/guard.py` hız sınırı ve önbellek.

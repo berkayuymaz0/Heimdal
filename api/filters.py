@@ -10,10 +10,11 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
 from collectors import ALL
-from core.db import like
+from core.db import fold, like
 from core.exploitability import CONFLICT_SQL
 from core.exposure import EXPOSURE_SQL
 from core.trend import TRENDING_HOURS
+from core.vendors import vendor_key
 
 CVE_EXACT = re.compile(r"^CVE-\d{4}-\d{4,}$", re.I)
 DEFAULT_LEVELS = (3, 2, 1)
@@ -26,7 +27,9 @@ LOW_ONLY_SOURCES = {"thehackernews", "bleepingcomputer", "securityweek", "therec
 # Shadowserver) ve toplayıcısı kaldırılmış, eski kanıtı duranlar
 EXTRA_SOURCES = {"cisa_ssvc", "cna_exploits", "shadowserver", "therecord", "helpnetsecurity"}
 KNOWN_SOURCES = frozenset({c.name for c in ALL} | EXTRA_SOURCES)
+ALL_LEVELS = (3, 2, 1, 0)
 MAX_TEXT = 200   # arama ve vendor metni (karakter)
+MAX_WORDS = 6    # aramada kullanılan kelime; fazlası yok sayılır
 # parse()'ın okuduğu parametrelerin tamamı; yanıt önbelleğinin anahtarı da bunlardan üretilir (api/app.py)
 PARAMS = frozenset({"levels", "min_level", "q", "vendor", "sources", "source", "date_field", "days", "kev", "ransomware",
                     "trending", "exposure", "remote_noauth", "automatable", "poc", "include_missing", "kev_due", "fast",
@@ -73,6 +76,7 @@ SORTS = {
 # (negatif: açıklamadan önce sömürülmüş, yani 0-day)
 DAYS_TO_ACTIVE = "(julianday(v.first_active_at) - julianday(COALESCE(v.disclosed_at, substr(v.published, 1, 10))))"
 SORTS["speed"] = f"{DAYS_TO_ACTIVE} ASC NULLS LAST, v.e_level DESC"
+SORTS = {k: f"{order}, v.cve_id DESC" for k, order in SORTS.items()}   # eşitlikte sıra sayfadan sayfaya değişmesin
 
 
 def _since(hours: float, now: datetime | None = None) -> str:
@@ -103,6 +107,30 @@ def text(name: str, value: str | None) -> str | None:
     return s or None
 
 
+def words(q: str | None, limit: int | None = MAX_WORDS) -> list[str]:
+    """Arama metninin aranacak parçaları (küçük harf, en çok limit): tırnak içi tek ifadedir, eşi olmayan tırnak
+    düz karakter sayılır. 'palo "pan os"' -> ["palo", "pan os"]"""
+    parts = (" ".join((phrase or word).split()) for phrase, word in re.findall(r'"([^"]*)"|(\S+)', fold(q or "")))
+    return list(dict.fromkeys(p for p in parts if p))[:limit]
+
+
+# SQLite'ın LIKE'ı yalnızca İngilizce harflerde büyük/küçük ayırmaz; Türkçe harfler ayrıca eşlenir (saklanan -> aranan)
+_TR_LETTERS = (("İ", "i"), ("ı", "i"), ("Ş", "ş"), ("Ç", "ç"), ("Ğ", "ğ"), ("Ö", "ö"), ("Ü", "ü"))
+
+
+def contains(col: str, word: str) -> tuple[str, list[str]]:
+    """col içinde word (fold edilmiş) geçiyor mu: (SQL koşulu, argümanlar)."""
+    pairs = [(a, b) for a, b in _TR_LETTERS if b in word]
+    plain = rf"{col} LIKE ? ESCAPE '\'"
+    if not pairs:
+        return plain, [like(word)]
+    # Harf çevirme pahalıdır: yalnızca düz arama tutmayan ve o harflerin yerinde başka bir karakterle eşleşen metinde yapılır
+    folded, loose = col, like(word)
+    for a, b in pairs:
+        folded, loose = f"replace({folded}, '{a}', '{b}')", loose.replace(b, "_")
+    return rf"({plain} OR {plain} AND {folded} LIKE ? ESCAPE '\')", [like(word), loose, like(word)]
+
+
 @dataclass
 class Filters:
     levels: tuple[int, ...] = DEFAULT_LEVELS
@@ -128,6 +156,17 @@ class Filters:
     sort: str = "published"
     applied: list[dict] = field(default_factory=list)
 
+    @property
+    def exact(self) -> str | None:
+        """Arama tek bir tam CVE numarasıysa o numara. O kayıt seviyesi ve kayıt durumu ne olursa olsun aranır;
+        kullanıcının ayrıca seçtiği diğer filtreler geçerlidir."""
+        w = words(self.q)
+        return w[0].upper() if len(w) == 1 and CVE_EXACT.match(w[0]) else None
+
+    @property
+    def effective_levels(self) -> tuple[int, ...]:
+        return ALL_LEVELS if self.exact else self.levels
+
 
 def parse(params: dict) -> Filters:
     """Sorgu parametrelerini doğrular ve normalize eder. Geçersiz değerde ValueError."""
@@ -143,6 +182,8 @@ def parse(params: dict) -> Filters:
     elif params.get("min_level") not in (None, ""):          # geriye uyumluluk
         f.levels = tuple(range(3, _int("min_level", params["min_level"], 0, 3) - 1, -1))
     f.q = text("q", params.get("q"))
+    if not words(f.q):                                       # yalnızca boş tırnak
+        f.q = None
     f.vendor = text("vendor", params.get("vendor"))
     f.sources = tuple(dict.fromkeys(_csv(params.get("sources") or params.get("source"))))
     unknown = next((s for s in f.sources if s not in KNOWN_SOURCES), None)
@@ -208,29 +249,36 @@ def build(f: Filters, include_levels: bool = True, now: datetime | None = None) 
     where = ["COALESCE(v.record_status, '') != 'rejected' AND COALESCE(v.title, '') != 'REJECTED'"]
     args: list = []
     applied: list[dict] = []
-    exact = bool(f.q and CVE_EXACT.match(f.q))
+    exact = f.exact
     if f.include_missing:
         applied.append({"key": "include_missing", "label": "Kaydı olmayanlar dahil"})
     elif not exact:   # tam CVE aramasında her zaman bulunsun
         where.append("COALESCE(v.record_status, '') != 'missing'")
 
-    if include_levels:
+    if include_levels and not exact:
         where.append(f"v.e_level IN ({','.join('?' * len(f.levels))})")
         args += list(f.levels)
         if f.levels != DEFAULT_LEVELS:
             applied.append({"key": "levels", "label": "Seviye: " + ", ".join(f"E{x}" for x in f.levels)})
     if f.q:
+        label = f"Arama: {f.q}"
         if exact:
             where.append("v.cve_id = ?")
-            args.append(f.q.upper())
+            args.append(exact)
+            if f.levels != ALL_LEVELS:
+                label += " (tüm seviyeler)"
         else:
-            cols = ("v.cve_id", "v.title", "v.vendor", "v.product", "v.description")
-            where.append("(" + " OR ".join(rf"{c} LIKE ? ESCAPE '\'" for c in cols) + ")")
-            args += [like(f.q)] * len(cols)
-        applied.append({"key": "q", "label": f"Arama: {f.q}"})
+            # Her kelime alanlardan en az birinde geçmeli. Uzun kelime daha seçicidir: önce o elerse kısalar hiç aranmaz
+            for word in sorted(words(f.q), key=len, reverse=True):
+                conds = [contains(c, word) for c in ("v.cve_id", "v.title", "v.vendor", "v.product", "v.description")]
+                where.append("(" + " OR ".join(sql for sql, _ in conds) + ")")
+                args += [a for _, given in conds for a in given]
+            if len(words(f.q, limit=None)) > MAX_WORDS:
+                label += f" (ilk {MAX_WORDS} kelime)"
+        applied.append({"key": "q", "label": label})
     if f.vendor:
-        where.append("v.vendor = ? COLLATE NOCASE")
-        args.append(f.vendor)
+        where.append("v.vendor_key = ?")     # yer tutucu yazıldıysa anahtar None'dır, hiçbir kayıt eşleşmez
+        args.append(vendor_key(f.vendor))
         applied.append({"key": "vendor", "label": f"Vendor: {f.vendor}"})
     if f.sources:
         ph = ",".join("?" * len(f.sources))

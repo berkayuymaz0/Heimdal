@@ -186,11 +186,12 @@ function renderPresets() {
 }
 
 function renderActive(d) {
-  const levelTxt = state.levels.map(l => "E" + l).join(", ");
+  const levels = d.levels || state.levels;   // tam CVE aramasında sunucu seviye filtresini uygulamaz, hepsini döner
+  const levelTxt = levels.map(l => "E" + l).join(", ");
   const chips = d.applied.map(a => `<span class="fchip">${esc(a.label)}<button data-clear="${esc(a.key)}" title="Kaldır">✕</button></span>`).join("");
   // Seviye filtresi yüzünden gizlenen kayıtlar (ör. gündemdeki E0'lar) için ipucu
   const otherFilters = d.applied.some(a => a.key !== "levels");
-  const hidden = otherFilters ? [0, 1, 2, 3].filter(l => !state.levels.includes(l) && d.facets.levels[l] > 0) : [];
+  const hidden = otherFilters ? [0, 1, 2, 3].filter(l => !levels.includes(l) && d.facets.levels[l] > 0) : [];
   const hint = hidden.length
     ? `<span class="hint">${hidden.map(l => `${fmt(d.facets.levels[l])} × E${l}`).join(", ")} seviye filtresi nedeniyle gizli ·
        <button class="linkbtn" data-showlevels="${hidden.join(",")}">göster</button></span>` : "";
@@ -299,6 +300,7 @@ async function loadList() {
     if (seq !== listSeq) return;
     renderActive(d);
     tbody.innerHTML = d.items.map(rowHtml).join("")
+      || (d.note === "rejected" && '<tr><td colspan="7" class="empty">Bu CVE geri çekilmiş (REJECTED); listede gösterilmez.</td></tr>')
       || `<tr><td colspan="7" class="empty">Bu filtrelerle eşleşen kayıt yok.<br><button class="linkbtn" data-reset="1">Filtreleri temizle</button></td></tr>`;
     const end = Math.min(offset + PAGE, d.total);
     document.getElementById("count").textContent = d.total

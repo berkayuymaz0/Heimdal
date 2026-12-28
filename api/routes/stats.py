@@ -1,12 +1,12 @@
 """Genel durum ve istatistik uçları: /api/config, /api/stats, /api/stats/series."""
 import os
-import re
 import statistics
 
 from fastapi import APIRouter, Query, Request
 
 from core import db
 from core.exploitability import CONFLICT_SQL
+from core.vendors import vendor_key
 
 from .. import filters
 from . import iso_since
@@ -66,19 +66,14 @@ def _speed_buckets(conn, col: str) -> list[dict]:
     return out
 
 
-VENDOR_PLACEHOLDERS = {"n/a", "na", "unknown", "-", "none", "unspecified", "not specified"}
-VENDOR_SUFFIX = re.compile(r"[,\s]+(?:corporation|corp\.?|inc\.?|incorporated|ltd\.?|llc|co\.?|gmbh|software foundation)$", re.I)
-
-
 def _merge_vendors(rows) -> list[dict]:
     """Aynı vendor'ın yazım farklarını birleştirir ("Microsoft Corporation" = "Microsoft"); yer tutucuları atar.
     Radar bağlantısı için en çok kaydı olan yazım (vendor) döner."""
     groups: dict[str, dict] = {}
     for vendor, n in rows:
-        v = vendor.strip()
-        if v.lower() in VENDOR_PLACEHOLDERS:
+        v, key = vendor.strip(), vendor_key(vendor)
+        if key is None:
             continue
-        key = VENDOR_SUFFIX.sub("", v).strip().lower()
         g = groups.setdefault(key, {"vendor": v, "count": 0, "best": 0})
         g["count"] += n
         if n > g["best"]:
@@ -137,7 +132,8 @@ def stats_series(days: int = Query(90, ge=7, le=365)):
         kev = conn.execute(f"SELECT kev_date, COUNT(*) FROM vulns WHERE kev_date >= ? AND {db.NOT_REJECTED} GROUP BY kev_date",
                            (since[:10],)).fetchall()
         vendor_rows = conn.execute(
-            f"SELECT vendor, COUNT(*) n FROM vulns WHERE e_level = 3 AND vendor IS NOT NULL AND vendor != '' AND {db.NOT_REJECTED}"
+            # Bağlantının açtığı listeyle aynı kayıtlar sayılır (db.LISTED)
+            f"SELECT vendor, COUNT(*) n FROM vulns WHERE e_level = 3 AND vendor_key IS NOT NULL AND {db.LISTED}"
             " GROUP BY vendor").fetchall()
         src = conn.execute(
             "SELECT source, kind, COUNT(DISTINCT cve_id) FROM evidence WHERE confidence = 'high'"

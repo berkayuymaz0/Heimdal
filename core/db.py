@@ -4,6 +4,7 @@ import re
 import logging
 import sqlite3
 import threading
+import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -27,6 +28,11 @@ def real_name(s) -> str | None:
     """Üretici/ürün adı; boşsa ya da yer tutucuysa None. Yalnızca metnin tamamı yer tutucuysa elenir ("NA Gateway" addır)."""
     s = s.strip() if isinstance(s, str) else ""
     return None if s.lower() in PLACEHOLDERS else s
+
+
+def fold(s: str) -> str:
+    """Karşılaştırma için küçük harf; Türkçe "İ" ve "ı" da "i" olur (Python'un lower()'ı "İ"yi iki karaktere böler)."""
+    return unicodedata.normalize("NFC", s).replace("İ", "i").replace("ı", "i").lower()
 
 
 def like(s: str) -> str:
@@ -591,7 +597,9 @@ MIGRATIONS = {
               "e3_groups": "INTEGER", "e3_basis": "TEXT",
               "hype": "INTEGER", "hype_rank": "INTEGER", "hype_at": "TEXT",
               # İlk kamuya açıklama (CVE kaydı, üretici bülteni, Project Zero yaması; core/exploitability.py)
-              "disclosed_at": "TEXT"},
+              "disclosed_at": "TEXT",
+              # vendor'ın eşleştirme anahtarı (core/vendors.py); yazan kod değil connect()'in tetikleyicisi günceller
+              "vendor_key": "TEXT"},
     # Kaynağın verdiği gerçek tarih (KEV dateAdded, Exploit-DB yayın tarihi...). Yoksa ve kanıt ilk
     # çalıştırmadan sonra geldiyse görüldüğü an; ilk çalıştırmada (bootstrap) gelen tarihsiz kanıtta boş kalır.
     "evidence": {"source_date": "TEXT"},
@@ -618,6 +626,21 @@ def _migrate(conn: sqlite3.Connection) -> None:
         conn.rollback()
         conn.close()
         raise
+
+
+def _sync_vendor_keys(conn) -> None:
+    """vendor_key'i vendor'dan yeniden üretir. İşaretsizdir, her açılışta karşılaştırır ve yalnızca farklı olanı yazar: kolon
+    yeni eklendiyse hepsini, bu kolonu bilmeyen eski sürüm araya kayıt yazdıysa ya da anahtar kuralları değiştiyse
+    onları düzeltir. Kapsayan indeks sayesinde fark yoksa tablo okunmaz."""
+    from .vendors import vendor_key
+    if "vendor" not in {r[1] for r in conn.execute("PRAGMA table_info(vulns)")}:
+        return
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_vulns_vendor_key ON vulns(vendor_key, vendor)")
+    stale = [(new, old, name) for old, name in conn.execute("SELECT DISTINCT vendor_key, vendor FROM vulns").fetchall()
+             if (new := vendor_key(name)) != old]
+    n = conn.executemany("UPDATE vulns SET vendor_key = ? WHERE vendor_key IS ? AND vendor IS ?", stale).rowcount
+    if stale:
+        log.info("üretici anahtarı yazıldı: %d kayıt", n)
 
 
 def _apply_migrations(conn: sqlite3.Connection) -> None:
@@ -687,7 +710,8 @@ def _apply_migrations(conn: sqlite3.Connection) -> None:
     conn.execute("CREATE INDEX IF NOT EXISTS ix_vulns_trending ON vulns(trending_at)")
     conn.execute("CREATE INDEX IF NOT EXISTS ix_events_cve ON events(cve_id, kind, at)")
     conn.execute("CREATE INDEX IF NOT EXISTS ix_vulns_kev ON vulns(kev_date)")
-    conn.execute("CREATE INDEX IF NOT EXISTS ix_vulns_vendor ON vulns(vendor COLLATE NOCASE)")
+    conn.execute("DROP INDEX IF EXISTS ix_vulns_vendor")   # üretici artık vendor_key ile süzülür
+    _sync_vendor_keys(conn)
     conn.execute("CREATE INDEX IF NOT EXISTS ix_vulns_cwe ON vulns(cwe)")
 
 
@@ -722,6 +746,17 @@ _initialized: set[str] = set()
 _init_lock = threading.Lock()
 
 
+def _keep_vendor_key(conn: sqlite3.Connection) -> None:
+    """Bu bağlantıdan vendor yazan her sorguda vendor_key'i de yazan geçici tetikleyiciler. Dosyaya kaydedilmezler:
+    vendor_key() işlevi olmayan bağlantı (eski sürüm, sqlite3 aracı) hata almaz, yazdığını sonraki açılış düzeltir."""
+    from .vendors import vendor_key   # geç içe aktarma: vendors bu modülü kullanır
+    conn.create_function("vendor_key", 1, vendor_key, deterministic=True)
+    for event in ("INSERT", "UPDATE OF vendor"):
+        conn.execute(f"CREATE TEMP TRIGGER vendor_key_{event[:6].lower()} AFTER {event} ON main.vulns"
+                     " WHEN NEW.vendor_key IS NOT vendor_key(NEW.vendor) BEGIN"
+                     " UPDATE vulns SET vendor_key = vendor_key(NEW.vendor) WHERE cve_id = NEW.cve_id; END")
+
+
 def connect(path: Path | str | None = None) -> sqlite3.Connection:
     """Bağlantı açar. Şema ve geçişler süreç başına (dosya başına) yalnızca bir kez çalışır;
     her istekte çalışsaydı tarama uzun bir yazma işlemindeyken API istekleri kilit beklerdi."""
@@ -738,6 +773,7 @@ def connect(path: Path | str | None = None) -> sqlite3.Connection:
             conn.executescript(SCHEMA)
             _migrate(conn)
             _initialized.add(str(p.resolve()))
+    _keep_vendor_key(conn)
     return conn
 
 
