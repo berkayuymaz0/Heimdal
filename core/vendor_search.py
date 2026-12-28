@@ -1,5 +1,6 @@
 """Üretici adı arama: panelin önerileri ve otomatik tamamlaması ile Telegram'daki /vendor aynı kuralları kullanır."""
 import re
+import unicodedata
 
 from . import db
 from .db import like
@@ -25,7 +26,7 @@ def contains(col: str, word: str) -> tuple[str, list[str]]:
 
 
 _SEPARATORS = " -_,"
-_WORD_START = re.compile(r"(?:^|(?<=[ \-_,])|(?<![^\W_])(?=[^\W_])).")
+_AFTER_SEPARATOR = re.compile(r"(?:^|(?<=[ \-_,])|(?<![^\W_])(?=[^\W_])).")
 
 
 def _join(s: str) -> str:
@@ -33,9 +34,12 @@ def _join(s: str) -> str:
 
 
 def _joined_at_word(name: str, joined: str) -> bool:
-    """Ayraçları atılmış metin, adın bir kelimesinin başından mı başlıyor? ("a c": "NVIDIA Corporation" hayır)"""
-    name = db.fold(name)
-    return any(_join(name[m.start():]).startswith(joined) for m in _WORD_START.finditer(name))
+    """Ayraçları atılmış metin, adın bir kelimesinin başından mı başlıyor? ("a c": "NVIDIA Corporation" hayır) Küçükten büyük
+    harfe geçiş de kelime başıdır (GoogleCloudPlatform); bu yüzden ad, küçültülmeden önceki yazımıyla bölünür."""
+    name = unicodedata.normalize("NFC", name)
+    starts = {m.start() for m in _AFTER_SEPARATOR.finditer(name)}
+    starts |= {i for i in range(1, len(name)) if name[i - 1].islower() and name[i].isupper()}
+    return any(_join(db.fold(name[i:])).startswith(joined) for i in starts)
 
 
 def vendor_counts(conn, q: str, limit: int) -> list[dict]:

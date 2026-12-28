@@ -320,6 +320,14 @@ def test_suggestions_ignore_separators_and_bare_suffixes(api, vendor, stored, wa
     assert d["total"] == 0 and d["suggestions"] == want
 
 
+@pytest.mark.parametrize("name,joined,yes", [
+    ("MediaTek Inc.", "tekinc", True), ("MediaTek Inc.", "ekinc", False), ("GITLAB Inc", "labinc", False),
+    ("NVIDIA Corporation", "ac", False), ("KuzeyI\u0307zTek", "iztek", True), ("", "a", False)])
+def test_word_start_in_the_original_spelling(name, joined, yes):
+    from core.vendor_search import _joined_at_word
+    assert _joined_at_word(name, joined) is yes
+
+
 def test_separator_free_match_does_not_add_noise(api):
     """Ayraçsız arama yalnızca hiçbir ad bulunamayınca denenir: "ac", "nvidia corporation" içinde aranmaz."""
     c, conn = api  # noqa: F811
@@ -346,7 +354,10 @@ def test_separator_free_search_costs_per_name_not_per_record(conn, q):  # noqa: 
     ("a-b", "GitLab", False), ("GM-OD", "Beijing Zhongqing Modern Technology", False), ("a c", "NVIDIA Corporation", False),
     ("a-b", "N-able", True), ("free-desk", "[freedesktop.org]", True), ("alto-net", "Palo Alto Networks", True),
     ("TÜBİ-TAK", "TÜBİTAK BİLGEM", True), ("soft corp", "Microsoft Corporation", True), ("soft", "Microsoft Corporation", True),
-    ("alto n", "Palo Alto Networks", True)])
+    ("alto n", "Palo Alto Networks", True),
+    # Bitişik yazılmış adda küçükten büyük harfe geçiş de kelime başıdır
+    ("Cloud Platform", "GoogleCloudPlatform", True), ("Tek Inc", "MediaTek Inc.", True), ("ışık tek", "KuzeyIşıkTek", True),
+    ("loud platform", "GoogleCloudPlatform", False)])
 def test_suggestion_starts_at_a_word(api, q, stored, found):
     """Kelimeler birleştirilince ortadan eşleşme ilgisiz adlar verir. "Acer" ve "Able", "a c" ve "a-b" için uygun adlardır."""
     c, conn = api  # noqa: F811
