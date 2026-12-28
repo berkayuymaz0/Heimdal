@@ -701,3 +701,64 @@ def test_restart_waits_for_pause_then_compares(q, monkeypatch):
     _queue(q, "b")
     assert telegram.flush(q) == 0 and calls == ["kötü"]
     assert telegram.flush(q, datetime.now(timezone.utc) + timedelta(minutes=2)) == 1 and waiting(q) == 0
+
+
+# ---------------- gönderimle aynı anda kaydedilen ayar ----------------
+
+class _Conn:
+    """Commit anında araya giren bağlantı."""
+    def __init__(self, conn, on_commit):
+        self._conn, self._on_commit = conn, on_commit
+
+    def __getattr__(self, name):
+        return getattr(self._conn, name)
+
+    def commit(self):
+        self._on_commit()
+        self._conn.commit()
+
+
+def _paused(q, monkeypatch):
+    _queue(q, "a")
+    _reply(monkeypatch, 400, {"ok": False, "description": "Bad Request: chat not found"})
+    telegram.flush(q)
+    assert waiting(q) == 1
+    return _reply(monkeypatch, 200, {"ok": True})
+
+
+def test_setting_saved_between_check_and_send_not_lost(q, monkeypatch):
+    posted, n = _paused(q, monkeypatch), []
+
+    def save_once():
+        if not n:
+            telegram.settings_changed()
+        n.append(1)
+    assert telegram.flush(_Conn(q, save_once)) == 1 and len(posted) == 1
+
+
+def test_setting_change_kept_when_commit_fails(q, monkeypatch):
+    _paused(q, monkeypatch)
+    telegram.settings_changed()
+
+    def locked():
+        raise sqlite3.OperationalError("database is locked")
+    with pytest.raises(sqlite3.OperationalError):
+        telegram.flush(_Conn(q, locked))
+    assert telegram.flush(q) == 1 and waiting(q) == 0       # bekleme sonraki denemede kalkar
+
+
+@pytest.mark.parametrize("new_chat_ok", [True, False])
+def test_setting_saved_during_probe_keeps_first_message(q, monkeypatch, new_chat_ok):
+    """"a" eski kimlikle reddedildi, "b" giderken ayar değişti: "a"nın suçlu olduğu kesin değil, silinmez."""
+    _queue(q, "a", "b")
+    saved = []
+
+    def answer(t):
+        if t == "b":
+            telegram.settings_changed()
+            saved.append(1)
+            return OK
+        return OK if saved and new_chat_ok else UNKNOWN
+    calls = _sender(monkeypatch, answer)
+    assert telegram.flush(q) == (2 if new_chat_ok else 1)
+    assert waiting(q) == (0 if new_chat_ok else 1) and calls.count("b") == 1

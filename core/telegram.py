@@ -537,11 +537,18 @@ def _send_queue(conn, fixed_now: datetime | None) -> int:
     stale = _iso(clock() - timedelta(hours=OUTBOX_MAX_HOURS))
     expired = conn.execute("SELECT id, created, text FROM telegram_outbox WHERE created < ?", (stale,)).fetchall()
     conn.executemany("DELETE FROM telegram_outbox WHERE id = ?", [(r[0],) for r in expired])
-    if _setting_changed.is_set():
-        conn.execute("UPDATE telegram_outbox SET attempts = 0, next_at = ?", (_iso(clock()),))
-        _suspect = None
-    conn.commit()
-    _setting_changed.clear()
+    changed = _setting_changed.is_set()
+    if changed:
+        _setting_changed.clear()        # yazmadan önce: bundan sonra kaydedilen ayar yeniden işaretler
+    try:
+        if changed:
+            conn.execute("UPDATE telegram_outbox SET attempts = 0, next_at = ?", (_iso(clock()),))
+            _suspect = None
+        conn.commit()
+    except BaseException:
+        if changed:
+            _setting_changed.set()      # bekleme kalkmadı, sonraki flush yeniden denesin
+        raise
     for id_, created, text in expired:
         if (id_, created) in _sent_undeleted:
             _sent_undeleted.discard((id_, created))
@@ -574,15 +581,16 @@ def _send_queue(conn, fixed_now: datetime | None) -> int:
             sent += 1
             conn.execute("DELETE FROM telegram_outbox WHERE id = ?", (id_,))
             if probing:
-                if failed:
+                if failed and not _setting_changed.is_set():
                     drop(*failed)
-                else:       # önceki bir turda reddedilmişti; sohbet o zamandan beri düzelmiş olabilir: bir kez daha dene
+                else:       # ret ile bu gönderim arasında sohbet düzelmiş ya da ayar değişmiş olabilir: bir kez daha dene
                     retry_id = _suspect.id
                 conn.execute("UPDATE telegram_outbox SET next_at = ?", (_iso(clock()),))
                 _suspect = failed = None
             conn.commit()
             _sent_undeleted.discard(key)
-        elif fault == "message" or (fault == "unknown" and id_ == retry_id):
+        elif fault == "message" or (fault == "unknown" and id_ == retry_id
+                                      and not _setting_changed.is_set()):
             drop(row, res.reason)
             conn.commit()
         else:
