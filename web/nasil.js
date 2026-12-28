@@ -37,7 +37,7 @@ const ROLE = {
   trickest: [B("poc", "PoC"), "yüksek*", "Adında CVE numarası geçen GitHub depoları (*şüpheliler düşük)"],
   securityweek: [B("active", "aktif") + B("poc", "PoC"), "düşük", "Haber metninden sınıflandırma; özetinde CVE yoksa ve başlığı sömürüden söz ediyorsa yazının sayfası okunur"],
   nvd: [B("info", "CVSS"), "–", "CVE kaydında olmayan CVSS puanını tamamlar; seviyeyi etkilemez"],
-  metasploit: [B("weaponized", "silahlanmış"), "yüksek", "Modül referanslarındaki CVE'ler"],
+  metasploit: [B("weaponized", "silahlanmış") + B("poc", "PoC"), "yüksek", "Modül referanslarındaki CVE'ler; yalnızca hizmet engelleyen auxiliary/dos modülleri PoC sayılır"],
   nuclei: [B("weaponized", "silahlanmış"), "yüksek", "CVE tarama şablonları (çoğu yalnızca tespit eder; toplu hedef bulmayı sağlar)"],
   exploitdb: [B("poc", "PoC"), "yüksek", "Tüm girdiler PoC; \"doğrulanmış\" (OffSec bir kez test etmiş) açıklamada belirtilir"],
   poc_github: [B("poc", "PoC"), "yüksek*", "GitHub PoC depoları (*şüpheli depolar düşük)"],

@@ -21,7 +21,7 @@ def parse(text: str):
         if not CVE_RE.fullmatch(cve) or cve.startswith("CVE-0000"):
             continue
         repo = url.rsplit("/", 1)[-1].upper().replace("_", "-")
-        if cve not in repo:
+        if not re.search(re.escape(cve) + r"(?!\d)", repo):      # CVE-2019-1510, CVE-2019-15107 deposuna uymaz
             continue
         if per.get(cve, 0) >= MAX_REPOS:
             continue

@@ -12,16 +12,19 @@ GUVENILIR, BELIRSIZ, SUPHELI, KALDIRILMIS = "guvenilir", "belirsiz", "supheli", 
 # PoC depolarının listesini veren kaynaklar: güven analizi (poc_trust) bunların kanıtının güvenini değiştirir
 POC_SOURCES = ("poc_github", "trickest", "circl")
 
-BINARY_EXT = (".exe", ".dll", ".so", ".scr", ".msi", ".jar", ".pyc", ".bin", ".zip", ".rar", ".7z")
+STRONG_EXT = (".exe", ".dll", ".scr", ".msi", ".hta", ".lnk", ".vbs", ".apk", ".docm", ".iso")
+WEAK_EXT = (".zip", ".jar", ".so", ".bin", ".pyc", ".rar", ".7z")      # kütüphane, eklenti ve payload olarak olağan
 CODE_EXT = (".py", ".sh", ".ps1", ".js", ".go", ".c", ".rb", ".php", ".bat")
 MAX_FILE_BYTES = 200_000
-MAX_FILES = 8
+MAX_FILES = 12
+INSTALL_FILES = ("setup.py", "install.sh", "setup.sh", "requirements.txt", "package.json", "makefile")
 
 _REPO_RE = re.compile(r"^https?://(?:www\.)?github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/*([/?#].*)?$", re.I)
 # Depo kökü veya dosya ağacı dışındaki GitHub sayfaları (advisory, issue, commit...) PoC deposu değildir
 _NON_REPO_PATH = re.compile(r"^https?://github\.com/[^/]+/[^/]+/(?:security|issues|pull|commit|commits|compare|releases"
                             r"|discussions|wiki|actions|blob)(?:[/?#]|$)", re.I)
 POC_NAME = re.compile(r"cve|poc|exploit|vuln|rce|lpe", re.I)
+NAMED_POC = re.compile(r"cve|exploit|poc", re.I)
 BUILD_WRAPPERS = ("gradle-wrapper.jar", "maven-wrapper.jar")
 _RESERVED_OWNERS = {"advisories", "orgs", "topics", "features", "settings", "marketplace", "sponsors", "apps"}
 
@@ -34,6 +37,17 @@ PS_ENC = re.compile(r"powershell(?:\.exe)?[^\n]{0,80}\s-(?:e|en|enc|encodedcomma
 PIPE_SHELL = re.compile(r"(?:curl|wget)\s[^\n|;]{0,200}\|\s*(?:sudo\s+)?(?:ba|z)?sh\b", re.I)
 EXFIL = re.compile(r"(discord(?:app)?\.com/api/webhooks/|api\.telegram\.org/bot|pastebin\.com/raw/"
                    r"|transfer\.sh/|ngrok\.io|webhook\.site/)", re.I)
+# İstek yakalama adresleri: README'de çoğunlukla "kendi adresinizi yazın" örneğidir, orada sayılmaz
+REQUEST_CATCHERS = ("webhook.site/", "ngrok.io")
+
+# Bilinen kurulum betiği adresleri. Ana makine adı tam eşleşir; '@', '%' ve '..' içeren adres bilinen sayılmaz
+# (https://get.docker.com@evil.tld, …/nvm-sh/../evil/…)
+_KNOWN_INSTALLER = re.compile(
+    r"(?:https?://)?(?:(?:get\.docker\.com|sh\.rustup\.rs|install\.python-poetry\.org|astral\.sh)(?=/|$)"
+    r"|raw\.githubusercontent\.com/nvm-sh/)(?!\S*\.\.)[\w./+~-]*", re.I | re.A)
+# Adres olmayan argümanlar: -fsSL, -o-, --tlsv1.2, --proto '=https', --retry 3
+_FETCH_OPTION = re.compile(r"-[a-z]*-?|--[a-z][a-z0-9.-]*|=https|\d{1,3}", re.I | re.A)
+_LINE_URL = re.compile(r"\w+://[^\s'\"`<>()|;,]+", re.A)
 
 
 def parse_repo_url(url: str) -> tuple[str, str] | None:
@@ -74,12 +88,19 @@ def is_poc_repo_url(url: str, from_poc_list: bool) -> bool:
 
 
 def pick_files(tree: list[dict]) -> list[str]:
-    """README ve sığ dizindeki küçük kod dosyalarını seçer."""
+    """Okunacak dosyalar: README, kurulum dosyaları (her addan en sığdaki), adında cve/exploit/poc geçen kod, sonra
+    diğer küçük kod dosyaları; her grupta sığ dizindekiler önce."""
     blobs = [t for t in tree if t.get("type") == "blob"]
-    readmes = [t["path"] for t in blobs if t["path"].lower().split("/")[-1].startswith("readme")]
-    code = sorted((t for t in blobs if t["path"].lower().endswith(CODE_EXT) and (t.get("size") or 0) <= MAX_FILE_BYTES),
-                  key=lambda t: (t["path"].count("/"), t.get("size") or 0))
-    return (readmes[:1] + [t["path"] for t in code])[:MAX_FILES]
+    readmes = [t["path"] for t in blobs if _is_readme(t["path"])]
+    small = [t["path"] for t in sorted(blobs, key=lambda t: (t["path"].count("/"), t.get("size") or 0))
+             if (t.get("size") or 0) <= MAX_FILE_BYTES]
+    install: dict[str, str] = {}
+    for path in small:
+        if _file_name(path) in INSTALL_FILES:
+            install.setdefault(_file_name(path), path)
+    code = [path for path in small if path.lower().endswith(CODE_EXT)]
+    code.sort(key=lambda path: not NAMED_POC.search(_file_name(path)))
+    return list(dict.fromkeys(readmes[:1] + list(install.values()) + code))[:MAX_FILES]
 
 
 def _age_days(iso: str | None, now: datetime) -> float | None:
@@ -91,10 +112,29 @@ def _age_days(iso: str | None, now: datetime) -> float | None:
         return None
 
 
-def _is_install_file(path: str) -> bool:
-    name = path.lower().split("/")[-1]
-    return name.startswith("readme") or name in ("setup.py", "install.sh", "setup.sh", "requirements.txt",
-                                                 "package.json", "makefile")
+def _file_name(path: str) -> str:
+    return path.lower().split("/")[-1]
+
+
+def _is_readme(path: str) -> bool:
+    return _file_name(path).startswith("readme") and not path.lower().endswith(CODE_EXT)
+
+
+def _known_installer(command: str, line: str) -> bool:
+    """curl/wget komutu yalnızca bilinen kurulum adreslerinden mi indiriyor? Tanınmayan her argüman ("$URL", ikinci bir
+    adres, vekil sunucu) ve satırdaki başka her adres komutu bilinmeyen yapar."""
+    args = [a.strip("'\"`") for a in command.split("|")[0].split()[1:]]
+    addresses = [a for a in args if not _FETCH_OPTION.fullmatch(a)]
+    return bool(addresses) and all(_KNOWN_INSTALLER.fullmatch(a) for a in addresses + _LINE_URL.findall(line))
+
+
+def _pipes_unknown_to_shell(text: str) -> bool:
+    """İnternetten indirilip doğrudan shell'e verilen, bilinen kurulum adresi olmayan bir betik var mı?"""
+    for m in PIPE_SHELL.finditer(text):
+        end = text.find("\n", m.end())
+        if not _known_installer(m.group(), text[text.rfind("\n", 0, m.start()) + 1:end if end >= 0 else None]):
+            return True
+    return False
 
 
 def analyze(meta: dict | None, owner: dict | None, tree: list[dict], files: dict[str, str], cve: str,
@@ -114,15 +154,16 @@ def analyze(meta: dict | None, owner: dict | None, tree: list[dict], files: dict
     # Köklü depo: çok yıldızlı ve eski hesap; büyük projelerde test/build ikilileri olağandır
     established = stars >= 100 and owner_age is not None and owner_age >= 730
 
-    bins = [t["path"] for t in tree if t.get("type") == "blob" and t["path"].lower().endswith(BINARY_EXT)
-            and not t["path"].lower().endswith(BUILD_WRAPPERS)]
-    if bins:
-        msg = (f"Derlenmiş dosya veya arşiv içeriyor: {', '.join(bins[:3])}"
-               + (f" (+{len(bins) - 3})" if len(bins) > 3 else ""))
-        if established:
-            info.append(msg + " (köklü depoda olağan; yine de kaynağı görmeden çalıştırmayın)")
-        else:
-            strong.append(msg + ". Kaynağı görmeden çalıştırmayın")
+    for exts, what, signals in ((STRONG_EXT, "Çalıştırılabilir dosya", strong),
+                                (WEAK_EXT, "Derlenmiş dosya veya arşiv", weak)):
+        bins = [t["path"] for t in tree if t.get("type") == "blob" and t["path"].lower().endswith(exts)
+                and not t["path"].lower().endswith(BUILD_WRAPPERS)]
+        if bins:
+            msg = f"{what} içeriyor: {', '.join(bins[:3])}" + (f" (+{len(bins) - 3})" if len(bins) > 3 else "")
+            if established:
+                info.append(msg + " (köklü depoda olağan; yine de kaynağı görmeden çalıştırmayın)")
+            else:
+                signals.append(msg + ". Kaynağı görmeden çalıştırmayın")
 
     for path, text in files.items():
         if DECODE_EXEC.search(text):
@@ -131,12 +172,15 @@ def analyze(meta: dict | None, owner: dict | None, tree: list[dict], files: dict
             strong.append(f"{path}: uzun base64 bloğu ve çözücü/çalıştırıcı birlikte")
         if PS_ENC.search(text):
             strong.append(f"{path}: kodlanmış PowerShell komutu (-enc)")
-        m = EXFIL.search(text)
-        if m:
-            strong.append(f"{path}: veri sızdırma göstergesi ({m.group(1)})")
-        if PIPE_SHELL.search(text):
-            if _is_install_file(path):
+        leak = next((m.group(1) for m in EXFIL.finditer(text)
+                     if not (_is_readme(path) and m.group(1).lower() in REQUEST_CATCHERS)), None)
+        if leak:
+            strong.append(f"{path}: veri sızdırma göstergesi ({leak})")
+        if _pipes_unknown_to_shell(text):
+            if _file_name(path) in INSTALL_FILES:
                 strong.append(f"{path}: kurulumda internetten indirilen betik doğrudan shell'e veriliyor")
+            elif _is_readme(path):
+                weak.append(f"{path}: internetten indirilen betiği doğrudan shell'e veren komut")
             else:
                 weak.append(f"{path}: indirip shell'e veren komut (payload da olabilir)")
 

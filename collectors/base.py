@@ -244,9 +244,12 @@ class Collector:
         return {"source": self.name, "status": "error", "error": str(e)}
 
     def _add(self, conn, r: dict, first_run: bool) -> bool:
+        """"undated": tarih veren kaynağın bu kaydında tarih yok. Görüldüğü gün yazılmaz (uydurma olur ve kaynak tarihi
+        sonradan verince yerini doldurmasını engellerdi); boş kalır."""
         return db.add_evidence(conn, r["cve"], self.name, r["kind"], r.get("url", ""), r.get("detail"),
                                r.get("confidence", self.confidence), source_date=r.get("source_date"),
-                               seen_is_date=not first_run and not r.get("silent"))      # eski beyan bugün yapılmadı
+                               # "silent": eski beyan bugün yapılmadı
+                               seen_is_date=not first_run and not r.get("silent") and not r.get("undated"))
 
     def _store(self, conn, records, first_run) -> dict:
         """Toplanan kayıtları yazar ve seviyeleri hesaplar; commit'i çağıran yapar.

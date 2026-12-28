@@ -38,13 +38,13 @@ class VulnCheckKevCollector(Collector):
                     cve = norm_cve(cve)
                     yield {"cve": cve, "kind": "active",
                            "url": f"https://vulncheck.com/browse/cve/{cve}",
-                           "detail": f"VulnCheck KEV ({e.get('date_added', '?')[:10]})",
-                           "source_date": e.get("date_added")}
+                           "detail": f"VulnCheck KEV ({(e.get('date_added') or 'tarih yok')[:10]})",
+                           "source_date": e.get("date_added"), "undated": not e.get("date_added")}
                     for x in (e.get("vulncheck_xdb") or [])[:5]:
                         if x.get("xdb_url"):
                             yield {"cve": cve, "kind": "poc", "url": x["xdb_url"],
                                    "detail": f"VulnCheck XDB: {x.get('exploit_type') or 'exploit'}",
-                                   "source_date": x.get("date_added")}
+                                   "source_date": x.get("date_added"), "undated": not x.get("date_added")}
             pages += 1
             nxt = meta.get("next_cursor")
             if not data or not nxt or nxt == params.get("cursor"):

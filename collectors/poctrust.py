@@ -255,14 +255,17 @@ class PocTrustCollector(Collector):
         hourly = ((5000 if settings.get("GITHUB_TOKEN") else 60) - MIN_REMAINING) / 3
         return 24 * min(hourly, self.budget() * 3600 / (self.interval_minutes * 60 + elapsed))
 
-    def _settle(self, conn, cves: set[str]) -> None:
+    def _settle(self, conn, cves: set[str], silent: bool = False) -> None:
         """Kararı değişen kanıtların seviyesini hesaplayıp hepsini birlikte kaydeder: süreç sonra ölürse kanıt ile
         seviye uyumsuz kalmaz, olaylar bekleyen bildirim olarak durur."""
-        recompute(conn, cves, emit_events=True, source=self.name)
+        recompute(conn, cves, emit_events=not silent, source=self.name)
         refresh_speed(conn, cves)
         conn.commit()
 
     def _save(self, conn, root: str, cve: str, res: dict) -> None:
+        # Tarihi onarımın boşalttığı şüpheli depo (poctrust-rules:1): aklanması yeni gelişme değil, kural değişikliğidir
+        repaired = conn.execute("SELECT 1 FROM poc_repos WHERE url = ? AND verdict = ? AND analyzed_at IS NULL",
+                                (root, poctrust.SUPHELI)).fetchone() is not None
         conn.execute(
             "INSERT INTO poc_repos(url, cve_id, stars, forks, repo_created, owner_created, verdict, score,"
             " reasons, analyzed_at) VALUES (?,?,?,?,?,?,?,?,?,?)"
@@ -275,7 +278,7 @@ class PocTrustCollector(Collector):
         touched = apply_verdict(conn, root, res["verdict"])
         # Kararı ve oluşturulma tarihi, depoya bağlı bütün CVE'lerin ilk PoC tarihine girer
         refresh_speed(conn, {cve} | {r[0] for r in conn.execute("SELECT cve_id FROM evidence WHERE url = ?", (root,))})
-        self._settle(conn, touched)
+        self._settle(conn, touched, silent=repaired)
 
     def _save_error(self, conn, root: str, cve: str, e: Exception) -> None:
         """Hata karar değildir: önceki karar, kanıtın güveni ve analiz tarihi olduğu gibi kalır."""

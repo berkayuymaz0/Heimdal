@@ -1,7 +1,8 @@
-"""Metasploit Framework modülleri -> E2."""
+"""Metasploit Framework modülleri -> E2; yalnızca hizmet engelleyen auxiliary/dos modülleri -> E1 (PoC)."""
 from .base import CVE_RE, Collector, norm_cve
 
 URL = "https://raw.githubusercontent.com/rapid7/metasploit-framework/master/db/modules_metadata_base.json"
+DOS_PATH = "modules/auxiliary/dos/"      # hedefi çökertir ama ele geçirmez: silah değil, PoC
 RANKS = {600: "excellent", 500: "great", 400: "good", 300: "normal", 200: "average", 100: "low", 0: "manual"}
 
 
@@ -20,7 +21,7 @@ class MetasploitCollector(Collector):
                 m = CVE_RE.fullmatch(ref)
                 if m:
                     yield {
-                        "cve": norm_cve(ref), "kind": "weaponized",
+                        "cve": norm_cve(ref), "kind": "poc" if path.startswith(DOS_PATH) else "weaponized",
                         "url": f"https://github.com/rapid7/metasploit-framework/blob/master/{path}",
                         "detail": f"{mod.get('type')}: {mod.get('name')} (rank {RANKS.get(mod.get('rank'), mod.get('rank'))})",
                     }

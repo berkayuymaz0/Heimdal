@@ -7,7 +7,7 @@ import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .poctrust import evidence_url, repo_root
+from .poctrust import SUPHELI, evidence_url, repo_root
 
 log = logging.getLogger("heimdal")
 DATA_DIR = Path(os.environ.get("HEIMDAL_DATA_DIR") or Path(__file__).resolve().parent.parent / "data")
@@ -420,6 +420,47 @@ def _clear_error_repos(conn) -> None:
         log.info("hatayla sonuçlanmış %d PoC deposu yeniden analiz edilecek", n)
 
 
+def _reanalyze_suspicious(conn) -> None:
+    """Tek seferlik onarım: tek başına zip/jar ya da "curl get.docker.com | sh" artık şüpheli yapmaz. Eski kuralla şüpheli
+    bulunan depolar yeniden analiz edilir; o zamana kadar kararları (ve kanıtın düşük güveni) geçerlidir. Kararları
+    olduğu için süresi dolanların payına girerler, yeni depoları bekletmezler."""
+    if conn.execute("SELECT 1 FROM feed_items WHERE source='heimdal' AND item_key='poctrust-rules:1'").fetchone():
+        return
+    n = conn.execute("UPDATE poc_repos SET analyzed_at = NULL WHERE verdict = ?", (SUPHELI,)).rowcount
+    conn.execute("INSERT INTO feed_items(source, item_key, seen_at) VALUES ('heimdal', 'poctrust-rules:1', ?)", (now(),))
+    if n:
+        log.info("eski kuralla şüpheli bulunmuş %d PoC deposu yeniden analiz edilecek", n)
+
+
+def _reread_trickest(conn) -> None:
+    """Tek seferlik onarım: CVE-2019-1510, adında CVE-2019-15107 geçen depoyla eşleşiyordu. ETag silinir, liste bir
+    sonraki turda baştan okunur; yanlış satırları listede olmayanı silen olağan temizlik kaldırır (düşüş bildirilmez).
+    Okuma başarısız olursa hiçbir kanıt silinmez, ETag de kaydedilmediği için sonraki tur yeniden dener."""
+    if conn.execute("SELECT 1 FROM feed_items WHERE source='heimdal' AND item_key='trickest-prefix:1'").fetchone():
+        return
+    from collectors.trickest import URL
+    conn.execute("DELETE FROM http_cache WHERE url = ?", (URL,))
+    conn.execute("INSERT INTO feed_items(source, item_key, seen_at) VALUES ('heimdal', 'trickest-prefix:1', ?)", (now(),))
+
+
+def _demote_msf_dos(conn) -> None:
+    """Tek seferlik onarım: Metasploit'in auxiliary/dos modülleri artık E2 değil E1 (PoC). Toplayıcı "değişmedi" (304)
+    alabileceği ve add_evidence türü düşürmediği için mevcut kayıtlar burada çevrilir. Sessizdir: olay yazılmaz."""
+    if conn.execute("SELECT 1 FROM feed_items WHERE source='heimdal' AND item_key='msf-dos:1'").fetchone():
+        return
+    from collectors.metasploit import DOS_PATH
+    from core.exploitability import recompute, refresh_speed
+    where = "source = 'metasploit' AND kind = 'weaponized' AND url LIKE ?"
+    args = (f"%/{DOS_PATH}%",)
+    touched = {r[0] for r in conn.execute(f"SELECT cve_id FROM evidence WHERE {where}", args)}
+    if touched:
+        conn.execute(f"UPDATE evidence SET kind = 'poc' WHERE {where}", args)
+        recompute(conn, touched, emit_events=False)
+        refresh_speed(conn, touched)
+        log.info("Metasploit dos modülleri E1'e çevrildi: %d CVE yeniden hesaplandı", len(touched))
+    conn.execute("INSERT INTO feed_items(source, item_key, seen_at) VALUES ('heimdal', 'msf-dos:1', ?)", (now(),))
+
+
 def _demote_exploitdb(conn) -> None:
     """Tek seferlik (2026-12-20 güvenlik incelemesi): Exploit-DB'nin "doğrulanmış" işareti yalnızca OffSec'in exploit'i
     bir kez test ettiğini gösterir; bu kayıtlar artık E2 değil E1 (PoC). Toplayıcı ETag ile "değişmedi" dönebileceği ve
@@ -588,6 +629,9 @@ def _apply_migrations(conn: sqlite3.Connection) -> None:
     _repair_last_change(conn)
     _repair_github_urls(conn)
     _clear_error_repos(conn)
+    _reanalyze_suspicious(conn)
+    _reread_trickest(conn)
+    _demote_msf_dos(conn)
     # Kaldırılan toplayıcıların son durumu Telegram'daki kaynak sayımında asılı kalmasın (kanıtları durur)
     conn.execute("DELETE FROM source_state WHERE source IN ('therecord', 'helpnetsecurity')")
     # Depo kararını (poc_repos) o depoya dayanan kanıtlarla eşler; onarımdan sonra kurulur, satırlar tek tek taşınmasın

@@ -75,9 +75,9 @@
         <div class="rung r3"><span class="lvl l3">E3</span><div><b>Aktif sömürü</b><div class="sub"><span class="n" data-n="3"></span></div></div>
           <div class="sub">Gerçek saldırılarda kullanıldığı doğrulanmış: CISA KEV, VulnCheck KEV, ENISA EUVD, Microsoft "Exploited: Yes", vendor PSIRT'in "aktif sömürü" ifadesi, Shadowserver honeypot gözlemi, CISA SSVC <code>active</code>.</div></div>
         <div class="rung r2"><span class="lvl l2">E2</span><div><b>Silahlanmış exploit</b><div class="sub"><span class="n" data-n="2"></span></div></div>
-          <div class="sub">Herkesin tek komutla çalıştırabileceği, bakımı yapılan araçlarda hazır: Metasploit modülü veya Nuclei şablonu. Nuclei şablonlarının çoğu açığı sömürmez, yalnızca tespit eder; ama saldırganın internet çapında tarayıp savunmasız sistemleri saniyeler içinde bulmasını sağladığı için toplu sömürünün ilk adımıdır.</div></div>
+          <div class="sub">Herkesin tek komutla çalıştırabileceği, bakımı yapılan araçlarda hazır: Metasploit modülü (yalnızca hizmet engelleyen <code>auxiliary/dos</code> modülleri hariç) veya Nuclei şablonu. Nuclei şablonlarının çoğu açığı sömürmez, yalnızca tespit eder; ama saldırganın internet çapında tarayıp savunmasız sistemleri saniyeler içinde bulmasını sağladığı için toplu sömürünün ilk adımıdır.</div></div>
         <div class="rung r1"><span class="lvl l1">E1</span><div><b>Public PoC</b><div class="sub"><span class="n" data-n="1"></span></div></div>
-          <div class="sub">Kamuya açık kavram kanıtı kodu var ama olgun bir araçta değil: GitHub PoC depoları, Exploit-DB kayıtları ("doğrulanmış" olanlar dahil: bu işaret OffSec'in exploit'i bir kez test ettiğini gösterir, bakımı yapılan bir araç olduğunu değil; çoğu 2015 öncesidir), CISA SSVC <code>poc</code>, VulnCheck XDB.</div></div>
+          <div class="sub">Kamuya açık kavram kanıtı kodu var ama olgun bir araçta değil: GitHub PoC depoları, Exploit-DB kayıtları ("doğrulanmış" olanlar dahil: bu işaret OffSec'in exploit'i bir kez test ettiğini gösterir, bakımı yapılan bir araç olduğunu değil; çoğu 2015 öncesidir), CISA SSVC <code>poc</code>, VulnCheck XDB, Metasploit <code>auxiliary/dos</code> modülleri.</div></div>
         <div class="rung r0"><span class="lvl l0">E0</span><div><b>Kanıt yok</b><div class="sub"><span class="n" data-n="0"></span></div></div>
           <div class="sub">İzleniyor (ör. gündemde olduğu için) ama güvenilir bir sömürü kanıtı henüz yok. Bu "güvenli" demek değildir, sadece "kanıt görülmedi" demektir.</div></div>
       </div>
@@ -224,18 +224,22 @@
             <li>Gizlenmiş kodun çözülüp çalıştırılması (<code>exec(b64decode(…))</code>)</li>
             <li>Uzun base64 bloğu + çözücü</li>
             <li>Kodlanmış PowerShell (<code>-enc</code>)</li>
-            <li>Veri sızdırma izleri (Discord/Telegram webhook vb.)</li>
-            <li>Kurulum dosyasında <code>curl … | sh</code></li>
-            <li>Derlenmiş dosya/arşiv (köklü depolar hariç)</li>
+            <li>Veri sızdırma izleri (Discord/Telegram webhook, pastebin, transfer.sh, webhook.site, ngrok; son ikisi README'de sayılmaz)</li>
+            <li>Kurulum dosyasında (<code>install.sh</code>, <code>setup.py</code>, <code>package.json</code> vb.) <code>curl … | sh</code></li>
+            <li>Çalıştırılabilir dosya: <code>.exe .dll .scr .msi .hta .lnk .vbs .apk .docm .iso</code> (köklü depolar hariç)</li>
           </ul></div>
         <div class="card"><h3>Zayıf işaretler (iki tanesi yeterli)</h3>
           <ul class="plain">
             <li>Sahip hesabı 30 günden yeni</li>
             <li>Depo 3 günden yeni ve hiç yıldızı yok</li>
             <li>README/kodda CVE numarası geçmiyor</li>
-            <li>Kodda indirip shell'e veren komut</li>
+            <li>README'de veya kodda <code>curl … | sh</code></li>
+            <li>Arşiv veya derlenmiş kitaplık: <code>.zip .jar .so .bin .pyc .rar .7z</code> (köklü depolar hariç)</li>
           </ul></div>
       </div>
+      <p style="margin-top:14px">Bilinen kurulum adreslerinden (<code>get.docker.com</code>, <code>sh.rustup.rs</code>,
+        <code>raw.githubusercontent.com/nvm-sh</code>, <code>install.python-poetry.org</code>, <code>astral.sh</code>)
+        <code>curl … | sh</code> işaret sayılmaz; aynı satırda başka bir adres de varsa sayılır. Köklü depo: ≥100 yıldız, 2+ yıllık hesap.</p>
       <p style="margin-top:14px">Sonuç: <span class="badge b-ok">✓ güvenilir</span> (≥20 yıldız, 1+ yıllık hesap, işaret yok) ·
         <span class="badge">? belirsiz</span> · <span class="badge b-warn">⚠ şüpheli</span> · <span class="badge b-low">✕ kaldırılmış</span>.
         Şüpheli veya kaldırılmış depoya dayanan kanıt <b>düşük güvene indirilir</b> ve seviyeyi yükseltmez.</p>

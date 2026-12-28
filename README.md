@@ -6,8 +6,8 @@ bir *kanıt seviyesi* (E-level) ve bu seviyeyi doğuran kanıtlar tutulur.
 | Seviye | Anlamı | Kaynaklar |
 |---|---|---|
 | E3 | Aktif sömürü (in-the-wild) | CISA KEV, ENISA EUVD exploited, MSRC `Exploited:Yes`, Fortinet/Cisco/Palo Alto/Ivanti PSIRT resmi ifadeleri, Rapid7'nin kendi sömürü gözlemi (MDR/IR), Apple / Chrome / Android bülten notları, CVE kaydındaki CNA exploit beyanı (ör. Juniper), Google Project Zero 0-day ITW listesi, CERT/CC, JPCERT/CC, CERT-FR ve CISA ICS duyuruları, CISA SSVC `active`, Shadowserver honeypot ve CIRCL/CISA/ENISA KEV katalogları (CIRCL Vulnerability-Lookup üzerinden), VulnCheck KEV* |
-| E2 | Silahlanmış exploit | Metasploit (exploit/auxiliary), Nuclei (toplu tarama şablonu; çoğu yalnızca tespit eder ama internet çapında hedef bulmayı sağlar) |
-| E1 | Public PoC | PoC-in-GitHub, Trickest (adında CVE geçen GitHub depoları), Exploit-DB (tümü; "doğrulanmış" yalnızca OffSec'in bir kez test ettiğini gösterir, açıklamada belirtilir), SSVC `poc`, vendor "PoC mevcut" ifadeleri, CIRCL PoC bildirimleri (GitHub depo/advisory, Exploit-DB, Packet Storm), VulnCheck XDB* |
+| E2 | Silahlanmış exploit | Metasploit (exploit/auxiliary; `auxiliary/dos` hariç), Nuclei (toplu tarama şablonu; çoğu yalnızca tespit eder ama internet çapında hedef bulmayı sağlar) |
+| E1 | Public PoC | PoC-in-GitHub, Trickest (adında CVE geçen GitHub depoları), Exploit-DB (tümü; "doğrulanmış" yalnızca OffSec'in bir kez test ettiğini gösterir, açıklamada belirtilir), SSVC `poc`, vendor "PoC mevcut" ifadeleri, Metasploit `auxiliary/dos` modülleri (yalnızca hizmet engeller), CIRCL PoC bildirimleri (GitHub depo/advisory, Exploit-DB, Packet Storm), VulnCheck XDB* |
 | E0 | Kanıt yok | — |
 
 \* `VULNCHECK_API_TOKEN` ile açılır (ücretsiz community hesabı).
@@ -294,10 +294,16 @@ en çok konuşulan 10 CVE'yi 0–100 "hype" puanıyla verir. Listede 📣 rozeti
 GitHub PoC depolarının ~%2'si zararlıdır (El Yadmani ve ark., *Beyond the Surface*; SecurePoC, USENIX WOOT 2025).
 Her PoC deposu statik sinyallerle **Güvenilir / Belirsiz / Şüpheli / Kaldırılmış** olarak etiketlenir:
 
-- Güçlü sinyal (tek başına şüpheli): derlenmiş dosya/arşiv (köklü depolarda yalnızca bilgi), çözülüp
-  çalıştırılan gizlenmiş kod, `powershell -enc`, veri sızdırma uç noktaları (Discord/Telegram webhook, pastebin),
-  README/kurulum betiğinde `curl | sh`.
-- Zayıf sinyal (iki tanesi şüpheli): 30 günden yeni sahip hesabı, 3 günden yeni ve yıldızsız depo, CVE'nin hiç geçmemesi.
+- Güçlü sinyal (tek başına şüpheli): çalıştırılabilir dosya (`.exe .dll .scr .msi .hta .lnk .vbs .apk .docm .iso`), çözülüp
+  çalıştırılan gizlenmiş kod, uzun base64 bloğu ve çözücü birlikte, `powershell -enc`, veri sızdırma uç noktaları
+  (Discord/Telegram webhook, pastebin, transfer.sh, webhook.site, ngrok; son ikisi README'de sayılmaz), kurulum
+  dosyasında (`setup.py`, `install.sh`, `setup.sh`, `requirements.txt`, `package.json`, `Makefile`) `curl | sh`.
+- Zayıf sinyal (iki tanesi şüpheli): arşiv veya derlenmiş kitaplık (`.zip .jar .so .bin .pyc .rar .7z`), README'de veya
+  kodda `curl | sh`, 30 günden yeni sahip hesabı, 3 günden yeni ve yıldızsız depo, CVE'nin hiç geçmemesi.
+- Köklü depolarda (≥100 yıldız, ≥2 yıllık hesap) çalıştırılabilir dosya ve arşiv yalnızca bilgidir. Bilinen kurulum
+  adreslerinden (`get.docker.com`, `sh.rustup.rs`, `raw.githubusercontent.com/nvm-sh`, `install.python-poetry.org`,
+  `astral.sh`) `curl | sh` işaret sayılmaz; aynı satırda başka bir adres de varsa sayılır.
+- Depo başına en fazla 12 dosya okunur: önce README, kurulum dosyaları ve adında `cve`, `exploit` veya `poc` geçen kod.
 - Güvenilir: ≥20 yıldız, ≥1 yıllık hesap ve hiç sinyal yok.
 
 Yalnızca PoC deposu olan URL'ler analiz edilir (projenin kendi advisory/issue sayfaları değil). Analiz depo başına
