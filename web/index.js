@@ -739,6 +739,7 @@ async function pollScan() {
     el.title = `Otomatik tarama her ${Math.round(s.interval_seconds / 60)} dakikada bir`
       + (s.last_error ? ` · son hata: ${s.last_error}` : "");
   }
+  if (h && h.warnings && h.warnings.length) el.title += (el.title ? "\n" : "") + "Uyarılar: " + h.warnings.join("; ");
   btn.disabled = !!s.running;
   if (s.last_finished && s.last_finished !== lastFinished && !s.from_db) {
     const first = lastFinished === null;

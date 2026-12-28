@@ -106,8 +106,7 @@ def _load() -> dict[str, str]:
 def _stored(key: str) -> str | None:
     with _lock:
         if not _cache:
-            _cache.update({k: None for k in SPECS})
-            _cache.update(_load())
+            _cache.update({k: None for k in SPECS} | _load())     # okuma hata verirse önbellek boş kalır
         return _cache.get(key)
 
 
@@ -116,11 +115,16 @@ def invalidate() -> None:
         _cache.clear()
 
 
-def get(key: str) -> str | None:
-    """Geçerli değer: arayüz > ortam değişkeni > varsayılan."""
+def from_env(key: str) -> str | None:
+    """Ortam değişkeni, yoksa varsayılan; veritabanına bakmaz."""
     # Railway/.env değerlerinde kalan boşluk veya tırnak (ör. "-100123 ") isteği bozmasın
     env = (os.environ.get(key) or "").strip().strip('"').strip("'") or None
-    return _stored(key) or env or SPECS.get(key, {}).get("default")
+    return env or SPECS.get(key, {}).get("default")
+
+
+def get(key: str) -> str | None:
+    """Geçerli değer: arayüz > ortam değişkeni > varsayılan."""
+    return _stored(key) or from_env(key)
 
 
 def source(key: str) -> str | None:

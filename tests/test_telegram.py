@@ -94,8 +94,9 @@ def test_trends_can_be_disabled(tg):
 
 def test_heartbeat_compose_transitions():
     from core import heartbeat
-    ok = {"ok": True, "problems": [], "warnings": [], "last_finished": None}
-    bad = {"ok": False, "problems": ["tarama iş parçacığı durmuş"], "warnings": ["CISA KEV 26 saattir güncellenemedi"]}
+    ok = {"ok": True, "problems": [], "warnings": [], "issues": [], "last_finished": None}
+    bad = {"ok": False, "issues": [{"key": "scan_dead", "text": "tarama iş parçacığı durmuş"},
+                                   {"key": "stale:cisa_kev", "text": "CISA KEV 26 saattir güncellenemedi"}]}
     counts = {"ok": 29, "disabled": 2}
     text, silent, prev = heartbeat.compose(ok, counts, None)
     assert text.startswith("✅ <b>Heimdal aktif</b>") and silent and "29 çalışıyor" in text

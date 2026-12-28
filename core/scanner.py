@@ -18,6 +18,7 @@ STALL_SECONDS = int(os.environ.get("HEIMDAL_STALL_MINUTES", "60")) * 60       # 
 WATCHDOG_SECONDS = int(os.environ.get("HEIMDAL_WATCHDOG_MINUTES", "90")) * 60  # süreç kapatılıp yeniden başlatılır
 MAX_BACKOFF = 1800
 ERROR_RETRY_MINUTES = 60
+UPKEEP_RETRY_SECONDS = 3600    # başarısız yedek ve bakım en sık bu aralıkla yeniden denenir
 
 
 def _iso(ts: float | None) -> str | None:
@@ -44,6 +45,8 @@ class Scanner:
         self.consecutive_failures = 0
         self.thread: threading.Thread | None = None
         self.backup_error: str | None = None
+        self.maintenance_error: str | None = None
+        self._backup_retry_at = self._maintenance_retry_at = 0.0     # time.monotonic()
         self.generation = 0          # her tamamlanan taramada artar (API önbelleği bunu anahtar olarak kullanır)
 
     # -- durum --
@@ -61,17 +64,22 @@ class Scanner:
         return time.time() - self.last_started if self.running and self.last_started else 0.0
 
     def health(self, detail: bool = True) -> tuple[bool, list[str]]:
-        """(sağlıklı mı, sorunlar). Arka plan motoru kapalıysa (HEIMDAL_SCANNER=0) yalnızca API kontrol edilir.
-        detail=False: herkese açık yanıt için, ham hata metni olmadan (metin günlüğe zaten yazıldı)."""
-        problems = []
-        if self.thread is not None and not self.thread.is_alive() and not self._stop.is_set():
-            problems.append("tarama iş parçacığı durmuş")
-        if self.running_seconds() > STALL_SECONDS:
-            problems.append(f"tarama {int(self.running_seconds() // 60)} dakikadır sürüyor")
-        if self.consecutive_failures >= 3:
-            problems.append(f"art arda {self.consecutive_failures} tarama başarısız"
-                            + (f": {self.last_error}" if detail else ""))
+        """(sağlıklı mı, sorunlar). Arka plan motoru kapalıysa (HEIMDAL_SCANNER=0) yalnızca API kontrol edilir."""
+        problems = [text for _, text in self.issues(detail)]
         return not problems, problems
+
+    def issues(self, detail: bool = True) -> list[tuple[str, str]]:
+        """Motorun sorunları: (değişmeyen anahtar, metin).
+        detail=False: herkese açık yanıt için, ham hata metni olmadan (metin günlüğe zaten yazıldı)."""
+        out = []
+        if self.thread is not None and not self.thread.is_alive() and not self._stop.is_set():
+            out.append(("scan_dead", "tarama iş parçacığı durmuş"))
+        if self.running_seconds() > STALL_SECONDS:
+            out.append(("scan_stalled", f"tarama {int(self.running_seconds() // 60)} dakikadır sürüyor"))
+        if self.consecutive_failures >= 3:
+            out.append(("scan_failures", f"art arda {self.consecutive_failures} tarama başarısız"
+                        + (f": {self.last_error}" if detail else "")))
+        return out
 
     def _due(self, conn, c) -> bool:
         r = conn.execute("SELECT last_run, status FROM source_state WHERE source = ?", (c.name,)).fetchone()
@@ -102,6 +110,7 @@ class Scanner:
                         log.exception("%s beklenmeyen hata", c.name)
                         self._record_failure(conn, c, e)
                         results.append({"source": c.name, "status": "error", "error": str(e)})
+                self._track_first_errors(conn)
                 self.current = "bildirimler"
                 try:
                     from core import notifier
@@ -127,6 +136,19 @@ class Scanner:
             conn.commit()
         except Exception:  # durum yazılamasa da diğer kaynaklar çalışsın
             log.exception("%s: hata durumu kaydedilemedi", c.name)
+
+    def _track_first_errors(self, conn) -> None:
+        """Hiç başarılı olmamış kaynağın ilk hata zamanını saklar (sağlık uyarısı bir gün sonra çıkar); kaynak
+        çalışınca ya da kapatılınca siler."""
+        try:
+            conn.execute("INSERT OR IGNORE INTO feed_items(source, item_key, seen_at) SELECT 'heimdal', 'first_error:' || source, ?"
+                         " FROM source_state WHERE status = 'error' AND last_ok IS NULL", (db.now(),))
+            conn.execute("DELETE FROM feed_items WHERE source = 'heimdal' AND item_key IN (SELECT 'first_error:' || source"
+                         " FROM source_state WHERE status = 'disabled' OR last_ok IS NOT NULL)")
+            conn.commit()
+        except Exception:  # yalnızca uyarı gecikir; bildirimler yine gitsin
+            conn.rollback()
+            log.exception("kaynakların ilk hata zamanı kaydedilemedi")
 
     def trigger(self) -> bool:
         """Manuel tarama ister; zaten çalışıyorsa False."""
@@ -176,25 +198,35 @@ class Scanner:
             self._wake.clear()
 
     def _maybe_backup(self):
-        """Günlük yedek; hatası taramayı durdurmaz, sağlık bilgisinde görünür."""
+        """Günlük yedek; hatası taramayı durdurmaz, sağlık bilgisinde görünür ve saatte bir yeniden denenir."""
         from core import backup
+        if time.monotonic() < self._backup_retry_at:
+            return
         try:
             backup.backup_if_due()
             self.backup_error = None
         except Exception as e:
             log.exception("yedek alınamadı")
             self.backup_error = f"{type(e).__name__}: {e}"[:300]
+            self._backup_retry_at = time.monotonic() + UPKEEP_RETRY_SECONDS
 
     def _maybe_maintain(self):
-        """Günlük veritabanı bakımı (core/maintenance.py); hatası taramayı durdurmaz."""
+        """Günlük veritabanı bakımı (core/maintenance.py); hatası taramayı durdurmaz, sağlık bilgisinde görünür."""
         from core import maintenance
-        conn = db.connect()
+        if time.monotonic() < self._maintenance_retry_at:
+            return
         try:
-            maintenance.run_if_due(conn)
-        except Exception:
+            conn = db.connect()
+            try:
+                # None: zamanı gelmedi. Bakım yarıda kaldıysa (ör. VACUUM) hata, sonraki bakım bitene kadar geçerlidir
+                if maintenance.run_if_due(conn) is not None:
+                    self.maintenance_error = None
+            finally:
+                conn.close()
+        except Exception as e:
             log.exception("veritabanı bakımı yapılamadı")
-        finally:
-            conn.close()
+            self.maintenance_error = f"{type(e).__name__}: {e}"[:300]
+            self._maintenance_retry_at = time.monotonic() + UPKEEP_RETRY_SECONDS
 
     def _watchdog(self, exit_fn=os._exit, check_every: float = 60):
         """Bir tarama WATCHDOG_SECONDS'u aşarsa süreci kapatır; Railway (ON_FAILURE) yeniden başlatır.

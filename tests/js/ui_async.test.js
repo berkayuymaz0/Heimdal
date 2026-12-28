@@ -71,5 +71,21 @@ const tick = () => new Promise(r => setTimeout(r, 0));
   history.state = { drawer: true };
   closeDetail();
   assert.ok(history.backed);
+  // 7) Sağlık uyarıları her durumda tarama etiketinin ipucunda görünür
+  const P = new Function("document", "getJSON", "fetch", `
+    const esc = String, day = String, time = String, setTimeout = () => 0, clearTimeout = () => {}, setNet = () => {};
+    const nextPollMs = () => 0; let lastFinished = null, pollTimer = null;
+    ${cut("async function pollScan()", 'document.getElementById("scanBtn").onclick')}
+    return pollScan;`);
+  const poll = async (scan, health) => {
+    await P(document, async () => scan, async () => ({ json: async () => health }))();
+    return el("scanStatus").title;
+  };
+  const idle = { running: false, interval_seconds: 300 }, warnings = ["Yedek eski", "Diskte az yer"];
+  assert.ok((await poll(idle, { ok: true, problems: [], warnings })).endsWith("\nUyarılar: Yedek eski; Diskte az yer"));
+  assert.strictEqual(await poll({ ...idle, running: true }, { ok: true, problems: [], warnings }), "Uyarılar: Yedek eski; Diskte az yer");
+  assert.ok((await poll(idle, { ok: false, problems: ["x"], warnings })).includes("Diskte az yer"));
+  assert.ok(!(await poll(idle, { ok: true, problems: [], warnings: [] })).includes("Uyarılar"));
+  assert.ok(!(await poll(idle, null)).includes("Uyarılar"));
   console.log("JS eşzamanlılık testleri geçti");
 })().catch(e => { console.error(e); process.exit(1); });
