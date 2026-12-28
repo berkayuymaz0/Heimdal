@@ -84,10 +84,16 @@ EMPTY_ROWS = ["Exploitation | | |", "Exploitation | - | - |", "Exploitation | �
 NEGATED_ROWS = [f"Exploitation | {c} | CERT-FR | Validé" for c in (
     "Aucune", "Aucune connue", "Aucune connue à ce jour", "**Aucune**", "Non", "Non.", "Non connue", "Pas de cas connu",
     "Pas d'exploitation connue", "Pas d’exploitation connue", "Aucune exploitation connue", "Non exploitée",
-    "Non rapportée", "Jamais observée", "Pas connue", "Absence d'exploitation connue")]
+    "Non rapportée", "Jamais observée", "Pas connue", "Absence d'exploitation connue",
+    "Aucune information sur une exploitation", "Aucune information d'exploitation", "Pas d'information sur une exploitation",
+    "Aucune information publique concernant d’éventuelles exploitations", "N'a pas été exploitée", "N’est pas exploitée",
+    "Cette vulnérabilité n'a pas encore été exploitée", "Pas à ce jour", "Non, pas à ce jour", "Pas encore",
+    "Aucune source ne confirme", "Aucune source ne confirme une exploitation", "**Aucune source publique ne confirme**")]
 STATED_ROWS = [f"Exploitation | {c} | CERT-FR | Validé" for c in (
     "Date inconnue", "Depuis plusieurs semaines", "Non datée", "Aucune date", "Pas de date précise", "Inconnue",
-    "Aucune information sur la date", "Aucun détail public", "Pas de détails", "-", "", "12 mai 2026")]
+    "Aucune information sur la date", "Aucun détail public", "Pas de détails", "Aucune information sur la date d'exploitation",
+    "Aucune information sur la date d'une exploitation", "Aucune date d'exploitation", "Aucun détail sur l'exploitation",
+    "Aucune source ne confirme la date", "N'a pas été datée", "N'a pas été exploitée avant le 12 mai", "Aucune source", "-", "", "12 mai 2026")]
 
 
 @pytest.mark.parametrize("row,active", [(r, False) for r in EMPTY_ROWS + NEGATED_ROWS] + [(r, True) for r in STATED_ROWS])
@@ -668,6 +674,29 @@ def test_first_reread_after_upgrade_is_silent(dbx):
     f.run(dbx)
     assert dbx.execute("SELECT e_level FROM vulns WHERE cve_id=?", (A,)).fetchone()[0] == 3
     assert dbx.execute("SELECT COUNT(*) FROM events WHERE notified=0").fetchone()[0] == 0
+    # Beyanın tarihi yükseltme günü değil, ilk kurulumdaki gibi yayın günü
+    assert dbx.execute("SELECT source_date FROM evidence").fetchone()[0] == "2026-12-20"
+    assert dbx.execute("SELECT first_active_at, disclosed_at FROM vulns").fetchone()[:] == ("2026-12-20", "2026-12-20")
+
+
+def test_silent_reread_without_publication_date_has_no_date(dbx):
+    db.set_source_state(dbx, "fortinet", "ok")
+    _seen(dbx, "fortinet", "a|")
+    _vendor_feed([("a", "", EXPLOITED)]).run(dbx)
+    assert _level(dbx) == 3 and dbx.execute("SELECT source_date FROM evidence").fetchone()[0] is None
+
+
+@pytest.mark.parametrize("revisions,expected", [
+    ([("2026-01-10", "Version initiale"), ("2026-01-20", "Ajout de l'exploitation"), ("2026-03-01", "Forme")], "2026-01-20"),
+    ([], "2026-01-10"),                                    # revizyon yoksa yayın günü
+])
+def test_certfr_silent_reread_date(monkeypatch, conn, revisions, expected):
+    db.set_source_state(conn, "certfr", "ok")
+    _seen(conn, "certfr", f"{CERTFR_URL}|2026-01-10")
+    c, _ = _certfr_site(monkeypatch, "2026-01-10", {CERTFR_URL: _certfr_doc(CLAIM, *revisions)})
+    c.run(conn)
+    assert conn.execute("SELECT kind, source_date FROM evidence").fetchone()[:] == ("active", expected)
+    assert _level(conn, C) == 3 and _pending(conn) == []
 
 
 def test_change_after_upgrade_notifies(dbx):
@@ -985,7 +1014,8 @@ def test_repaired_certfr_bulletin_is_reread_once_silently(monkeypatch, conn):
     docs = {CERTFR_URL: _certfr_doc(), old: ConnectionError("x")}
     c, fetched = _certfr_site(monkeypatch, "2026-01-01", docs)
     assert c.run(conn)["status"] == "warn"                 # geçici hata: işaret kalır
-    docs[old] = _certfr_doc(TABLE, ("2026-01-10", "Version initiale"), ("2026-01-20", "Ajout d'une preuve de concept"))
+    docs[old] = _certfr_doc(TABLE, ("2026-01-10", "Version initiale"), ("2026-01-20", "Ajout d'une preuve de concept"),
+                            (db.now()[:10], "Correction de forme"))      # yeniden okuma işareti bugünkü: yine de PoC notu
     c.run(conn)
     row = conn.execute("SELECT kind, source_date, detail FROM evidence").fetchone()
     assert row[:2] == ("poc", "2026-01-20") and row[2].startswith("Vulnérabilité dans X — ")
@@ -1109,14 +1139,33 @@ def test_msrc_exploited_no_removes_evidence(monkeypatch, conn):
 
 def test_msrc_backlog_is_silent_but_dated_note_is_not(monkeypatch, conn):
     """Hiç okunmamış eski belgedeki tarihsiz beyan yeni gelişme değildir; "Exploitation Detected" revizyonu yenidir."""
-    b, today = "CVE-2026-0200", db.now()[:10]
+    b, today, old = "CVE-2026-0200", db.now()[:10], "2026-01-13"
     db.set_source_state(conn, "msrc", "ok")
     note = [{"Date": f"{today}T08:00:00", "Description": {"Value": "Exploitation Detected"}}]
-    plain = [{"Date": f"{today}T08:00:00", "Description": {"Value": "Updated links."}}]
-    old = _msrc_doc(1, cves=[(A, "Yes", plain), (b, "Yes", note)])
-    c, _ = _msrc(monkeypatch, old, *(_msrc_doc(i) for i in (7, 8, 9)))
+    plain = [{"Date": f"{old}T08:00:00", "Description": {"Value": "Information published."}},
+             {"Date": f"{today}T08:00:00", "Description": {"Value": "Updated links."}}]
+    january = _msrc_doc(1, cves=[(A, "Yes", plain), (b, "Yes", note)])
+    c, _ = _msrc(monkeypatch, january, *(_msrc_doc(i) for i in (7, 8, 9)))
     c.run(conn)
     assert _level(conn) == _level(conn, b) == 3 and _pending(conn) == [(b, 3)]
+    assert dict(conn.execute("SELECT cve_id, source_date FROM evidence").fetchall()) == {A: old, b: today}
+
+
+def test_msrc_flip_without_revision_is_dated_today(monkeypatch, conn):
+    """Belgeyi "No" iken okuduk, revizyon eklenmeden "Yes" oldu: değişiklik iki okuma arasındadır."""
+    db.set_source_state(conn, "msrc", "ok")
+    revs = [{"Date": "2026-09-08T08:00:00", "Description": {"Value": "Information published."}}]
+    _msrc(monkeypatch, _msrc_doc(9, cves=[(A, "No", revs)]))[0].run(conn)
+    _msrc(monkeypatch, _msrc_doc(9, cves=[(A, "Yes", revs)]))[0].run(conn)
+    assert conn.execute("SELECT source_date FROM evidence").fetchone()[0] == db.now()[:10]
+    assert _pending(conn) == [(A, 3)]
+
+
+def test_msrc_unread_document_keeps_revision_date(monkeypatch, conn):
+    db.set_source_state(conn, "msrc", "ok")
+    revs = [{"Date": "2026-09-08T08:00:00", "Description": {"Value": "Information published."}}]
+    _msrc(monkeypatch, _msrc_doc(9, cves=[(A, "Yes", revs)]))[0].run(conn)
+    assert conn.execute("SELECT source_date FROM evidence").fetchone()[0] == "2026-09-08" and _pending(conn) == []
 
 
 # --- Apple ve Android bülten listesi (B13) ---
@@ -1145,6 +1194,73 @@ def test_apple_undated_row_does_not_end_window():
     rows = "".join(f'<tr><td><a href="https://support.apple.com/en-us/{150000 + i}">iOS</a></td><td>{d}</td></tr>'
                    for i, d in enumerate(dates))
     assert len(apple.bulletin_links(f"<table>{rows}</table>")) == 40
+
+
+# --- Apple ve Android: yükseltmeden sonraki ilk tur ---
+
+def _bulletins(monkeypatch, kind, pages):
+    """pages: [(yayın günü, sayfa metni ya da hata)]; adresler sıraya göre sabittir."""
+    if kind == "apple":
+        url = "https://support.apple.com/en-us/15000{}".format
+        rows = "".join(f'<tr><td><a href="{url(i)}">iOS</a></td><td>{datetime.fromisoformat(d).strftime("%d %b %Y")}</td></tr>'
+                       for i, (d, _) in enumerate(pages))
+        module, index = apple, f"<table>{rows}</table>"
+        body = lambda d, t: f"Impact: {t} Description: x {A}"
+    else:
+        url = "https://source.android.com/docs/security/bulletin/2026/2026-0{}-01".format
+        module, index = android, "".join(f'<a href="{url(i)[26:]}">x</a>' for i in range(len(pages)))
+        body = lambda d, t: f"<p>Published {datetime.fromisoformat(d).strftime('%B %d, %Y')} | x.</p><p>{A}: {t}</p>"
+    by_url = {url(i): (d, t) for i, (d, t) in enumerate(pages)}
+
+    def get(u, **kw):
+        if u == module.INDEX:
+            return mock.Mock(content=index.encode())
+        d, t = by_url[u]
+        if isinstance(t, Exception):
+            raise t
+        return mock.Mock(content=body(d, t).encode())
+    monkeypatch.setattr(module.http, "get", get)
+    return {"apple": apple.AppleCollector, "android": android.AndroidCollector}[kind]()
+
+
+NOTE = f"{A} may have been exploited in the wild."
+
+
+@pytest.mark.parametrize("kind", ["apple", "android"])
+def test_old_bulletin_is_silent_only_in_first_run_after_upgrade(monkeypatch, conn, kind):
+    published = _ago(days=40)[:10]
+    db.set_source_state(conn, kind, "ok")
+    conn.commit()
+    _bulletins(monkeypatch, kind, [(published, NOTE)]).run(conn)
+    assert _level(conn) == 3 and _pending(conn) == []
+    assert conn.execute("SELECT source_date FROM evidence").fetchone()[0] == published
+    conn.execute("DELETE FROM evidence")
+    recompute(conn, {A}, emit_events=False)
+    _bulletins(monkeypatch, kind, [(published, NOTE)]).run(conn)      # ilk geçiş bitti: sonradan eklenen not yenidir
+    assert _pending(conn) == [(A, 3)]
+    assert conn.execute("SELECT source_date FROM evidence").fetchone()[0] == db.now()[:10]
+
+
+@pytest.mark.parametrize("kind", ["apple", "android"])
+def test_new_bulletin_in_first_run_after_upgrade_notifies(monkeypatch, conn, kind):
+    """Kaynağın son başarılı turundan sonra yayımlanan bülteni eski sürüm okumuş olamaz."""
+    db.set_source_state(conn, kind, "ok")
+    _bulletins(monkeypatch, kind, [(db.now()[:10], NOTE)]).run(conn)
+    assert _level(conn) == 3 and _pending(conn) == [(A, 3)]
+
+
+@pytest.mark.parametrize("kind", ["apple", "android"])
+def test_unread_old_bulletin_stays_silent_until_read(monkeypatch, conn, kind):
+    published = _ago(days=40)[:10]
+    db.set_source_state(conn, kind, "ok")
+    _bulletins(monkeypatch, kind, [(published, ConnectionError("x")), (published, "x")]).run(conn)
+    _bulletins(monkeypatch, kind, [(published, NOTE), (published, "x")]).run(conn)
+    assert _level(conn) == 3 and _pending(conn) == []
+    # Aynı turda okunabilmiş bülten için sessizlik bitti
+    conn.execute("DELETE FROM evidence")
+    recompute(conn, {A}, emit_events=False)
+    _bulletins(monkeypatch, kind, [(published, "x"), (published, NOTE)]).run(conn)
+    assert _pending(conn) == [(A, 3)]
 
 
 # --- Haber sayfaları (B11, K2) ---

@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 
 from core import db, http
 from core.textclass import classify_per_cve, strip_html
-from .base import CVE_RE, Collector, norm_cve
+from .base import CVE_RE, BulletinCollector, norm_cve
 
 INDEX = "https://support.apple.com/en-us/100100"
 ROW = re.compile(r"<tr>(.*?)</tr>", re.S)
@@ -62,11 +62,10 @@ def parse_bulletin(page_html: str) -> dict[str, str]:
     return out
 
 
-class AppleCollector(Collector):
+class AppleCollector(BulletinCollector):
     name = "apple"
     label = "Apple güvenlik güncellemeleri"
     interval_minutes = 180
-    snapshot = False
 
     def collect(self):
         index = http.get(INDEX, timeout=60).content.decode("utf-8", "replace")
@@ -78,10 +77,9 @@ class AppleCollector(Collector):
             try:
                 page = http.get(url, timeout=60).content.decode("utf-8", "replace")
             except Exception as e:
-                self.item_failed(url, e)
+                self.bulletin_failed(url, released, e)
                 continue
             for cve, snippet in parse_bulletin(page).items():
                 # Detayda bülten adı yok: aynı not iOS/macOS/tvOS… bültenlerinde tekrarlanır; çekmece aynı
                 # kaynak + açıklamayı tek satırda (×N) gösterir, bülten adı linkte kalır
-                yield {"cve": cve, "kind": "active", "url": url, "detail": f"Apple — “{snippet}”",
-                       "source_date": self.claim_date(cve, url, released)}
+                yield self.exploited(cve, url, released, f"Apple — “{snippet}”")

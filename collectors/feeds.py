@@ -230,6 +230,9 @@ class FeedCollector(Collector):
             elif silent:
                 self._unfinished = True
 
+    def silent_date(self, kind: str, published: str | None) -> str | None:
+        return published
+
     def _read(self, item: dict, key: str, seen: bool = False, silent: bool = False, again: bool = False):
         """Tek öğeyi işler ve kanıt kayıtlarını üretir. seen: öğe (bu ya da önceki sürümü) daha önce okunmuştu;
         again: aynı sürüm yenileniyor; silent: bulunan yenilikler bildirilmez."""
@@ -261,9 +264,12 @@ class FeedCollector(Collector):
                 self._affirmed.add(cve)
             if k:
                 # Kanıt tarihi: öğenin yayın tarihi (Heimdal'ın gördüğü an değil, kaynağın yayımladığı an). Daha önce
-                # okunmuş öğede yeni beliren beyan yayın gününde yoktu: claim_date eklendiği günü verir.
+                # okunmuş öğede yeni beliren beyan yayın gününde yoktu: claim_date eklendiği günü verir. Sessiz okumada
+                # ne zaman eklendiği bilinmez: ilk kurulumdaki gibi yayın tarihi kalır.
                 date = _rss_date(item.get("pubDate"))
-                if seen:
+                if silent:
+                    date = self.silent_date(k, date)
+                elif seen:
                     date = self.claim_date(cve, url, date, k, conf[0] if conf else self.confidence)
                 r = {"cve": cve, "kind": k, "url": url, "detail": f"{item.get('title', '')[:160]} — “{snip}”",
                      "source_date": date, "silent": silent}
@@ -667,9 +673,20 @@ _NO_CONTENT = re.compile(r"[\s*_–—-]*|n/?a", re.I)
 # ("Date inconnue", "Inconnue", "Non datée", "Aucune information sur la date", "Pas de détails")
 _SEEN = r"(?:connu|confirmé|observé|constaté|signalé|avéré|rapporté|exploité|détecté|recensé|identifié)e?s?\b"
 _DETAIL = r"(?:autres? )?(?:dates?|détails?|informations?|infos?|précisions?|données?|éléments?|références?|sources?)\b"
+_YET = r"(?:à ce (?:jour|stade)|pour (?:l['’]instant|le moment)|actuellement|encore)"
+_END = r"[\s*_.]*$"
+_ANY = r"(?:une |d['’]une |d['’]|des )(?:éventuelles? |possibles? )?(?:cas d['’])?"
 _NOT_EXPLOITED = re.compile(
     rf"[\s*_]*(?:aucune?\b(?! {_DETAIL})|(?:pas|absence) (?:de |d['’])(?!{_DETAIL})"
-    rf"|(?:non|pas|jamais) (?:encore |été ){{0,2}}{_SEEN}|non[\s*_.]*$)", re.I)
+    rf"|(?:non|pas|jamais) (?:encore |été ){{0,2}}{_SEEN}|non{_END}"
+    rf"|(?:non,? )?(?:pas|non|jamais),? {_YET}{_END}"
+    # Bilgi, sömürünün kendisi hakkında yok ("Aucune information sur une exploitation"); tarihi hakkında değil
+    rf"|(?:aucune?|pas d['’]|absence d['’]) ?(?:informations?|infos?|éléments?) (?:(?:publi(?:c|que)s?|officielle?s?|disponibles?|{_YET}) ){{0,2}}"
+    rf"(?:(?:sur|concernant|indiquant|confirmant) )?{_ANY}exploitations?\b"
+    rf"|aucune? {_DETAIL} (?:(?:publi(?:c|que)s?|officielle?s?|fiables?|{_YET}) ){{0,2}}ne (?:confirme|signale|rapporte|mentionne|indique)"
+    rf"(?: {_YET})?(?:{_END}| (?:l['’]|cette |{_ANY})?exploitations?\b)"
+    rf"|(?:(?:elle|(?:la|cette|les|ces) (?:vulnérabilités?|failles?)) )?(?:n['’](?:a|est|ont)|ne sont) (?:pas|jamais) "
+    rf"(?:encore |été |activement ){{0,3}}{_SEEN}(?!.*\bavant\b))", re.I)
 
 
 def certfr_row_kind(row: str, below: str = "") -> str | None:
@@ -760,10 +777,14 @@ class CertFrCollector(FeedCollector):
     def claim_date(self, cve, url, doc_date, kind="active", confidence="high"):
         return super().claim_date(cve, url, doc_date, kind, confidence) or self._revision_date(kind)
 
-    def _revision_date(self, kind: str) -> str | None:
+    def silent_date(self, kind, published):
+        return self._revision_date(kind, all_revisions=True) or published
+
+    def _revision_date(self, kind: str, all_revisions: bool = False) -> str | None:
         """Yeniden okunan bildirimde yeni beliren beyanın revizyonu: son yeniden okumadan beri yapılanlardan, notu bu beyanı
-        anan en yenisi; hiçbiri anmıyorsa en yenisi (beyan bundan geç eklenmiş olamaz)."""
-        last = self._last_reread()[:10]
+        anan en yenisi; hiçbiri anmıyorsa en yenisi (beyan bundan geç eklenmiş olamaz). all_revisions: bildirimi önceki
+        kurallar okumuştu, beyan herhangi bir revizyonda eklenmiş olabilir."""
+        last = "" if all_revisions else self._last_reread()[:10]
         since = str(datetime.fromisoformat(last).date() - timedelta(days=1)) if last else ""
         pool = [r for r in self._revisions if r[0] >= since] or self._revisions
         noted = [r for r in pool if _REVISION_NOTE[kind].search(r[1])]

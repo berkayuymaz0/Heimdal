@@ -116,7 +116,7 @@ class MsrcCollector(Collector):
                         "url": url,
                         "detail": f"MSRC {doc['ID']}: {(v.get('Title') or {}).get('Value', '')} (Exploited:Yes)",
                         "title": (v.get("Title") or {}).get("Value"),
-                        "source_date": noted or self.claim_date(cve, url, published_date(v)) or latest_revision(v),
+                        "source_date": noted or self._claimed(cve, url, v, backlog, doc["ID"] in read_ids),
                         "silent": backlog and not noted,
                     }
                 elif any(EXPLOITED_NO.search(t) for t in texts):
@@ -124,6 +124,14 @@ class MsrcCollector(Collector):
         # Okunan belge yoksa bile yeni işaretler ve okunamayan belge uyarısı kaydedilmeli
         if not changed and not self._item_errors and not self._warnings and set(self._done) <= seen:
             raise NotModified(UPDATES)
+
+    def _claimed(self, cve: str, url: str, v: dict, backlog: bool, read_before: bool) -> str | None:
+        """Revizyon notu sömürüyü anmıyorsa beyanın tarihi. Belgeyi daha önce okuduysak yeni beyan iki okuma arasında
+        eklenmiştir: None, yani bugün. Okumadıysak ne zaman eklendiği bilinmez, en geç son revizyondadır; birikmiş eski
+        belgede ilk kurulumdaki gibi yayın tarihi alınır."""
+        if backlog:
+            return published_date(v)
+        return self.claim_date(cve, url, published_date(v)) or (None if read_before else latest_revision(v))
 
     def after_sync(self, conn, records):
         for r in records:

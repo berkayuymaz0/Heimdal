@@ -84,7 +84,9 @@ Arayüzden girilen değer aynı adlı ortam değişkeninin önüne geçer.
   dışarıdan bir uptime servisiyle de izlenebilir.
 - Tarama turu hata verirse motor durmaz; art arda hatalarda bekleme 5 → 10 → 20 → 30 dakikaya uzar.
   Bir tarama 90 dakikayı aşarsa süreç kapanır ve Railway yeniden başlatır (`restartPolicyType: ALWAYS`).
-- Bir kaynağın turu yazma sırasında hata verirse o turda yazdıkları geri alınır ve kaynak "hata" durumuna geçer.
+- Bir kaynağın turu yazma sırasında hata verirse yazdıkları son kayıt noktasına (commit) kadar geri alınır ve kaynak "hata" durumuna
+  geçer. Çoğu kaynakta bu, turun tamamıdır; uzun işlerini parça parça kaydedenlerde (CIRCL, CVE Program, NVD, EPSS, CISA Vulnrichment,
+  PoC güven analizi) önceki parçalar kalır.
 - Tam liste kaynaklarında bir turda kayıtların %20'sinden (en az 50) fazlası kaybolursa silme atlanır ve kaynak
   "uyarı" durumuna geçer; yarım gelen bir dosya seviyeleri düşürüp sahte bildirim üretemez. EUVD ve VulnCheck
   sayfalaması eksik kalırsa tur hata sayılır.
@@ -94,7 +96,9 @@ Arayüzden girilen değer aynı adlı ortam değişkeninin önüne geçer.
   (ör. uzun kesinti veya yedekten geri yükleme sonrası) bildirilmez.
 - Seviye yükselmesi olayı yalnızca kanıt gerçekten yeni olduğunda üretilir: bir kaynağın ilk taraması, CVE Program'ın
   birikmiş kayıtlarının ilk okunuşu ve önceki sürümün okuduğu bültenlerin yükseltmeden sonraki ilk yeniden okunuşu
-  (turda kaynak başına en fazla 40 bülten) seviyeyi sessizce günceller. Her olay onu tetikleyen kaynağı saklar (`/api/events`).
+  (turda kaynak başına en fazla 40 bülten; Apple ve Android'de tek turda, kaynağın son başarılı turundan sonra yayımlananlar
+  hariç) seviyeyi sessizce günceller. Sessiz okunan eski beyan yükseltme gününü değil, bültenin yayın gününü
+  (CERT-FR'de revizyonunkini) alır. Gönderilmeden iptal edilen yükselme özet ve istatistiklerde sayılmaz. Her olay onu tetikleyen kaynağı saklar (`/api/events`).
 - Son 14 günde aynı veya daha yüksek bir seviyeye yükselişi bildirilmiş bir CVE'nin geri yükselmesi bildirilmez.
   Yükselişi bildirilmemiş (ilk tarama, eski tarihli kanıt) bir CVE'de yalnızca seviyeyi düşüren kaynağın kendi kaydını
   geri eklemesi susturulur; başka bir kaynağın yükseltmesi bildirilir. Yanlış seviyeyi kaldıran onarım düşüşleri
@@ -158,10 +162,13 @@ Her grafiğin altında tablo görünümü vardır.
     CERT-FR'de sonradan eklenen beyan, onu anan (yoksa en son) revizyonun tarihini alır.
   - CISA SSVC: kararın zaman damgası; CNA exploit beyanı: CNA kaydının güncellenme tarihi. Değer yükselirse
     (poc → active) yükselmenin tarihi.
-  - MSRC: revizyon notu sömürüden söz ediyorsa ("Exploitation Detected") o revizyon; yoksa açığın ilk yayını. Her turda
+  - MSRC: revizyon notu sömürüden söz ediyorsa ("Exploitation Detected") o revizyon. Yoksa ilk taramada ve hiç okunmamış eski
+    belgede açığın ilk yayını; daha önce okunan belgede sonradan beliren beyan Heimdal'ın gördüğü gün; güncel ama ilk kez
+    okunan belgede açığın son revizyonu. Her turda
     son 3 ayın belgeleri denetlenir, son 30 günde güncellenmiş diğer aylar sırayla okunur (turda toplam en fazla 6 belge;
     okunamayan belge sona kalır). Microsoft beyanı geri çekerse (`Exploited:No`, başka bir aylık belge de doğrulamıyorsa) MSRC kanıtı silinir ve seviye kalan kanıta göre düşer.
-  - Sürekli yeniden okunan bültenler (MSRC; Apple'ın son 45 günü, 25-80 bülten; Android'in son 6 ayı): ilk taramada bültenin yayın tarihi; sonraki turlarda
+  - Sürekli yeniden okunan bültenler (MSRC; Apple'ın son 45 günü, 25-80 bülten; Android'in son 6 ayı): ilk taramada
+    (Apple ve Android'de yükseltmeden sonraki ilk turda da) bültenin yayın tarihi; sonraki turlarda
     yeni beliren sömürü notu Heimdal'ın gördüğü gün (not iki okuma arasında eklenmiştir). Sayfanın "son güncelleme"
     tarihi kullanılmaz: Android Mart bülteni Aralık'ta güncellenmiş görünür ama sömürü notu Mart'tan beri oradadır.
   - Tarih vermeyen kaynaklar (Metasploit, Nuclei, GitHub PoC, Trickest): ilk taramadan sonra gelen kanıtın görüldüğü

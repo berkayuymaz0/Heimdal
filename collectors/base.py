@@ -2,6 +2,7 @@
 import logging
 import re
 from collections import Counter
+from datetime import date, timedelta
 
 from core import db, http
 from core.exploitability import recompute, refresh_speed
@@ -245,7 +246,7 @@ class Collector:
     def _add(self, conn, r: dict, first_run: bool) -> bool:
         return db.add_evidence(conn, r["cve"], self.name, r["kind"], r.get("url", ""), r.get("detail"),
                                r.get("confidence", self.confidence), source_date=r.get("source_date"),
-                               seen_is_date=not first_run)
+                               seen_is_date=not first_run and not r.get("silent"))      # eski beyan bugün yapılmadı
 
     def _store(self, conn, records, first_run) -> dict:
         """Toplanan kayıtları yazar ve seviyeleri hesaplar; commit'i çağıran yapar.
@@ -296,3 +297,44 @@ class Collector:
             http.save_validators(conn, self._pending)
         db.set_source_state(conn, self.name, status, count=len(records), message=f"{self.summary(new)}{note}")
         return {"source": self.name, "status": status, "records": len(records), "new": new, "events": events}
+
+
+class BulletinCollector(Collector):
+    """Son bültenlerini her tur yeniden okuyan kaynak (Apple, Android).
+
+    Yükseltmeden sonraki ilk başarılı tur eski bültenleri yeni kurallarla ve daha geniş pencereyle okur: orada bulunanlar
+    yeni gelişme değildir, sessizce ve bültenin yayın tarihiyle yazılır. Kaynağın önceki son başarılı turundan sonra
+    yayımlanan bülteni eski sürüm okumuş olamaz; o her zamanki gibi bildirilir. O tur okunamayan eski bültenler
+    okunana kadar 'unread:<url>' işaretiyle beklenir."""
+
+    FIRST_PASS = "first-pass:1"
+    snapshot = False
+
+    def run(self, conn):
+        keys = {r[0] for r in conn.execute("SELECT item_key FROM feed_items WHERE source = ?", (self.name,))}
+        row = conn.execute("SELECT substr(last_ok, 1, 10) FROM source_state WHERE source = ?", (self.name,)).fetchone()
+        self._first_pass = self.FIRST_PASS not in keys
+        self._waiting = {k.removeprefix("unread:") for k in keys if k.startswith("unread:")}
+        # Bir gün pay: bülten Pasifik saatiyle tarihlenir, last_ok UTC'dir. İlk kurulumda boş: hiçbir bülten "eski" değildir
+        self._since = str(date.fromisoformat(row[0]) - timedelta(days=1)) if row and row[0] else ""
+        self._unread: set[str] = set()
+        return super().run(conn)
+
+    def _is_old(self, url: str, released: str | None) -> bool:
+        return url in self._waiting or (self._first_pass and (released or "") < self._since)
+
+    def bulletin_failed(self, url: str, released: str | None, exc: Exception) -> None:
+        if not self.item_failed(url, exc) and self._is_old(url, released):
+            self._unread.add(url)
+
+    def exploited(self, cve: str, url: str, released: str | None, detail: str) -> dict:
+        """Bültendeki sömürü notunun kanıt kaydı."""
+        old = self._is_old(url, released)
+        return {"cve": cve, "kind": "active", "url": url, "detail": detail, "silent": old,
+                "source_date": released if old else self.claim_date(cve, url, released)}
+
+    def after_sync(self, conn, records) -> set[str]:
+        conn.execute("DELETE FROM feed_items WHERE source = ? AND item_key LIKE 'unread:%'", (self.name,))
+        conn.executemany("INSERT OR IGNORE INTO feed_items(source, item_key, seen_at) VALUES (?,?,?)",
+                         [(self.name, k, db.now()) for k in (self.FIRST_PASS, *(f"unread:{u}" for u in self._unread))])
+        return set()

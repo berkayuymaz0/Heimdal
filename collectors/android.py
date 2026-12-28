@@ -10,7 +10,7 @@ import re
 
 from core import db, http
 from core.textclass import _SENT, classify_per_cve, strip_html
-from .base import CVE_RE, Collector, norm_cve
+from .base import CVE_RE, BulletinCollector, norm_cve
 
 BASE = "https://source.android.com"
 INDEX = f"{BASE}/docs/security/bulletin/asb-overview"
@@ -51,11 +51,10 @@ def parse_bulletin(page_html: str) -> dict[str, str]:
     return out
 
 
-class AndroidCollector(Collector):
+class AndroidCollector(BulletinCollector):
     name = "android"
     label = "Android Güvenlik Bülteni"
     interval_minutes = 360
-    snapshot = False
 
     def collect(self):
         index = http.get(INDEX, timeout=60).content.decode("utf-8", "replace")
@@ -67,10 +66,9 @@ class AndroidCollector(Collector):
             try:
                 page = http.get(url, timeout=60).content.decode("utf-8", "replace")
             except Exception as e:
-                self.item_failed(url, e)
+                self.bulletin_failed(url, published_date("", url), e)
                 continue
             month = url.rsplit("/", 1)[-1][:7]
             published = published_date(page, url)
             for cve, snippet in parse_bulletin(page).items():
-                yield {"cve": cve, "kind": "active", "url": url, "detail": f"Android bülteni {month} — “{snippet}”",
-                       "source_date": self.claim_date(cve, url, published)}
+                yield self.exploited(cve, url, published, f"Android bülteni {month} — “{snippet}”")
