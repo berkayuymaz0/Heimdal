@@ -325,7 +325,10 @@ def send_text(text: str, token: str | None = None, chat_id: str | None = None,
         if r.ok and body.get("ok"):
             last_error = None
             return True, "gönderildi"
-        last_error = chat_hint(body.get("description") or f"HTTP {r.status_code}", chat_id)
+        why = chat_hint(body.get("description") or f"HTTP {r.status_code}", chat_id)
+        if why != last_error:        # herkese açık /api/health metni gizler; aynı hata her mesajda yinelenmez
+            log.warning("telegram: mesaj gönderilemedi: %s", why)
+        last_error = why
         return False, last_error
     except requests.RequestException as e:
         return False, type(e).__name__

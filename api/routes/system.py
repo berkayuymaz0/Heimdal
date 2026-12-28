@@ -1,4 +1,6 @@
-"""Sistem durumu: /api/sources, /api/scan (durum), /api/health. health_state Telegram durum mesajında da kullanılır."""
+"""Sistem durumu: /api/sources, /api/scan (durum), /api/health. health_state Telegram durum mesajında da kullanılır.
+Herkese açık modda ham hata metinleri yanıta girmez (error_text); ayrıntı sunucu günlüğündedir."""
+import logging
 import os
 from datetime import datetime, timezone
 
@@ -8,6 +10,9 @@ from fastapi.responses import JSONResponse
 from collectors import ALL
 from core import db, maintenance, telegram
 
+from . import error_text
+
+log = logging.getLogger("heimdal")
 router = APIRouter()
 
 
@@ -26,9 +31,12 @@ def stale_hours(st: dict | None, interval_minutes: int, now: datetime | None = N
 
 
 @router.get("/api/sources")
-def sources():
+def sources(request: Request):
     conn = db.connect()
     state = {r["source"]: dict(r) for r in conn.execute("SELECT * FROM source_state")}
+    for st in state.values():
+        if st["status"] == "error":      # diğer durumların mesajını Heimdal yazar, istisna metni değildir
+            st["message"] = error_text(st["message"], request.app.state.public)
     # "count" son turdaki kayıt sayısıdır (RSS/CIRCL için yalnızca yeni olanlar); toplam kanıt ayrıca verilir
     totals = {r[0]: r[1] for r in conn.execute("SELECT source, COUNT(*) FROM evidence GROUP BY source")}
     conn.close()
@@ -54,6 +62,9 @@ def scan_status(request: Request):
         # Yeniden başlatmadan sonra bellekte bilgi yok: veritabanındaki son başarılı çalıştırmayı göster
         s["last_finished"] = _last_ok_from_db()
         s["from_db"] = True
+    public = request.app.state.public
+    s["last_error"] = error_text(s["last_error"], public)
+    s["results"] = [r | {"error": error_text(r["error"], public)} if "error" in r else r for r in s["results"]]
     return s
 
 
@@ -67,16 +78,18 @@ def _last_backup_info() -> dict | None:
             "mb": round(st.st_size / 1e6, 1)}
 
 
-def health_state(scanner) -> dict:
-    """Sağlık durumu (/api/health ve Telegram durum mesajı ortak kullanır). problems: gerçek arıza; warnings: bayat kaynak."""
+def health_state(scanner, public: bool = False) -> dict:
+    """Sağlık durumu (/api/health ve Telegram durum mesajı ortak kullanır). problems: gerçek arıza; warnings: bayat kaynak.
+    public: yanıt herkese açık; ham hata metinleri gizlenir (Telegram mesajı sahibine gider, ayrıntılı kalır)."""
     problems = []
     try:
         last_ok = _last_ok_from_db()
     except Exception as e:
+        log.warning("sağlık: veritabanı okunamadı (%r)", e)
         return {"ok": False, "problems": [f"veritabanı: {type(e).__name__}"], "warnings": []}
     engine = os.environ.get("HEIMDAL_SCANNER", "1") != "0"
     if engine:
-        _, problems = scanner.health()
+        _, problems = scanner.health(detail=not public)
     st = scanner.status()
     # Bayat kaynaklar uyarıdır, sorun değil: Railway bu ucu deploy sağlık kontrolü olarak kullanıyor, 503 deploy'u düşürür
     warnings = []
@@ -93,7 +106,7 @@ def health_state(scanner) -> dict:
     except Exception:
         pass
     if telegram.configured() and telegram.last_error:
-        warnings.append(f"Telegram gönderilemiyor: {telegram.last_error}")
+        warnings.append(f"Telegram gönderilemiyor: {error_text(telegram.last_error, public)}")
     try:
         disk = maintenance.disk_status()
         if disk["low"]:
@@ -102,13 +115,13 @@ def health_state(scanner) -> dict:
         disk = None
     body = {"ok": not problems, "problems": problems, "warnings": warnings, "scanner": engine, "running": st["running"],
             "running_minutes": round(scanner.running_seconds() / 60, 1), "last_finished": st["last_finished"] or last_ok,
-            "consecutive_failures": st["consecutive_failures"], "last_error": st["last_error"],
-            "last_backup": _last_backup_info(), "backup_error": scanner.backup_error, "disk": disk}
+            "consecutive_failures": st["consecutive_failures"], "last_error": error_text(st["last_error"], public),
+            "last_backup": _last_backup_info(), "backup_error": error_text(scanner.backup_error, public), "disk": disk}
     return body
 
 
 @router.get("/api/health")
 def health(request: Request):
     """Sağlık: API ve veritabanı yanıt veriyor mu, tarama motoru çalışıyor mu. Sorun varsa 503."""
-    body = health_state(request.app.state.scanner)
+    body = health_state(request.app.state.scanner, request.app.state.public)
     return JSONResponse(body, 200 if body["ok"] else 503)

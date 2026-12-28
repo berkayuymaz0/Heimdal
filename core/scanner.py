@@ -60,15 +60,17 @@ class Scanner:
     def running_seconds(self) -> float:
         return time.time() - self.last_started if self.running and self.last_started else 0.0
 
-    def health(self) -> tuple[bool, list[str]]:
-        """(sağlıklı mı, sorunlar). Arka plan motoru kapalıysa (HEIMDAL_SCANNER=0) yalnızca API kontrol edilir."""
+    def health(self, detail: bool = True) -> tuple[bool, list[str]]:
+        """(sağlıklı mı, sorunlar). Arka plan motoru kapalıysa (HEIMDAL_SCANNER=0) yalnızca API kontrol edilir.
+        detail=False: herkese açık yanıt için, ham hata metni olmadan (metin günlüğe zaten yazıldı)."""
         problems = []
         if self.thread is not None and not self.thread.is_alive() and not self._stop.is_set():
             problems.append("tarama iş parçacığı durmuş")
         if self.running_seconds() > STALL_SECONDS:
             problems.append(f"tarama {int(self.running_seconds() // 60)} dakikadır sürüyor")
         if self.consecutive_failures >= 3:
-            problems.append(f"art arda {self.consecutive_failures} tarama başarısız: {self.last_error}")
+            problems.append(f"art arda {self.consecutive_failures} tarama başarısız"
+                            + (f": {self.last_error}" if detail else ""))
         return not problems, problems
 
     def _due(self, conn, c) -> bool:

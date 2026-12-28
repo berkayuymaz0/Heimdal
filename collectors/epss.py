@@ -2,9 +2,12 @@
 import csv
 import gzip
 import io
+import logging
 
 from core import db
 from .base import Collector, http_get
+
+log = logging.getLogger("heimdal")
 
 URL = "https://epss.empiricalsecurity.com/epss_scores-current.csv.gz"
 
@@ -20,6 +23,7 @@ class EpssCollector(Collector):
             lines = [l for l in raw.splitlines() if not l.startswith("#")]
             scores = {r["cve"]: (float(r["epss"]), float(r["percentile"])) for r in csv.DictReader(lines)}
         except Exception as e:
+            log.exception("%s başarısız", self.name)
             db.set_source_state(conn, self.name, "error", message=str(e)[:500])
             conn.commit()
             return {"source": self.name, "status": "error", "error": str(e)}

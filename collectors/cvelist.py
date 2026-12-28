@@ -246,6 +246,7 @@ class CveListCollector(Collector):
         try:
             delta = self._delta_cves(conn)
         except Exception as e:
+            log.exception("%s başarısız", self.name)
             db.set_source_state(conn, self.name, "error", message=str(e)[:500])
             conn.commit()
             return {"source": self.name, "status": "error", "error": str(e)}

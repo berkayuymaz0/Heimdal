@@ -1,4 +1,5 @@
 """Herkese açık sunucu için hız sınırı ve yanıt önbelleği (tek süreç, bellek içi)."""
+import ipaddress
 import threading
 import time
 from collections import OrderedDict, deque
@@ -21,6 +22,20 @@ def client_ip(request: Request, trust_proxy: bool) -> str:
         if xff:
             return xff[-1]
     return request.client.host if request.client else "?"
+
+
+def rate_key(ip: str) -> str:
+    """Hız sınırının saydığı birim: IPv4 adresin kendisi, IPv6 /64 öneki. Bir aboneye en az bir /64 verilir; adres
+    başına sayılsaydı her istekte adres değiştiren biri sınıra hiç takılmazdı."""
+    try:
+        addr = ipaddress.ip_address(ip)
+    except ValueError:
+        return ip
+    if addr.version == 4:
+        return ip
+    if addr.ipv4_mapped:
+        return str(addr.ipv4_mapped)
+    return f"{ipaddress.IPv6Address(int(addr) >> 64 << 64)}/64"
 
 
 class RateLimiter:
@@ -55,10 +70,14 @@ class RateLimiter:
 
 
 class ResponseCache:
-    """LRU + TTL. Anahtar tarama nesli içerdiği için tarama bitince eski yanıtlar kendiliğinden geçersizleşir."""
+    """LRU + TTL; adet ve toplam bayt sınırlı. Anahtar tarama nesli içerdiği için tarama bitince eski yanıtlar
+    kendiliğinden geçersizleşir; süresi dolanlar her yazmada atılır."""
 
-    def __init__(self, ttl: float = 60, max_items: int = 500):
+    def __init__(self, ttl: float = 60, max_items: int = 500, max_bytes: int = 32 * 1024 * 1024,
+                 max_item_bytes: int = 256 * 1024):
         self.ttl, self.max_items = ttl, max_items
+        self.max_bytes, self.max_item_bytes = max_bytes, max_item_bytes
+        self.size = 0                # saklanan yanıtların toplam baytı
         self._d: OrderedDict = OrderedDict()
         self._lock = threading.Lock()
 
@@ -69,7 +88,7 @@ class ResponseCache:
             if v is None:
                 return None
             if v[0] < now:
-                del self._d[key]
+                self._drop(key)
                 return None
             self._d.move_to_end(key)
             return v[1]
@@ -77,7 +96,16 @@ class ResponseCache:
     def put(self, key, body: bytes, now: float | None = None) -> None:
         now = time.monotonic() if now is None else now
         with self._lock:
+            for k in [k for k, (expires, _) in self._d.items() if expires < now]:
+                self._drop(k)
+            if key in self._d:
+                self._drop(key)
+            if len(body) > self.max_item_bytes:
+                return
             self._d[key] = (now + self.ttl, body)
-            self._d.move_to_end(key)
-            while len(self._d) > self.max_items:
-                self._d.popitem(last=False)
+            self.size += len(body)
+            while len(self._d) > self.max_items or self.size > self.max_bytes:
+                self._drop(next(iter(self._d)))
+
+    def _drop(self, key) -> None:
+        self.size -= len(self._d.pop(key)[1])

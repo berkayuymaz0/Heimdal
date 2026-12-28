@@ -59,7 +59,9 @@ Arayüzde **🔑 API anahtarları** bölümünden girilir: GitHub token, VulnChe
 Her anahtar **Test et** ile ilgili servise karşı denenebilir (kaydetmeden). Anahtarlar `data/heimdal.db` içinde
 saklanır (dosya izni 600), API'den yalnızca maskeli döner ve uç noktalar yalnızca localhost'tan kabul edilir: bağlantı loopback olmalı, `Host`
 başlığı `localhost`/`127.0.0.1`/`[::1]` olmalı ve tarayıcı `Origin` gönderdiyse o da yerel olmalı (DNS rebinding ve
-aynı makinedeki ters vekile karşı). Manuel tarama (`POST /api/scan`) da aynı kurala tabidir.
+aynı makinedeki ters vekile karşı). Ters vekil başlığı (`X-Real-IP`, `X-Forwarded-For`, `Forwarded`, `Via`) taşıyan istek de
+reddedilir. Hiç başlık eklemeyen bir vekil (varsayılan ayarlı nginx) ayırt edilemez: **ters vekil arkasında `HEIMDAL_PUBLIC=1`
+şarttır**; yönetim uçları o zaman hiç tanımlanmaz. Manuel tarama (`POST /api/scan`) da aynı kurala tabidir.
 Arayüzden girilen değer aynı adlı ortam değişkeninin önüne geçer.
 
 ### Ortam değişkenleri
@@ -111,12 +113,15 @@ Arayüzden girilen değer aynı adlı ortam değişkeninin önüne geçer.
 - **Yanıt boyutu sınırı**: Toplu listeler en fazla 64 MB, tek advisory veya sayfa en fazla 20 MB indirilir (açılmış veri).
   Aşan yanıt kesilir ve o kaynağın turu hata sayılır; böylece bozuk veya sonsuz bir yanıt Railway'de belleği dolduramaz.
 - **Güvenlik başlıkları**: Sayfalar `Content-Security-Policy` ile sunulur. Yalnızca kendi kaynaklarımıza izin verilir;
-  inline script'ler sunucunun açılışta hesapladığı sha256 hash'leriyle izinlidir; `frame-ancestors 'none'` ve
+  satır içi script'e izin yoktur (tüm JS ayrı dosyalardadır); `frame-ancestors 'none'` ve
   `object-src 'none'` uygulanır. Tüm yanıtlarda `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin` ve
   `X-Frame-Options: DENY` başlıkları bulunur.
 - **Hız sınırı ve önbellek**: IP başına dakikada 120 `/api` isteği (aşılırsa 429 + `Retry-After`; `/api/health` muaf).
-  Liste, sayaç, kaynak ve istatistik yanıtları 60 sn önbellekte tutulur; tarama bitince önbellek geçersizleşir.
+  IPv6'da adres değil /64 öneki sayılır. Liste, sayaç, kaynak ve istatistik yanıtları 60 sn önbellekte tutulur (en çok 500
+  yanıt ve 32 MB; 256 KB'ı aşan yanıt saklanmaz); tarama bitince önbellek geçersizleşir.
   Railway'de istemci adresi olarak kenar sunucunun yazdığı `X-Real-IP` kullanılır.
+- **Girdi sınırları**: `/api/vulns` yalnızca bilinen kaynak adlarını kabul eder; `q` ve `vendor` en çok 200 karakter, `offset` en
+  çok 1.000.000 olabilir. Geçersiz değer 422 döner.
 
 ## Yedekleme ve geri yükleme
 
@@ -301,7 +306,7 @@ Bir taramada 3'ten fazla olay varsa tek özet bildirim gönderilir. Bir kaynağ�
 (bootstrap) bildirim üretmez.
 
 Web Push yalnızca **HTTPS veya localhost** üzerinde çalışır. Sunucuyu ağda paylaşacaksanız önüne
-TLS sonlandıran bir ters vekil (Caddy, nginx) koyun. VAPID anahtarı `data/vapid_private.pem`
+TLS sonlandıran bir ters vekil (Caddy, nginx) koyun ve `HEIMDAL_PUBLIC=1` ile çalıştırın. VAPID anahtarı `data/vapid_private.pem`
 dosyasındadır; silinirse mevcut abonelikler geçersizleşir. Abonelik yalnızca tarayıcıların push servislerine
 (FCM, Mozilla, Apple, Windows) kabul edilir; başka adres sunucuyu keyfi hostlara istek atan bir araca çevirirdi.
 Aynı nedenle gönderimde yönlendirme izlenmez (başarısız sayılır); anahtarları bozuk abonelik kaydedilmez.
@@ -380,10 +385,10 @@ Railway'de (`RAILWAY_ENVIRONMENT` tanımlıyken) veya `HEIMDAL_PUBLIC=1` ile ça
 
 - API anahtarı yönetimi uç noktaları (`/api/settings…`) hiç tanımlanmaz, arayüzde 🔑 butonu görünmez. Anahtarlar ortam değişkeniyle verilir.
 - Elle tarama (`POST /api/scan`) ve "⟳ Şimdi tara" butonu kapalıdır. Otomatik tarama 5 dakikada bir sürer.
-- `/docs`, `/redoc` ve `/openapi.json` kapalıdır.
+- Ham hata metinleri yanıtlarda görünmez ("ayrıntı sunucu günlüğünde"); ayrıntı günlüğe yazılır, sağlık sorunları ayrıca Telegram durum mesajında ayrıntılıdır.
 - Push aboneliği sayısı sınırlıdır (`HEIMDAL_MAX_SUBSCRIPTIONS`, varsayılan 2000) ve test bildirimi abonelik başına dakikada birle sınırlanır.
 - İstek gövdesi `/api/` altında 16 KB ile sınırlıdır, aşınca 413 döner (yerelde de geçerli).
 
-Yerelde bu özellikler açık kalır; Railway'de açmak istersen `HEIMDAL_PUBLIC=0` ver (önerilmez).
+`/docs`, `/redoc` ve `/openapi.json` hiçbir modda yoktur. Yönetim özellikleri yerelde açık kalır; Railway'de açmak istersen `HEIMDAL_PUBLIC=0` ver (önerilmez).
 
 İlk açılışta veritabanı boştur; ilk tarama tüm kaynakları çekene kadar (birkaç dakika–saat) liste dolmaya devam eder ve bu ilk turda bildirim gönderilmez.

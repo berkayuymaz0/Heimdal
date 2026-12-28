@@ -9,7 +9,7 @@ from core.exploitability import CONFLICT_SQL, LEVEL_LABEL
 from core.provenance import cve_groups
 
 from .. import filters
-from . import iso_since
+from . import error_text, iso_since
 
 router = APIRouter()
 
@@ -29,7 +29,7 @@ def _pairs(s: str | None) -> dict[str, int]:
 
 
 @router.get("/api/vulns")
-def vulns(request: Request, limit: int = Query(50, ge=1, le=500), offset: int = Query(0, ge=0)):
+def vulns(request: Request, limit: int = Query(50, ge=1, le=500), offset: int = Query(0, ge=0, le=1_000_000)):
     """Filtreler için bkz. api/filters.py. Yanıtta seviye facet'leri ve uygulanan filtre özeti de döner."""
     try:
         f = filters.parse(dict(request.query_params))
@@ -83,11 +83,15 @@ def vulns(request: Request, limit: int = Query(50, ge=1, le=500), offset: int = 
 @router.get("/api/facets/vendors")
 def vendor_facets(q: str = "", limit: int = Query(20, ge=1, le=100)):
     """Vendor otomatik tamamlama: en çok exploitable (E1+) kaydı olan vendor'lar."""
+    try:
+        q = filters.text("q", q) or ""
+    except ValueError as e:
+        raise HTTPException(422, str(e))
     conn = db.connect()
     rows = conn.execute(
         f"SELECT vendor, COUNT(*) n FROM vulns WHERE vendor IS NOT NULL AND vendor != '' AND e_level >= 1 AND {db.NOT_REJECTED}"
         " AND lower(vendor) NOT IN ('n/a', 'unknown', 'na', '-')"   # CNA'ların yer tutucuları öneri değildir
-        " AND vendor LIKE ? GROUP BY lower(vendor) ORDER BY n DESC LIMIT ?", (f"%{q.strip()}%", limit)).fetchall()
+        r" AND vendor LIKE ? ESCAPE '\' GROUP BY lower(vendor) ORDER BY n DESC LIMIT ?", (filters.like(q), limit)).fetchall()
     conn.close()
     return [{"vendor": r["vendor"], "count": r["n"]} for r in rows]
 
@@ -125,7 +129,7 @@ def fixed_versions(affected: list[dict]) -> list[dict]:
 
 
 @router.get("/api/vulns/{cve_id}")
-def vuln_detail(cve_id: str):
+def vuln_detail(cve_id: str, request: Request):
     conn = db.connect()
     cve_id = cve_id.upper()
     v = conn.execute("SELECT * FROM vulns WHERE cve_id = ?", (cve_id,)).fetchone()
@@ -171,7 +175,8 @@ def vuln_detail(cve_id: str):
             e["unanalyzed"] = roots[e["url"]] not in analyzed
     d["affected"] = [dict(a) for a in aff]
     d["events"] = [dict(e) for e in events]
-    d["poc_repos"] = [dict(r) | {"reasons": json.loads(r["reasons"] or "[]")} for r in repos]
+    d["poc_repos"] = [dict(r) | {"reasons": json.loads(r["reasons"] or "[]"),
+                                 "error": error_text(r["error"], request.app.state.public)} for r in repos]
     d["sightings"] = {"counts": sightings, "recent_seen": [dict(r) | {"automated": bool(r["automated"])}
                                                            for r in recent_seen], "auto_7d": seen_auto_7d}
     d["context"] = [dict(c) for c in context]

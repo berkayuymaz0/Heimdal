@@ -9,6 +9,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
+from collectors import ALL
 from core.exploitability import CONFLICT_SQL
 from core.exposure import EXPOSURE_SQL
 
@@ -19,6 +20,15 @@ DATE_LABELS = {"change": "seviye değişimi", "published": "yayın", "kev": "KEV
 # Düşük güvenli kanıt üreten kaynaklar: seçilirlerse düşük güvenli kanıt da sayılır
 # (Rapid7 yalnızca kendi gözlemini yüksek güvenle verir; aktardığı haberler düşük güvenlidir)
 LOW_ONLY_SOURCES = {"thehackernews", "bleepingcomputer", "securityweek", "therecord", "helpnetsecurity", "rapid7"}
+# Kanıt tablosunda görülebilen ama kendi toplayıcısı olmayan kaynaklar: başka kaynağın yazdıkları (CISA SSVC, CNA beyanı,
+# Shadowserver) ve toplayıcısı kaldırılmış, eski kanıtı duranlar
+EXTRA_SOURCES = {"cisa_ssvc", "cna_exploits", "shadowserver", "therecord", "helpnetsecurity"}
+KNOWN_SOURCES = frozenset({c.name for c in ALL} | EXTRA_SOURCES)
+MAX_TEXT = 200   # arama ve vendor metni (karakter)
+# parse()'ın okuduğu parametrelerin tamamı; yanıt önbelleğinin anahtarı da bunlardan üretilir (api/app.py)
+PARAMS = frozenset({"levels", "min_level", "q", "vendor", "sources", "source", "date_field", "days", "kev", "ransomware",
+                    "trending", "exposure", "remote_noauth", "automatable", "poc", "include_missing", "kev_due", "fast",
+                    "conflict", "single_source", "zdi_0day", "distro_pending", "cwe_type", "sort"})
 
 # CWE kökenli zafiyet türleri (CVE kaydındaki ilk CWE'ye göre)
 CWE_TYPES = {
@@ -77,6 +87,26 @@ def _flag(s) -> bool:
     return str(s).lower() in ("1", "true", "yes", "on")
 
 
+def _int(name: str, value, lo: int, hi: int) -> int:
+    s = str(value).strip()
+    if not re.fullmatch(r"[0-9]{1,9}", s) or not lo <= int(s) <= hi:
+        raise ValueError(f"{name} {lo}-{hi} arası bir sayı olmalı")
+    return int(s)
+
+
+def text(name: str, value: str | None) -> str | None:
+    """Serbest metin parametresi: boşsa None, MAX_TEXT'i aşarsa ValueError."""
+    s = (value or "").strip()
+    if len(s) > MAX_TEXT:
+        raise ValueError(f"{name} en çok {MAX_TEXT} karakter olabilir")
+    return s or None
+
+
+def like(s: str) -> str:
+    """İçinde geçen metin için LIKE kalıbı; SQL tarafında ESCAPE '\\' ile kullanılır (% ve _ düz karakterdir)."""
+    return "%" + re.sub(r"([\\%_])", r"\\\1", s) + "%"
+
+
 @dataclass
 class Filters:
     levels: tuple[int, ...] = DEFAULT_LEVELS
@@ -115,22 +145,19 @@ def parse(params: dict) -> Filters:
             raise ValueError("levels yalnızca 0-3 arası sayılar olabilir")
         f.levels = tuple(lv)
     elif params.get("min_level") not in (None, ""):          # geriye uyumluluk
-        m = int(params["min_level"])
-        if m not in (0, 1, 2, 3):
-            raise ValueError("min_level 0-3 olmalı")
-        f.levels = tuple(range(3, m - 1, -1))
-    f.q = (params.get("q") or "").strip() or None
-    f.vendor = (params.get("vendor") or "").strip() or None
+        f.levels = tuple(range(3, _int("min_level", params["min_level"], 0, 3) - 1, -1))
+    f.q = text("q", params.get("q"))
+    f.vendor = text("vendor", params.get("vendor"))
     f.sources = tuple(dict.fromkeys(_csv(params.get("sources") or params.get("source"))))
+    unknown = next((s for s in f.sources if s not in KNOWN_SOURCES), None)
+    if unknown is not None:
+        raise ValueError(f"Bilinmeyen kaynak: {unknown[:40]}")
     df = params.get("date_field") or "change"
     if df not in DATE_FIELDS:
         raise ValueError(f"date_field şunlardan biri olmalı: {', '.join(DATE_FIELDS)}")
     f.date_field = df
     if params.get("days") not in (None, ""):
-        d = int(params["days"])
-        if not 1 <= d <= 3650:
-            raise ValueError("days 1-3650 arası olmalı")
-        f.days = d
+        f.days = _int("days", params["days"], 1, 3650)
     kev = params.get("kev")
     if kev in ("true", "1"):                                 # eski boolean biçim
         kev = "yes"
@@ -152,14 +179,10 @@ def parse(params: dict) -> Filters:
     f.include_missing = _flag(params.get("include_missing"))
     kd = (params.get("kev_due") or "").strip() or None
     if kd is not None and kd != "overdue":
-        if not kd.isdigit() or not 1 <= int(kd) <= 365:
-            raise ValueError("kev_due 1-365 arası gün sayısı veya 'overdue' olmalı")
+        kd = str(_int("kev_due 'overdue' veya", kd, 1, 365))
     f.kev_due = kd
     if params.get("fast") not in (None, ""):
-        fa = str(params["fast"])
-        if not fa.isdigit() or not 0 <= int(fa) <= 365:
-            raise ValueError("fast 0-365 arası gün sayısı olmalı")
-        f.fast = int(fa)
+        f.fast = _int("fast", params["fast"], 0, 365)
     f.conflict = _flag(params.get("conflict"))
     f.single_source = _flag(params.get("single_source"))
     f.zdi_0day = _flag(params.get("zdi_0day"))
@@ -197,9 +220,9 @@ def build(f: Filters, include_levels: bool = True, now: datetime | None = None) 
             where.append("v.cve_id = ?")
             args.append(f.q.upper())
         else:
-            where.append("(v.cve_id LIKE ? OR v.title LIKE ? OR v.vendor LIKE ? OR v.product LIKE ?"
-                         " OR v.description LIKE ?)")
-            args += [f"%{f.q}%"] * 5
+            cols = ("v.cve_id", "v.title", "v.vendor", "v.product", "v.description")
+            where.append("(" + " OR ".join(rf"{c} LIKE ? ESCAPE '\'" for c in cols) + ")")
+            args += [like(f.q)] * len(cols)
         applied.append({"key": "q", "label": f"Arama: {f.q}"})
     if f.vendor:
         where.append("v.vendor = ? COLLATE NOCASE")
@@ -209,8 +232,8 @@ def build(f: Filters, include_levels: bool = True, now: datetime | None = None) 
         ph = ",".join("?" * len(f.sources))
         low = [s for s in f.sources if s in LOW_ONLY_SOURCES]
         cond = "e.confidence = 'high'" + (f" OR e.source IN ({','.join('?' * len(low))})" if low else "")
-        where.append(f"EXISTS (SELECT 1 FROM evidence e WHERE e.cve_id = v.cve_id AND e.source IN ({ph})"
-                     f" AND ({cond}))")
+        # İlişkisiz alt sorgu bir kez çalışır (ix_evidence_source); EXISTS her zafiyet için ayrı arama yapardı
+        where.append(f"v.cve_id IN (SELECT e.cve_id FROM evidence e WHERE e.source IN ({ph}) AND ({cond}))")
         args += [*f.sources, *low]
         applied.append({"key": "sources", "label": "Kaynak: " + ", ".join(f.sources)})
     if f.days:

@@ -14,6 +14,8 @@ router = APIRouter()
 
 
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
+# Ters vekillerin eklediği başlıklar; bu makinedeki tarayıcı bunları göndermez
+PROXY_HEADERS = ("x-real-ip", "x-forwarded-for", "forwarded", "via")
 
 
 def _hostname(netloc: str) -> str:
@@ -30,6 +32,8 @@ def _require_local(request: Request) -> None:
     Bağlantının loopback olması yetmez: DNS rebinding ile localhost'a çözülen bir saldırgan sayfası da loopback'ten
     bağlanır ama Host başlığı kendi alan adıdır. Aynı makinedeki bir reverse proxy de dış istekleri loopback'ten getirir.
     Bu yüzden Host yerel bir ad olmalı ve tarayıcı Origin gönderdiyse o da yerel olmalı (siteler arası istek değil).
+    Host'u yerel adla değiştiren vekil (nginx varsayılanı) buna da takılmaz: vekil başlığı taşıyan istek reddedilir.
+    Hiç başlık eklemeyen vekil ayırt edilemez; bu yüzden vekil arkasında HEIMDAL_PUBLIC=1 şarttır (README).
     """
     msg = "Bu işlem yalnızca sunucunun çalıştığı makineden (http://localhost) yapılabilir"
     host = request.client.host if request.client else ""
@@ -38,6 +42,8 @@ def _require_local(request: Request) -> None:
     except ValueError:
         loopback = False
     if not loopback or _hostname(request.headers.get("host", "")) not in LOCAL_HOSTS:
+        raise HTTPException(403, msg)
+    if any(h in request.headers for h in PROXY_HEADERS):
         raise HTTPException(403, msg)
     origin = request.headers.get("origin")
     if origin and _hostname(urlsplit(origin).netloc) not in LOCAL_HOSTS:

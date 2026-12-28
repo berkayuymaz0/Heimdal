@@ -119,6 +119,7 @@ class PocTrustCollector(Collector):
                     break
                 except Exception as e:
                     res, err = {"verdict": poctrust.BELIRSIZ, "score": None, "reasons": []}, str(e)[:300]
+                    log.warning("poc_trust: %s analiz edilemedi (%r)", root, e)
                 conn.execute(
                     "INSERT INTO poc_repos(url, cve_id, stars, forks, repo_created, owner_created, verdict, score,"
                     " reasons, analyzed_at, error) VALUES (?,?,?,?,?,?,?,?,?,?,?)"

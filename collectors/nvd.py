@@ -5,11 +5,14 @@ doldurulur (CNA'nın verdiği değer her zaman önceliklidir). Vendor/ürün NVD
 (ör. cpe:2.3:a:apache:http_server -> "apache" · "http server"); eski CVE kayıtlarının çoğunda CNA "n/a" yazar. İlk çalıştırmada tüm NVD (~225 sayfa) turlara bölünerek taranır: anahtarsız
 ~1 gün, anahtarla ~1 saat. Sonra yalnızca son değişen kayıtlar istenir. NVD_API_KEY isteğe bağlıdır.
 """
+import logging
 import time
 from datetime import datetime, timedelta, timezone
 
 from core import db, http, settings
 from .base import Collector
+
+log = logging.getLogger("heimdal")
 
 API = "https://services.nvd.nist.gov/rest/json/cves/2.0"
 PAGE = 2000
@@ -95,6 +98,7 @@ class NvdCollector(Collector):
             filled, note = self._run(conn)
         except Exception as e:
             conn.rollback()
+            log.exception("%s başarısız", self.name)
             db.set_source_state(conn, self.name, "error", message=str(e)[:500])
             conn.commit()
             return {"source": self.name, "status": "error", "error": str(e)}

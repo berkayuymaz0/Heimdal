@@ -53,6 +53,7 @@ CREATE TABLE IF NOT EXISTS evidence (
     PRIMARY KEY (cve_id, source, url)
 );
 CREATE INDEX IF NOT EXISTS ix_evidence_cve ON evidence(cve_id);
+CREATE INDEX IF NOT EXISTS ix_evidence_source ON evidence(source, confidence, cve_id);
 
 CREATE TABLE IF NOT EXISTS affected (
     cve_id TEXT NOT NULL,

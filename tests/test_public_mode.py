@@ -55,5 +55,112 @@ def test_local_mode_keeps_admin(monkeypatch, tmp_path):
     m = _load(monkeypatch, tmp_path, HEIMDAL_PUBLIC="0")
     c = TestClient(m.app)
     assert c.get("/api/config").json()["settings"] is True
-    assert c.get("/openapi.json").status_code == 200
+    for path in ("/docs", "/redoc", "/openapi.json"):
+        assert c.get(path).status_code == 404
     assert c.get("/api/settings").status_code in (200, 403)
+
+
+def _local_client(m):
+    return TestClient(m.app, base_url="http://localhost", client=("127.0.0.1", 5555))
+
+
+@pytest.mark.parametrize("header", ["X-Real-IP", "X-Forwarded-For", "Forwarded", "Via"])
+def test_settings_refuse_proxied_requests(monkeypatch, tmp_path, header):
+    """Host'u localhost'a çeviren (varsayılan nginx) ters vekilin eklediği başlık, isteğin dışarıdan geldiğini gösterir."""
+    c = _local_client(_load(monkeypatch, tmp_path, HEIMDAL_PUBLIC="0"))
+    assert c.get("/api/settings").status_code == 200
+    assert c.get("/api/settings", headers={header: "127.0.0.1"}).status_code == 403
+    assert c.post("/api/scan", headers={header: "127.0.0.1"}).status_code == 403
+
+
+@pytest.mark.parametrize("public", ["0", "1"])
+def test_list_limits(monkeypatch, tmp_path, public):
+    c = TestClient(_load(monkeypatch, tmp_path, HEIMDAL_PUBLIC=public).app)
+    assert c.get("/api/vulns?offset=99999999999999999999").status_code == 422
+    assert c.get("/api/vulns?offset=1000001").status_code == 422
+    assert c.get("/api/vulns?offset=1000000").status_code == 200
+    for path in ("/api/vulns", "/api/facets/vendors"):
+        r = c.get(path, params={"q": "a" * 50001})
+        assert r.status_code == 422 and "200 karakter" in r.json()["detail"], path
+    r = c.get("/api/vulns", params={"sources": ",".join(f"x{i}" for i in range(400))})
+    assert r.status_code == 422 and "kaynak" in r.json()["detail"]
+
+
+def test_vendor_facet_escapes_wildcards(monkeypatch, tmp_path):
+    m = _load(monkeypatch, tmp_path, HEIMDAL_PUBLIC="1")
+    from core import db
+    conn = db.connect()
+    for cve, vendor in (("CVE-2026-0001", "a_b"), ("CVE-2026-0002", "axb")):
+        db.ensure_vuln(conn, cve)
+        conn.execute("UPDATE vulns SET vendor = ?, e_level = 1 WHERE cve_id = ?", (vendor, cve))
+    conn.commit()
+    conn.close()
+    assert [v["vendor"] for v in TestClient(m.app).get("/api/facets/vendors?q=a_b").json()] == ["a_b"]
+
+
+def test_cache_key_uses_only_known_params(monkeypatch, tmp_path):
+    m = _load(monkeypatch, tmp_path, HEIMDAL_PUBLIC="1")
+    c = TestClient(m.app)
+    hit = lambda url: c.get(url).headers["X-Cache"]
+    assert hit("/api/vulns?limit=5&levels=3") == "MISS"
+    assert hit("/api/vulns?levels=3&limit=5") == "HIT"                       # sıra önemsiz
+    assert hit("/api/vulns?levels=3&limit=5&cb=123") == "HIT"                # bilinmeyen parametre delmez
+    assert hit("/api/vulns?levels=3&limit=6") == "MISS"
+    assert hit("/api/vulns?levels=2&limit=5") == "MISS"
+    assert hit("/api/stats?x=1") == "MISS" and hit("/api/stats?x=2") == "HIT"
+    # Yinelenen parametrede uç nokta da anahtar da sonuncuyu kullanır
+    assert c.get("/api/vulns?levels=3&levels=1").json()["levels"] == [1]
+    assert c.get("/api/vulns?levels=1&levels=3").json()["levels"] == [3]
+
+
+def test_cached_params_match_endpoints(monkeypatch, tmp_path):
+    """Önbelleğe alınan uca eklenen her parametre anahtara da girmeli; girmezse yanlış yanıt döner."""
+    from api.routes import stats, system, vulns
+    m = _load(monkeypatch, tmp_path, HEIMDAL_PUBLIC="1")
+    seen = {}
+    for module in (stats, system, vulns):
+        for r in module.router.routes:
+            if r.path in m.CACHED_PARAMS and "GET" in r.methods:
+                seen[r.path] = {p.alias for p in r.dependant.query_params}
+    assert seen.keys() == m.CACHED_PARAMS.keys()
+    for path, params in seen.items():
+        assert params <= set(m.CACHED_PARAMS[path]), path
+
+
+SECRET = "HTTPSConnectionPool(host='10.1.2.3'): /srv/heimdal/data"
+
+
+@pytest.mark.parametrize("public", [True, False])
+def test_error_text_only_for_owner(monkeypatch, tmp_path, public):
+    m = _load(monkeypatch, tmp_path, HEIMDAL_PUBLIC="1" if public else "0")
+    from core import db, telegram
+    conn = db.connect()
+    db.set_source_state(conn, "epss", "error", message=SECRET)
+    db.set_source_state(conn, "nvd", "warn", message="3 öğe okunamadı")
+    db.ensure_vuln(conn, "CVE-2026-0001")
+    conn.execute("INSERT INTO poc_repos(url, cve_id, verdict, reasons, error) VALUES"
+                 " ('https://github.com/a/b', 'CVE-2026-0001', 'belirsiz', '[]', ?)", (SECRET,))
+    conn.commit()
+    conn.close()
+    monkeypatch.setenv("HEIMDAL_SCANNER", "1")            # sağlık, motorun sorunlarını da göstersin (motor başlatılmaz)
+    m.scanner.consecutive_failures = 3
+    m.scanner.last_error = m.scanner.backup_error = SECRET
+    m.scanner.last_results = [{"source": "epss", "status": "error", "error": SECRET}, {"source": "nvd", "status": "ok"}]
+    monkeypatch.setattr(telegram, "configured", lambda: True)
+    monkeypatch.setattr(telegram, "last_error", SECRET)
+    c = TestClient(m.app)
+    health = c.get("/api/health")
+    assert health.status_code == 503 and "art arda 3 tarama başarısız" in health.json()["problems"][0]
+    hidden = "ayrıntı sunucu günlüğünde"
+    for path in ("/api/health", "/api/sources", "/api/scan", "/api/vulns/CVE-2026-0001"):
+        text = c.get(path).text
+        assert (SECRET not in text and hidden in text) if public else (SECRET in text and hidden not in text), path
+    states = {s["source"]: s.get("message") for s in c.get("/api/sources").json()}
+    assert states["nvd"] == "3 öğe okunamadı"             # kendi yazdığımız uyarı herkese açık kalır
+    assert m.scanner.last_results[0]["error"] == SECRET   # gizleme motorun durumunu değiştirmez
+    assert SECRET in str(m.health_state())                # sahibinin Telegram durum mesajı ayrıntılı kalır
+
+
+def test_no_error_no_placeholder(monkeypatch, tmp_path):
+    body = TestClient(_load(monkeypatch, tmp_path, HEIMDAL_PUBLIC="1").app).get("/api/health").json()
+    assert body["last_error"] is None and body["backup_error"] is None

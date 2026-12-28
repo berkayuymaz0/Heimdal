@@ -8,14 +8,16 @@ HEIMDAL_SCANNER=0 ile motor kapatılabilir (ör. ayrı `scheduler.py` çalışt�
 Herkese açık mod (HEIMDAL_PUBLIC=1; Railway'de varsayılan olarak açık):
   - API anahtarı yönetimi uç noktaları hiç tanımlanmaz (anahtarlar ortam değişkeniyle verilir),
   - elle tarama başlatma kapalıdır (otomatik tarama sürer),
-  - /docs, /redoc ve /openapi.json kapalıdır,
+  - ham hata metinleri yanıtlara yazılmaz (sunucu günlüğündedir),
   - push aboneliği sayısı sınırlanır, test bildirimi abonelik başına dakikada bire düşürülür.
 
+/docs, /redoc ve /openapi.json hiçbir modda yoktur (sayfaları kendi CSP'mizle çalışmaz).
 /api/ altındaki istek gövdeleri her iki modda da MAX_BODY ile sınırlıdır (aşınca 413).
 
 Bu modül yalnızca uygulamayı kurar (middleware, router'lar, statik dosyalar); uç noktalar api/routes/ altındadır.
 Uygulama durumu `app.state` üzerinden paylaşılır: `public` (herkese açık mod) ve `scanner` (tarama motoru).
 """
+import hashlib
 import logging
 import os
 from contextlib import asynccontextmanager
@@ -30,7 +32,8 @@ from collectors import ALL
 from core import heartbeat, telegram_bot
 from core.scanner import Scanner
 
-from .guard import RateLimiter, ResponseCache, client_ip
+from .guard import RateLimiter, ResponseCache, client_ip, rate_key
+from . import filters
 from .routes import admin, push, stats, system, vulns
 # Testlerin ve dış modüllerin kullandığı adlar (eski tek dosyalı yapıyla uyum)
 from .routes.admin import _require_local  # noqa: F401
@@ -67,10 +70,7 @@ def _public_mode() -> bool:
 
 PUBLIC = _public_mode()
 
-if PUBLIC:
-    app = FastAPI(title="Heimdal", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
-else:
-    app = FastAPI(title="Heimdal", lifespan=lifespan)
+app = FastAPI(title="Heimdal", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 app.state.public = PUBLIC
 app.state.scanner = scanner
 
@@ -78,22 +78,32 @@ app.state.scanner = scanner
 # ---------------- Hız sınırı ve önbellek ----------------
 limiter = RateLimiter(int(os.environ.get("HEIMDAL_RATE_LIMIT", "120")), window=60)
 cache = ResponseCache(ttl=60, max_items=500)
-CACHED_PATHS = {"/api/vulns", "/api/stats", "/api/stats/series", "/api/facets/vendors", "/api/sources"}
+# Önbelleğe alınan uçlar ve sonucu değiştiren parametreleri (/api/vulns/{cve} de alınır, parametresi yoktur)
+CACHED_PARAMS = {"/api/vulns": filters.PARAMS | {"limit", "offset"}, "/api/stats": set(), "/api/stats/series": {"days"},
+                 "/api/facets/vendors": {"q", "limit"}, "/api/sources": set()}
+
+
+def cache_key(request: Request) -> bytes:
+    """Yalnızca bilinen parametrelerden, sıralı: uydurma parametre veya sıra değişikliği önbelleği delemez.
+    Özeti saklanır; uzun bir parametre değeri bayt sınırının dışında bellek tutmasın."""
+    path, given = request.url.path, request.query_params
+    params = [(k, given[k]) for k in sorted(CACHED_PARAMS.get(path, ())) if k in given]
+    return hashlib.sha256(ascii((path, params, scanner.generation)).encode()).digest()
 
 
 @app.middleware("http")
 async def guard(request: Request, call_next):
     path = request.url.path
     if path.startswith("/api/") and path != "/api/health" and limiter.limit:
-        ok, remaining, retry = limiter.hit(client_ip(request, trust_proxy=PUBLIC))
+        ok, remaining, retry = limiter.hit(rate_key(client_ip(request, trust_proxy=PUBLIC)))
         if not ok:
             return JSONResponse({"detail": "Çok sık istek; birkaç saniye sonra tekrar deneyin"}, 429,
                                 headers={"Retry-After": str(retry), "X-RateLimit-Remaining": "0"})
     else:
         remaining = None
-    cacheable = request.method == "GET" and (path in CACHED_PATHS or path.startswith("/api/vulns/"))
-    key = (path, request.url.query, scanner.generation)
+    cacheable = request.method == "GET" and (path in CACHED_PARAMS or path.startswith("/api/vulns/"))
     if cacheable:
+        key = cache_key(request)
         hit = cache.get(key)
         if hit is not None:
             resp = Response(content=hit, media_type="application/json", headers={"X-Cache": "HIT"})
