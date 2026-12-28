@@ -20,7 +20,7 @@ from requests.adapters import HTTPAdapter
 from urllib3.util import parse_url
 
 from core import db, exposure, settings, telegram
-from core.exploitability import _CONTRADICTS, _SPEAKS_FOR, LEVEL_LABEL
+from core.exploitability import LEVEL_LABEL, conflict_statement
 
 log = logging.getLogger("heimdal")
 KEY_PATH = db.DATA_DIR / "vapid_private.pem"
@@ -222,6 +222,14 @@ def _trend_payloads(events: list) -> list[dict]:
     }]
 
 
+def _minimal_payload(events: list) -> list[dict]:
+    """Metni hazırlanamayan olaylar için tek bildirim: yalnızca seviye ve CVE."""
+    e = events[0]
+    more = f" (+{len(events) - 1} zafiyet)" if len(events) > 1 else ""
+    return [{"title": f"E{e['new_level']}: {e['cve_id']}{more}", "body": ", ".join(x["cve_id"] for x in events[1:6]),
+             "tag": e["cve_id"], "url": f"/?cve={e['cve_id']}", "timestamp": _epoch_ms(e["at"])}]
+
+
 EXTRA_LABELS = {"cisa_ssvc": "CISA SSVC (CVE kaydı)", "cna_exploits": "CNA exploit beyanı (CVE kaydı)",
                 "shadowserver": "Shadowserver honeypot"}
 
@@ -278,8 +286,12 @@ def _take_events(conn, now: datetime | None) -> tuple[list[dict], int]:
     # Geri çekilmiş CVE'ler bildirilmez (olayları yine "bildirildi" işaretlenir, kuyrukta kalmaz)
     fresh = [dict(e) for e in events if e["at"] >= cutoff and e["record_status"] != "rejected"]
     for e in fresh:
-        e["exposure"], e["exposure_reason"] = exposure.classify(e["cvss_vector"], e["ssvc_automatable"],
-                                                                bool(e["honeypot"]))
+        try:
+            e["exposure"], e["exposure_reason"] = exposure.classify(e["cvss_vector"], e["ssvc_automatable"],
+                                                                    bool(e["honeypot"]))
+        except Exception as x:      # bozuk veri yalnızca etiketi düşürür
+            log.warning("%s erişim etiketi hesaplanamadı (%s)", e["cve_id"], type(x).__name__)
+            e["exposure"] = e["exposure_reason"] = None
         if e["kind"] == "level":
             try:
                 e["why"] = reason(conn, e["cve_id"], e["new_level"], e["source"], e["at"])
@@ -288,12 +300,7 @@ def _take_events(conn, now: datetime | None) -> tuple[list[dict], int]:
                 e["why"] = e["why_parts"] = None
         elif e["kind"] == "conflict":
             # Yalnız Telegram'a gider; push aboneleri seviye/gündem olayı alır
-            # Önce çelişkiyi doğuran beyanlar, aralarında olayı tetikleyen kaynağınki
-            row = conn.execute("SELECT c.source, c.kind, c.value FROM context c JOIN vulns v USING (cve_id)"
-                               f" WHERE v.cve_id = ? AND c.kind IN ('denial', 'correction') AND {_SPEAKS_FOR}"
-                               f" ORDER BY {_CONTRADICTS} DESC, c.source = ? DESC, c.kind = 'correction' DESC,"
-                               " COALESCE(c.source_date, c.seen_at) DESC LIMIT 1",
-                               (e["cve_id"], e["source"] or "")).fetchone()
+            row = conflict_statement(conn, e["cve_id"], e["source"])
             e["denial"] = dict(row) | {"label": source_label(row["source"])} if row else None
             try:
                 e["why"] = reason(conn, e["cve_id"], 3)
@@ -344,7 +351,14 @@ def dispatch(conn, now: datetime | None = None) -> dict:
 def _push_events(conn, fresh: list[dict]) -> tuple[int, int]:
     """Taze olayları push abonelerine gönderir: (abone sayısı, gönderilen bildirim sayısı)."""
     subs = conn.execute("SELECT * FROM push_subscriptions").fetchall()
-    jobs = []
+    jobs, built = [], {}
+
+    def payloads(build, events: list) -> list[dict]:
+        """Aynı olayları alan abonelerin bildirimi bir kez hazırlanır (bozuk olay da günlüğe bir kez yazılır)."""
+        key = (build, *(e["id"] for e in events))
+        if key not in built:
+            built[key] = telegram.build_safely(build, _minimal_payload, events)
+        return built[key]
     if fresh and subs:
         _vapid()
         for s in subs:
@@ -358,7 +372,7 @@ def _push_events(conn, fresh: list[dict]) -> tuple[int, int]:
                 elif e["kind"] == "level" and e["new_level"] >= s["min_level"] and e["cve_id"] not in seen:
                     seen.add(e["cve_id"])
                     mine.append(e)
-            jobs += [(s, p) for p in _payloads(mine) + _trend_payloads(trending)]
+            jobs += [(s, p) for p in payloads(_payloads, mine) + payloads(_trend_payloads, trending)]
     sent = 0
     if jobs:
         # Paralel gönderim: yavaş bir push servisi tarama döngüsünü kilitlemesin

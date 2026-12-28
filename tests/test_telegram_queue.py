@@ -22,6 +22,7 @@ def q(tmp_path, monkeypatch):
     vals = {"TELEGRAM_BOT_TOKEN": TOKEN, "TELEGRAM_CHAT_ID": "-1001"}
     monkeypatch.setattr(settings, "get", lambda k: vals.get(k))
     monkeypatch.setattr(telegram, "last_error", None)
+    monkeypatch.setattr(telegram, "_setting_changed", threading.Event())
     return c
 
 
@@ -379,3 +380,217 @@ def test_conflict_message_skips_declaration_older_than_exploitation(q, monkeypat
     _context(q, "fortinet", "denial", "Eski beyan", "2026-01-01")
     _context(q, "certfr", "denial", "Yeni beyan", "2026-05-01")
     assert "Yeni beyan" in _conflict(q, monkeypatch, "fortinet")
+
+
+# ---------------- hazırlanamayan olay ----------------
+
+def _events(c, *cves, kind="level"):
+    for cve in cves:
+        db.add_evidence(c, cve, "cisa_kev", "active", "u")
+        c.execute("INSERT INTO events(cve_id, old_level, new_level, at, kind) VALUES (?,0,3,?,?)", (cve, db.now(), kind))
+    c.execute("INSERT INTO push_subscriptions(endpoint, p256dh, auth, min_level, notify_trending, created)"
+              " VALUES ('e','p','a',3,1,'x')")
+    c.commit()
+
+
+@pytest.fixture
+def out(monkeypatch):
+    """(giden Telegram metinleri, giden push gövdeleri)"""
+    texts, pushes = [], []
+    monkeypatch.setattr(telegram, "send_text", lambda t, **k: texts.append(t) or OK)
+    monkeypatch.setattr(notifier, "_vapid", lambda: None)
+    monkeypatch.setattr(notifier, "_push", lambda s, p: (pushes.append(p), (True, None))[1])
+    return texts, pushes
+
+
+BAD, GOOD1, GOOD2 = "CVE-2026-1001", "CVE-2026-1002", "CVE-2026-1003"
+
+
+def test_bad_event_does_not_stop_others(q, out, caplog):
+    texts, pushes = out
+    _queue(q, "bekleyen")
+    _events(q, BAD, GOOD1, GOOD2)
+    q.execute("UPDATE vulns SET cvss = 'bozuk', title = x'ff' WHERE cve_id = ?", (BAD,))    # metinleri hazırlanamaz
+    q.commit()
+    r = notifier.dispatch(q)
+    assert r["status"] == "ok" and r["telegram"] == 4 and waiting(q) == 0
+    for cve in (BAD, GOOD1, GOOD2):
+        assert sum(cve in t for t in texts) == 1
+    assert "E3" in next(t for t in texts if BAD in t) and BAD in caplog.text
+    assert {GOOD1, GOOD2} <= {p["tag"] for p in pushes}
+
+
+@pytest.mark.parametrize("kind", ["trend", "conflict"])
+def test_bad_trend_and_conflict_events(q, out, kind):
+    _events(q, BAD, GOOD1, kind=kind)
+    q.execute("UPDATE vulns SET vendor = x'05' WHERE cve_id = ?", (BAD,))
+    q.commit()
+    assert notifier.dispatch(q)["telegram"] == 2
+    assert all(any(cve in t for t in out[0]) for cve in (BAD, GOOD1))
+
+
+def test_bad_event_in_large_batch_keeps_summary(q, out):
+    good = [f"CVE-2026-2{i:03d}" for i in range(30)]
+    _events(q, BAD, *good)
+    q.execute("UPDATE vulns SET vendor = x'05' WHERE cve_id = ?", (BAD,))
+    q.commit()
+    assert notifier.dispatch(q)["telegram"] == 2            # 30 ayrı mesaj değil: özet + kısa mesaj
+    assert "30 zafiyet" in out[0][0] and BAD in out[0][1]
+
+
+def test_broken_summary_still_names_cves(monkeypatch, q, out):
+    """Özet kurucusu tümüyle bozulsa bile CVE'ler gider."""
+    real = telegram.messages
+    monkeypatch.setattr(telegram, "messages", lambda ev, base=None: real(ev, base) if len(ev) == 1 else 1 / 0)
+    _events(q, GOOD1, GOOD2)
+    notifier.dispatch(q)
+    assert all(cve in "".join(out[0]) for cve in (GOOD1, GOOD2))
+
+
+def test_exposure_failure_only_drops_tag(q, out, monkeypatch):
+    monkeypatch.setattr(notifier.exposure, "classify", lambda *a: 1 / 0)
+    _events(q, GOOD1)
+    assert notifier.dispatch(q)["telegram"] == 1 and "AKTİF SÖMÜRÜ" in out[0][0]
+
+
+def test_queue_write_error_propagates(q, out, monkeypatch):
+    _events(q, GOOD1)
+
+    def locked(conn, text, silent=False):
+        raise sqlite3.OperationalError("database is locked")
+    monkeypatch.setattr(telegram, "enqueue", locked)
+    with pytest.raises(sqlite3.OperationalError):
+        notifier.dispatch(q)
+    assert q.execute("SELECT notified FROM events").fetchone()[0] == 0
+
+
+# ---------------- ret, bekleme, kilit ----------------
+
+@pytest.mark.parametrize("why", ["Bad Request: need administrator rights in the channel chat", "Bad Request: CHAT_ADMIN_REQUIRED",
+                                 "Bad Request: group chat was deactivated", "Bad Request: bilinmeyen yeni hata"])
+def test_unknown_400_keeps_messages(q, monkeypatch, why):
+    _queue(q, "a", "b")
+    _reply(monkeypatch, 400, {"ok": False, "description": why})
+    telegram.flush(q)
+    assert waiting(q) == 2 and telegram.last_error == why
+
+
+def test_rejected_message_identified(q, monkeypatch, caplog):
+    _queue(q, f"🔴 <b>AKTİF SÖMÜRÜ</b> · E3\n<b>{CVE}</b>")
+    id_ = q.execute("SELECT id FROM telegram_outbox").fetchone()[0]
+    _reply(monkeypatch, 400, {"ok": False, "description": "Bad Request: message is too long"})
+    telegram.flush(q)
+    assert waiting(q) == 0 and "too long" in telegram.last_error
+    assert f"#{id_}" in caplog.text and "AKTİF SÖMÜRÜ" in caplog.text and CVE in caplog.text
+
+
+def test_expired_message_identified(q, monkeypatch, caplog):
+    _queue(q, f"başlık\n<b>{CVE}</b>")
+    _at(q)
+    monkeypatch.setattr(telegram, "send_text", lambda t, **k: pytest.fail("bayat mesaj gönderildi"))
+    telegram.flush(q, T0 + timedelta(hours=7))
+    assert waiting(q) == 0 and "başlık" in caplog.text and CVE in caplog.text
+
+
+def _ts(d):
+    return d.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def test_pause_survives_expiry_of_paused_rows(q, monkeypatch):
+    now, sent, limited = datetime.now(timezone.utc), [], [True]
+    _queue(q, "a")
+    q.execute("UPDATE telegram_outbox SET created = ?", (_ts(now - timedelta(hours=5, minutes=59)),))
+    q.commit()
+    monkeypatch.setattr(telegram, "send_text", lambda t, **k: SendResult(False, "429", 429, 3600) if limited[0]
+                        else sent.append(t) or OK)
+    telegram.flush(q, now)
+    _queue(q, "b", "c")
+    limited[0] = False
+    telegram.flush(q, now + timedelta(minutes=5))           # "a" bayatladı, Telegram'ın istediği süre dolmadı
+    assert sent == [] and waiting(q) == 2
+    telegram.flush(q, now + timedelta(minutes=61))          # yeni mesajlar beklemeyi uzatmadı
+    assert sent == ["b", "c"]
+
+
+def test_impossible_pause_does_not_block_forever(q, monkeypatch):
+    """Sunucu saati ileri gidip düzeldiyse kuyruktaki uzak tarih ne kendini bekletir ne yeni mesajlara geçer."""
+    _queue(q, "a")
+    q.execute("UPDATE telegram_outbox SET created = '2099-01-01T00:00:00Z', next_at = '2099-01-01T00:00:00Z'")
+    _queue(q, "b")
+    sent = []
+    monkeypatch.setattr(telegram, "send_text", lambda t, **k: sent.append(t) or OK)
+    telegram.flush(q)
+    assert sent == ["a", "b"]
+
+
+def test_message_committed_before_lock_release_is_sent(q, tmp_path, monkeypatch):
+    """Süren gönderim kuyruğu boş gördükten sonra, kilidi bırakmadan önce gelen mesaj sonraki turu beklemez."""
+    sent, res = [], []
+    monkeypatch.setattr(telegram, "send_text", lambda t, **k: sent.append(t) or OK)
+
+    class Lock:
+        def __init__(self):
+            self.real, self.first = threading.Lock(), True
+
+        def acquire(self, blocking=True):
+            return self.real.acquire(blocking=blocking)
+
+        def release(self):
+            if self.first:
+                self.first = False
+                c = db.connect(tmp_path / "q.db")
+                _queue(c, "b")
+                res.append(telegram.flush(c))
+                c.close()
+            self.real.release()
+    monkeypatch.setattr(telegram, "_flush_lock", Lock())
+    _queue(q, "a")
+    assert telegram.flush(q) == 2 and sent == ["a", "b"] and res == [0]
+
+
+# ---------------- ayar değişikliği ve açılış mesajı ----------------
+
+@pytest.mark.parametrize("method", ["put", "delete"])
+def test_saved_setting_lifts_pause(q, monkeypatch, method):
+    from api.routes import admin
+    monkeypatch.setattr(admin, "_require_local", lambda r: None)
+    monkeypatch.setattr(settings, "set_value", lambda k, v: None)
+    monkeypatch.setattr(settings, "delete", lambda k: None)
+    save = lambda key: admin.settings_set(key, None, "x") if method == "put" else admin.settings_delete(key, None)
+    _queue(q, "a", "b")
+    _reply(monkeypatch, 400, {"ok": False, "description": "Bad Request: chat not found"})
+    telegram.flush(q)
+    posted = _reply(monkeypatch, 200, {"ok": True})
+    save("NVD_API_KEY")                                     # ilgisiz ayar beklemeyi kaldırmaz
+    assert telegram.flush(q) == 0 and posted == [] and telegram.last_error
+    save("TELEGRAM_CHAT_ID")
+    assert telegram.last_error is None
+    assert telegram.flush(q) == 2 and waiting(q) == 0
+
+
+def test_setting_saved_during_send_retries_at_once(q, monkeypatch):
+    """Eski kimlikle süren gönderimin hatası, yeni kaydedilen ayarı bekletmez."""
+    _queue(q, "a")
+    n = []
+
+    def send(t, **k):
+        n.append(t)
+        if len(n) == 1:
+            telegram.settings_changed()
+            return SendResult(False, "Bad Request: chat not found", 400, None)
+        return OK
+    monkeypatch.setattr(telegram, "send_text", send)
+    assert telegram.flush(q) == 1 and telegram.last_error is None
+
+
+def test_failed_startup_message_logged(q, monkeypatch, caplog):
+    from core import heartbeat
+    stop = threading.Event()
+
+    def send(t, **k):
+        stop.set()
+        return SendResult(False, "Forbidden: bot was kicked" if "başlatıldı" in t else "diğer", 403, None)
+    monkeypatch.setattr(telegram, "send_text", send)
+    monkeypatch.setattr(heartbeat, "source_counts", dict)
+    heartbeat.loop(dict, stop, first_wait=0)
+    assert "bot was kicked" in caplog.text

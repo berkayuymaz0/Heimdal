@@ -56,6 +56,11 @@ def _spec(key: str) -> dict:
     return settings.SPECS[key]
 
 
+def _after_change(key: str) -> None:
+    if key in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"):
+        telegram.settings_changed()
+
+
 @router.get("/api/settings")
 def settings_list(request: Request):
     _require_local(request)
@@ -70,6 +75,7 @@ def settings_set(key: str, request: Request, value: str = Body(..., embed=True))
         settings.set_value(key, value)
     except ValueError as e:
         raise HTTPException(400, str(e))
+    _after_change(key)
     return next(s for s in settings.describe() if s["key"] == key)
 
 
@@ -78,6 +84,7 @@ def settings_delete(key: str, request: Request):
     _require_local(request)
     _spec(key)
     settings.delete(key)
+    _after_change(key)
     return next(s for s in settings.describe() if s["key"] == key)
 
 

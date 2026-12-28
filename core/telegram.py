@@ -30,14 +30,16 @@ SUMMARY_IDS = 20
 TIMEOUT = 15
 
 
-# Kuyruğun son gönderim hatası (Telegram'ın açıklaması); /api/health uyarısında görünür. Yalnızca flush yazar.
+# Kuyruğun son gönderim hatası (Telegram'ın açıklaması); /api/health uyarısında görünür. Yalnızca flush yazar,
+# Telegram ayarı değişince silinir.
 last_error: str | None = None
 OUTBOX_MAX_HOURS = 6             # bundan uzun süre gönderilemeyen mesaj bayattır, atılır
 MIGRATED = "Grup süper gruba taşındı; yeni kimlik"
-# Mesajdan değil sohbetten kaynaklanan 400 açıklamaları
-CHAT_ERRORS = ("chat not found", "chat_id", "not enough rights", "no rights", "_forbidden", "chat_restricted",
-               "peer_id_invalid", "topic_closed", "upgraded to a supergroup", MIGRATED.lower())
+# 400'ün mesajın kendisinden kaynaklandığını gösteren açıklamalar (biçim, uzunluk, boş metin, kodlama)
+MESSAGE_ERRORS = ("entit", "message is too long", "message_too_long", "text is empty", "message_empty",
+                  "must be non-empty", "utf-8")
 _flush_lock = threading.Lock()   # tarama ve bot iş parçacıkları aynı mesajı iki kez göndermesin
+_setting_changed = threading.Event()   # token/kimlik değişti: sonraki flush beklemeyi kaldırır
 _sent_undeleted: set[tuple[int, str]] = set()   # gönderildi ama kuyruktan silinemedi (veritabanı kilitli)
 
 
@@ -383,21 +385,74 @@ def queue_events(events: list, conn) -> int:
             seen_c.add(e["cve_id"])
             conflicts.append(e)
     base = site_url()
-    texts = messages(mine, base) + trend_messages(trending, base) + conflict_messages(conflicts, base)
-    for text in texts:
+    texts = []
+    for build, group in ((messages, mine), (trend_messages, trending), (conflict_messages, conflicts)):
+        texts += build_safely(lambda es: build(es, base), lambda es: _minimal(es, base), group)
+    for text in texts:      # kuyruğa yazma hatası yakalanmaz: olaylar da "bildirildi" sayılmamalı
         enqueue(conn, text)
     return len(texts)
 
 
-def enqueue(conn, text: str, silent: bool = False) -> None:
-    """Mesajı kuyruğa yazar; commit çağıranındır."""
-    ts = db.now()
-    conn.execute("INSERT INTO telegram_outbox(text, silent, created, next_at) VALUES (?,?,?,?)",
-                 (text, int(silent), ts, ts))
+def build_safely(build, minimal, events: list) -> list:
+    """build(olaylar) bildirimlerini döner. Verisi bozuk bir olay hata verirse yalnızca o olay minimal(olaylar) ile
+    kısa bildirilir; diğerleri etkilenmez. (Push bildirimleri de bunu kullanır.)"""
+    try:
+        return build(events)
+    except Exception:
+        good, bad = [], []
+    for e in events:
+        try:
+            build([e])
+            good.append(e)
+        except Exception as x:
+            log.warning("%s bildiriminin metni hazırlanamadı (%s), kısa hali gönderilecek", e["cve_id"], type(x).__name__)
+            bad.append(e)
+    try:
+        out = build(good)
+    except Exception as x:      # olaylar tek tek sağlam ama özetleri değil
+        log.warning("%d olayın özeti hazırlanamadı (%s), kısa hali gönderilecek", len(good), type(x).__name__)
+        out, bad = [], events
+    return out + (minimal(bad) if bad else [])
+
+
+MINIMAL_TEXT = {"level": "seviye yükseldi", "trend": "gündemde", "conflict": "çelişkili kanıt"}
+
+
+def _minimal(events: list, base: str | None) -> list[str]:
+    """Metni hazırlanamayan olaylar tek mesajda: yalnızca seviye, CVE ve bağlantı."""
+    lines = ["⚠️ <b>Ayrıntısı hazırlanamayan bildirim</b>"]
+    lines += [f"• {LEVEL_ICON.get(e['new_level'], '')} E{_esc(e['new_level'])} · {_cve_link(e['cve_id'], base)}"
+              f" · {MINIMAL_TEXT.get(e['kind'], '')}" for e in events[:SUMMARY_IDS]]
+    if len(events) > SUMMARY_IDS:
+        lines.append(f"… ve {len(events) - SUMMARY_IDS} zafiyet daha")
+    return ["\n".join(lines)]
 
 
 def _iso(d: datetime) -> str:
     return d.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _longest_pause(now: datetime) -> str:
+    """Bir beklemenin en geç bitebileceği an. Daha uzak bir next_at bekleme değildir (sunucu saati ileri gidip
+    düzelmiştir); yok sayılır, yoksa kuyruk hiç gönderilmezdi."""
+    return _iso(now + timedelta(hours=OUTBOX_MAX_HOURS))
+
+
+def enqueue(conn, text: str, silent: bool = False) -> None:
+    """Mesajı kuyruğa yazar; commit çağıranındır. Kuyruk bekliyorsa yeni mesaj da aynı ana kadar bekler (bekleme
+    uzamaz): bekleyen eski mesajlar bayatlayıp silinse bile Telegram'ın istediği süre korunur."""
+    now = datetime.now(timezone.utc)
+    conn.execute("INSERT INTO telegram_outbox(text, silent, created, next_at) VALUES (?,?,?,MAX(?, COALESCE("
+                 "(SELECT MAX(next_at) FROM telegram_outbox WHERE next_at <= ?), '')))",
+                 (text, int(silent), _iso(now), _iso(now), _longest_pause(now)))
+
+
+def settings_changed() -> None:
+    """Bot token'ı veya grup kimliği değişti: eski ayarın hatası ve beklemesi geçersizdir. Veritabanına burada
+    yazılmaz (tarama kilidi ayar kaydını bekletmesin); beklemeyi sonraki flush kaldırır."""
+    global last_error
+    last_error = None
+    _setting_changed.set()
 
 
 def _plain(text: str) -> str:
@@ -406,9 +461,24 @@ def _plain(text: str) -> str:
 
 
 def _rejects_message(r: SendResult) -> bool:
-    """400 bu mesajın kendisi yüzünden mi? Sohbet ayarındaki sorun (yanlış kimlik, izin yok) her mesajı aynı biçimde
-    reddeder; mesajlar silinmez, ayar düzeltilene kadar bekler."""
-    return r.status == 400 and not any(x in r.reason.lower() for x in CHAT_ERRORS)
+    """400 bu mesajın kendisi yüzünden mi? Diğer 400'ler (yanlış kimlik, izin yok, kapatılmış grup, tanınmayan hata)
+    sohbetten kaynaklanabilir ve her mesajı aynı biçimde reddeder; mesajlar silinmez, bekler."""
+    return r.status == 400 and any(x in r.reason.lower() for x in MESSAGE_ERRORS)
+
+
+def _describe(id_: int, text: str) -> str:
+    """Günlükte kaybolan mesajı tanıtan özet: kuyruk numarası, ilk satır ve CVE'ler."""
+    plain = _plain(text)
+    cves = list(dict.fromkeys(re.findall(r"CVE-\d{4}-\d+", plain)))
+    return f"#{id_} {plain.split(chr(10), 1)[0][:100]} [{', '.join(cves[:SUMMARY_IDS])}]"
+
+
+def _next_due(conn, now: datetime):
+    """Kuyruktaki en eski mesaj; kuyruk boşsa veya bekliyorsa None. Bekleme bütün kuyruğa yazıldığından yalnızca
+    en eskisine bakılır."""
+    head = conn.execute("SELECT id, text, silent, attempts, created, next_at FROM telegram_outbox"
+                        " ORDER BY id LIMIT 1").fetchall()
+    return None if not head or _iso(now) < head[0][5] <= _longest_pause(now) else head[0]
 
 
 def flush(conn, now: datetime | None = None) -> int:
@@ -417,34 +487,43 @@ def flush(conn, now: datetime | None = None) -> int:
     Gönderim sırasında açık işlem yoktur ve her mesajın sonucu hemen commit edilir: süreç ölürse gönderilmiş mesajlar
     yinelenmez, kalanlar kaybolmaz (yalnızca gönderim ile commit arasında ölürse o tek mesaj ikinci kez gidebilir).
     Geçici hatada bütün kuyruk bekler (429'da Telegram'ın istediği kadar, diğerlerinde 1, 2, 4… dk); 6 saatten eskisi
-    atılır. Telegram'ın kalıcı olarak reddettiği mesaj silinir. Başka bir iş parçacığı gönderiyorsa 0 döner."""
-    if not configured() or not _flush_lock.acquire(blocking=False):
-        return 0
-    try:
-        return _send_queue(conn, now)
-    except BaseException:
-        conn.rollback()
-        raise
-    finally:
-        _flush_lock.release()
+    atılır. Telegram'ın biçimi yüzünden reddettiği mesaj silinir. Başka bir iş parçacığı gönderiyorsa 0 döner."""
+    sent = 0
+    while configured() and _flush_lock.acquire(blocking=False):
+        try:
+            sent += _send_queue(conn, now)
+        except BaseException:
+            conn.rollback()
+            raise
+        finally:
+            _flush_lock.release()
+        # Kuyruk boş görüldükten sonra, kilit bırakılmadan önce yazılan mesajın sahibi kilidi alamamıştır
+        if not _setting_changed.is_set() and not _next_due(conn, now or datetime.now(timezone.utc)):
+            break
+    return sent
 
 
 def _send_queue(conn, fixed_now: datetime | None) -> int:
     global last_error
     clock = lambda: fixed_now or datetime.now(timezone.utc)
     stale = _iso(clock() - timedelta(hours=OUTBOX_MAX_HOURS))
-    dropped = conn.execute("DELETE FROM telegram_outbox WHERE created < ?", (stale,)).rowcount
+    expired = conn.execute("SELECT id, created, text FROM telegram_outbox WHERE created < ?", (stale,)).fetchall()
+    conn.executemany("DELETE FROM telegram_outbox WHERE id = ?", [(r[0],) for r in expired])
+    if _setting_changed.is_set():
+        conn.execute("UPDATE telegram_outbox SET attempts = 0, next_at = ?", (_iso(clock()),))
     conn.commit()
-    if dropped:
-        log.warning("telegram: %d mesaj %d saattir gönderilemedi, atıldı", dropped, OUTBOX_MAX_HOURS)
+    _setting_changed.clear()
+    for id_, created, text in expired:
+        if (id_, created) in _sent_undeleted:
+            _sent_undeleted.discard((id_, created))
+        else:
+            log.warning("telegram: mesaj %d saattir gönderilemedi, atıldı: %s", OUTBOX_MAX_HOURS, _describe(id_, text))
     sent = 0
     while True:
-        # Yalnızca en eski mesaja bakılır: bekleme bütün kuyruğa yazıldığından, beklerken eklenenler de onu geçemez
-        head = conn.execute("SELECT id, text, silent, attempts, created, next_at FROM telegram_outbox"
-                            " ORDER BY id LIMIT 1").fetchall()
-        if not head or head[0][5] > _iso(clock()):
+        row = _next_due(conn, clock())
+        if not row:
             return sent
-        id_, text, silent, attempts, created, _ = head[0]
+        id_, text, silent, attempts, created, _ = row
         key = (id_, created)
         if key not in _sent_undeleted:
             res = send_text(text, silent=bool(silent))
@@ -455,7 +534,8 @@ def _send_queue(conn, fixed_now: datetime | None) -> int:
                 _sent_undeleted.add(key)
                 sent += 1
             elif _rejects_message(res):
-                log.warning("telegram: mesaj kalıcı olarak reddedildi, silindi: %s", res.reason)
+                last_error = res.reason
+                log.warning("telegram: mesaj kalıcı olarak reddedildi (%s), silindi: %s", res.reason, _describe(id_, text))
             else:
                 if res.status is None:
                     log.warning("telegram: gönderilemedi, yeniden denenecek: %s", res.reason)
@@ -464,8 +544,9 @@ def _send_queue(conn, fixed_now: datetime | None) -> int:
                         log.warning("telegram: mesaj gönderilemedi: %s", res.reason)
                     last_error = res.reason
                 wait = timedelta(seconds=res.retry_after) if res.retry_after else timedelta(minutes=min(2 ** attempts, 60))
+                wait = min(wait, timedelta(hours=OUTBOX_MAX_HOURS, seconds=-1))     # _longest_pause'u aşmasın
                 until = _iso(clock() + wait + timedelta(microseconds=999_999))     # saniyeye yukarı yuvarla
-                conn.execute("UPDATE telegram_outbox SET attempts = attempts + (id = ?), next_at = MAX(next_at, ?)",
+                conn.execute("UPDATE telegram_outbox SET attempts = attempts + (id = ?), next_at = ?",
                              (id_, until))
                 conn.commit()
                 return sent

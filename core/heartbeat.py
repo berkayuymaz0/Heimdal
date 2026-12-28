@@ -80,7 +80,9 @@ def loop(health_fn, stop: threading.Event, first_wait: float = 60) -> None:
             continue
         try:
             if not announced:
-                telegram.send_text("🔄 Heimdal başlatıldı (deploy veya yeniden başlatma)", silent=True)
+                res = telegram.send_text("🔄 Heimdal başlatıldı (deploy veya yeniden başlatma)", silent=True)
+                if not res.ok:
+                    log.warning("telegram başlatıldı mesajı gönderilemedi: %s", res.reason)
                 announced = True
             state = health_fn()
             text, silent, prev = compose(state, source_counts(), prev)

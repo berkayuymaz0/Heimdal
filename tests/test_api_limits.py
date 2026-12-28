@@ -218,7 +218,7 @@ def test_telegram_error_logged_once(tmp_path, monkeypatch, caplog):
     from types import SimpleNamespace
 
     from core import settings, telegram
-    reply = SimpleNamespace(status_code=403, ok=False, headers={"content-type": "application/json"},
+    reply = SimpleNamespace(status_code=400, ok=False, headers={"content-type": "application/json"},
                             json=lambda: {"ok": False, "description": "gizli ayrıntı"})
     monkeypatch.setattr(telegram.requests, "post", lambda *a, **kw: reply)
     monkeypatch.setattr(telegram, "last_error", None)
