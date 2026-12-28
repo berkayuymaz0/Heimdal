@@ -76,8 +76,18 @@ class VulnrichmentCollector(Collector):
 
     def run(self, conn):
         first_run = not db.source_has_run(conn, self.name)
-        seen = written = 0
-        todo: list[str] = []
+        seen = written = events = 0
+        pending: list[str] = []          # yazılmış ama seviyesi henüz hesaplanıp commit edilmemiş CVE'ler
+
+        def commit():
+            """Yazılanları seviyeleriyle birlikte kaydeder. İlk tarama geçmişi doldurur: bildirim yok. Sonrakilerde
+            kanıt tarihi SSVC kararının tarihidir; eski kararlar "geç bulundu" olayı olur, bildirim göndermez."""
+            nonlocal events
+            events += recompute(conn, pending, emit_events=not first_run, source=self.name)
+            refresh_speed(conn, pending)
+            conn.commit()
+            pending.clear()
+
         try:
             r = http.get(ARCHIVE, max_bytes=None, timeout=120)
             try:
@@ -87,31 +97,29 @@ class VulnrichmentCollector(Collector):
                                        (p["cve_id"],)).fetchone()
                     if not wanted(p, cur):
                         continue
+                    pending.append(p["cve_id"])     # yazmadan önce: yarıda hata olursa da seviyesi hesaplanır
                     store_parsed(conn, p)
                     # Resmi kayıtla doğrulansın: cvelist kuyruğu enriched_at'i boş olanları okur
                     conn.execute("UPDATE vulns SET enriched_at = NULL, record_status = 'ok' WHERE cve_id = ?",
                                  (p["cve_id"],))
-                    todo.append(p["cve_id"])
                     written += 1
                     if written % self.commit_every == 0:
-                        conn.commit()
+                        commit()
             finally:
                 r.close()
             if seen < MIN_RECORDS:
                 raise RuntimeError(f"arşivde yalnızca {seen} kayıt var, yarım inmiş olabilir")
         except Exception as e:
-            conn.commit()   # yazılanlar doğru kayıtlardır; yarım tur sonraki haftayı beklemeden tekrar edilir
             log.exception("%s başarısız", self.name)
+            try:
+                commit()    # yazılanlar doğru kayıtlardır; yarım tur sonraki haftayı beklemeden tekrar edilir
+            except Exception:
+                conn.rollback()
+                log.exception("%s kısmi kayıt başarısız", self.name)
             db.set_source_state(conn, self.name, "error", message=str(e)[:500])
             conn.commit()
             return {"source": self.name, "status": "error", "error": str(e)}
-        # İlk tarama geçmişi doldurur: bildirim yok. Sonrakilerde kanıt tarihi SSVC kararının tarihidir; eski kararlar
-        # "geç bulundu" olayı olur, seviye bildirimi göndermez.
-        events = 0
-        for i in range(0, len(todo), 5000):
-            events += recompute(conn, set(todo[i:i + 5000]), emit_events=not first_run, source=self.name)
-            conn.commit()
-        refresh_speed(conn, todo)
+        commit()
         msg = f"{seen} kayıt tarandı, {written} SSVC kararı eklendi/güncellendi"
         db.set_source_state(conn, self.name, "ok", count=written, message=msg)
         conn.commit()

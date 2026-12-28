@@ -204,6 +204,9 @@ Bu bölümdeki özellikler örnek VulnRadar projesinden uyarlandı. **Hiçbiri s
   vardır: komut/kod enjeksiyonu, deserialization, dosya yükleme, bellek bozulması, kimlik doğrulama atlatma, yetki yükseltme,
   SQLi, XSS, SSRF, dizin geçişi. Mevcut E1+ kayıtlar ilk açılışta bir kez CVE Program'dan yeniden okunur
   (cvelist kuyruğu, turda 1.500 kayıt; olay üretmez).
+- **Okunamayan güncelleme** (`cvelist`): deltaLog'da değiştiği bildirilen bir CVE kaydı okunamazsa (429, zaman aşımı,
+  bozuk kayıt) CVE yeniden deneme kuyruğunda tutulur ve sonraki turlarda okunur. Bir turda okunamayan kayıt 20'den ve
+  okunanların %10'undan fazlaysa kaynak "uyarı" durumuna geçer.
 - **CISA Vulnrichment arşivi** (`vulnrichment`, haftada bir): cvelist yalnızca deltaLog'da değişen ve başka kaynaktan
   bilinen CVE'lerin kaydını okur; CISA'nın SSVC `poc`/`active` dediği ama başka hiçbir kaynakta geçmeyen eski CVE'ler
   (Aralık 2026'da ~36 bin) böylece hiç girmiyordu. github.com/cisagov/vulnrichment arşivi (~120 MB tar.gz, ~10 sn)

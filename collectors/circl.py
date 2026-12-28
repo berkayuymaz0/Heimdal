@@ -124,7 +124,7 @@ class CirclCollector(Collector):
             since = (datetime.strptime(state["last_ok"], "%Y-%m-%dT%H:%M:%SZ") - timedelta(days=1)).strftime("%Y-%m-%d")
         else:
             since = None
-        new_count, touched, shadow = 0, set(), set()
+        new_count, events, shadow_count = 0, 0, 0
         try:
             for typ in TYPES:
                 if typ in self.force_full:
@@ -133,6 +133,7 @@ class CirclCollector(Collector):
                     date_from = since or ((now - timedelta(days=self.seen_bootstrap_days)).strftime("%Y-%m-%d")
                                           if typ == "seen" else None)
                 for page in self._pages(typ, date_from):
+                    touched, shadow = set(), set()
                     for s in page:
                         cve = (s.get("vulnerability") or "").strip().upper()
                         if not db.valid_cve(cve) or not s.get("uuid"):
@@ -152,29 +153,23 @@ class CirclCollector(Collector):
                         if ev and db.add_evidence(conn, cve, self.name, ev["kind"], ev["url"], ev["detail"],
                                                   ev["confidence"], source_date=norm_ts(s.get("creation_timestamp"))):
                             touched.add(cve)
-                    # Her sayfadan sonra kaydet: sonraki sayfa (120 sn'ye kadar) beklenirken yazma kilidi tutulmaz
+                    # Her sayfadan sonra, kanıtı seviyesiyle birlikte kaydet: süreç arada ölürse kanıt seviyesiz
+                    # kalmaz; sonraki sayfa (120 sn'ye kadar) beklenirken yazma kilidi tutulmaz
+                    touched |= self._sync_shadowserver(conn, shadow)
+                    events += recompute(conn, touched, emit_events=not first_run, source=self.name)
+                    refresh_speed(conn, touched | shadow)
+                    shadow_count += len(shadow)
                     conn.commit()
         except Exception as e:
-            conn.rollback()
+            conn.rollback()     # yalnızca yarım sayfa gider; önceki sayfalar seviyeleriyle kaydedildi
             log.exception("circl başarısız")
-            # Önceki türler zaten kaydedildi; bir sonraki turda bu kayıtlar INSERT OR IGNORE ile atlanacağı
-            # için etkiledikleri CVE'lerin seviyesi şimdi hesaplanmazsa hiç hesaplanmaz.
-            try:
-                touched |= self._sync_shadowserver(conn, shadow)
-                recompute(conn, touched, emit_events=not first_run, source=self.name)
-            except Exception:
-                conn.rollback()
-                log.exception("circl kısmi yeniden hesaplama başarısız")
             db.set_source_state(conn, self.name, "error", message=str(e)[:500])
             conn.commit()
             return {"source": self.name, "status": "error", "error": str(e)}
 
-        touched |= self._sync_shadowserver(conn, shadow)
-        events = recompute(conn, touched, emit_events=not first_run, source=self.name)
-        refresh_speed(conn, touched | shadow)
         trend_events = trend.compute(conn, emit_events=not first_run)
         pruned = prune_seen(conn, now)
-        msg = f"+{new_count} sighting, {len(shadow)} Shadowserver CVE güncellendi, {trend_events} gündem olayı"
+        msg = f"+{new_count} sighting, {shadow_count} Shadowserver CVE güncellendi, {trend_events} gündem olayı"
         db.set_source_state(conn, self.name, "ok", count=new_count, message=msg)
         conn.commit()
         log.info("circl: %s, %d seviye olayı, %d eski bahsetme silindi", msg, events, pruned)
@@ -193,6 +188,8 @@ class CirclCollector(Collector):
             if db.add_evidence(conn, cve, "shadowserver", "active", SHADOWSERVER_URL, detail, source_date=r["a"]):
                 touched.add(cve)
             else:
-                conn.execute("UPDATE evidence SET detail = ? WHERE cve_id = ? AND source = 'shadowserver'",
-                             (detail, cve))
+                # Sayfalar yeniden eskiye gelebilir: ilk gözlem tarihi sonraki sayfalarda geriye çekilir
+                first = db.norm_date(r["a"])
+                conn.execute("UPDATE evidence SET detail = ?, source_date = MIN(COALESCE(source_date, ?), ?)"
+                             " WHERE cve_id = ? AND source = 'shadowserver'", (detail, first, first, cve))
         return touched

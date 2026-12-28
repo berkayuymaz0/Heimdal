@@ -8,8 +8,10 @@
 """
 import json
 import logging
+import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+from itertools import batched
 
 from core import db
 from core.exploitability import recompute, refresh_speed
@@ -184,6 +186,28 @@ def _fetch(cve: str) -> tuple[str, dict | None, str | None]:
         return cve, None, "404" if status == 404 else str(e)
 
 
+def _write(conn, cve: str, rec: dict, fresh: bool) -> bool:
+    """Okunan kaydı yazar; reddedilmiş kayıtsa False. Hata verirse bu kayda ait yarım satır kalmaz."""
+    if not conn.in_transaction:
+        conn.execute("BEGIN")          # yoksa RELEASE kaydı tek başına, seviyesi hesaplanmadan commit ederdi
+    conn.execute("SAVEPOINT kayit")
+    try:
+        p = parse_record(rec)
+        if p is None:
+            # Reddedilmiş kayıt: tekrar denenmesin
+            db.update_vuln(conn, cve, {"enriched_at": db.now(), "title": "REJECTED"}, only_if_empty=True)
+            db.update_vuln(conn, cve, {"record_status": "rejected"})
+        else:
+            store_parsed(conn, p, fresh=fresh)
+            db.update_vuln(conn, cve, {"record_status": "ok"})
+    except Exception:
+        conn.execute("ROLLBACK TO kayit")
+        conn.execute("RELEASE kayit")
+        raise
+    conn.execute("RELEASE kayit")
+    return p is not None
+
+
 class CveListCollector(Collector):
     name = "cvelist"
     label = "CVE Program (cvelistV5)"
@@ -230,40 +254,53 @@ class CveListCollector(Collector):
             " OR (record_status = 'missing' AND enriched_at < ?)"
             " ORDER BY enriched_at IS NOT NULL, e_level DESC, kev_date DESC, cve_id DESC LIMIT ?",
             (recheck, self.enrich_limit))]
+        # Önceki turlarda okunamayan güncellemeler: imleç onları geçtiği için deltaLog'dan bir daha gelmezler
+        delta |= {r[0] for r in conn.execute("SELECT substr(item_key, 7) FROM feed_items WHERE source = 'cvelist'"
+                                             " AND item_key LIKE 'retry:%'")}
         todo = list(dict.fromkeys(list(delta) + backlog))
-        ok = failed = 0
+        ok = failed = events = 0
         with ThreadPoolExecutor(max_workers=16) as pool:
-            for i, (cve, rec, err) in enumerate(pool.map(_fetch, todo), 1):
-                if i % 500 == 0:
-                    conn.commit()  # uzun zenginleştirmede yazma kilidini tutma
-                if rec is None:
-                    if err == "404":
-                        # Kaydı yok: henüz yayınlanmamış (RESERVED) ya da hatalı ID. Yayınlanınca deltaLog'dan
-                        # tekrar gelir; ayrıca missing_recheck_days günde bir yeniden denenir.
-                        db.update_vuln(conn, cve, {"enriched_at": db.now(), "record_status": "missing"})
+            # Parça parça: ağ beklenirken yazma kilidi tutulmaz; her commit kanıtı seviyesiyle birlikte kaydeder
+            for part in batched(pool.map(_fetch, todo), 500):
+                for cve, rec, err in part:
+                    readable = True
+                    if rec is None:
+                        if err == "404":
+                            # Kaydı yok: henüz yayınlanmamış (RESERVED) ya da hatalı ID. Yayınlanınca deltaLog'dan
+                            # tekrar gelir; ayrıca missing_recheck_days günde bir yeniden denenir.
+                            db.update_vuln(conn, cve, {"enriched_at": db.now(), "record_status": "missing"})
+                        else:
+                            readable = False
                     else:
-                        failed += 1
-                    continue
-                p = parse_record(rec)
-                if p is None:
-                    # Reddedilmiş kayıt: tekrar denenmesin
-                    db.update_vuln(conn, cve, {"enriched_at": db.now(), "title": "REJECTED"}, only_if_empty=True)
-                    db.update_vuln(conn, cve, {"record_status": "rejected"})
-                    continue
-                store_parsed(conn, p, fresh=cve in delta and not first_run)
-                db.update_vuln(conn, cve, {"record_status": "ok"})
-                ok += 1
-        # Olay yalnızca CVE Program'da şimdi değişmiş (deltaLog) kayıtlar için: birikmiş listeden ilk kez okunan
-        # eski bir kayıttaki SSVC "poc" değeri yeni bir gelişme değildir (aylar önce eklenmiş olabilir).
-        events = recompute(conn, delta, emit_events=not first_run, source=self.name)
-        recompute(conn, set(todo) - delta, emit_events=False)
-        refresh_speed(conn, todo)      # SSVC/CNA kanıt tarihi ve CVE kaydı yayın tarihi değişmiş olabilir
+                        try:
+                            ok += _write(conn, cve, rec, fresh=cve in delta and not first_run)
+                        except sqlite3.OperationalError:
+                            raise          # veritabanı hatası kaydın suçu değil: tur başarısız sayılır
+                        except Exception as e:
+                            readable = False
+                            log.warning("cvelist: %s işlenemedi (%r)", cve, e)
+                    failed += not readable
+                    if readable:
+                        conn.execute("DELETE FROM feed_items WHERE source = 'cvelist' AND item_key = ?",
+                                     (f"retry:{cve}",))
+                    elif cve in delta:  # birikimden okunamayan kayıt zaten kuyrukta kalır
+                        conn.execute("INSERT OR IGNORE INTO feed_items(source, item_key, seen_at)"
+                                     " VALUES ('cvelist', ?, ?)", (f"retry:{cve}", db.now()))
+                cves = {cve for cve, _, _ in part}
+                # Olay yalnızca CVE Program'da şimdi değişmiş (deltaLog) kayıtlar için: birikmiş listeden ilk kez
+                # okunan eski bir kayıttaki SSVC "poc" değeri yeni bir gelişme değildir (aylar önce eklenmiş olabilir).
+                events += recompute(conn, cves & delta, emit_events=not first_run, source=self.name)
+                recompute(conn, cves - delta, emit_events=False)
+                refresh_speed(conn, cves)  # SSVC/CNA kanıt tarihi ve CVE kaydı yayın tarihi değişmiş olabilir
+                conn.commit()
+        # İmleç en son ilerler: kapsadığı her CVE o ana kadar ya kaydedilmiş ya da retry: kuyruğuna alınmıştır
         if getattr(self, "_delta_cursor", None):
             conn.execute("DELETE FROM feed_items WHERE source = 'cvelist' AND item_key LIKE 'delta:%'")
             conn.execute("INSERT INTO feed_items(source, item_key, seen_at) VALUES ('cvelist', ?, ?)",
                          (f"delta:{self._delta_cursor}", db.now()))
         msg = f"{len(delta)} delta, {ok} zenginleştirildi, {failed} hata"
-        db.set_source_state(conn, self.name, "ok", count=ok, message=msg)
+        status = "warn" if failed > 20 and failed > (len(todo) - failed) * 0.10 else "ok"
+        db.set_source_state(conn, self.name, status, count=ok, message=msg)
         conn.commit()
         log.info("cvelist: %s, %d olay", msg, events)
-        return {"source": self.name, "status": "ok", "records": ok, "failed": failed, "events": events}
+        return {"source": self.name, "status": status, "records": ok, "failed": failed, "events": events}
