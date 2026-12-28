@@ -1,9 +1,11 @@
 """Bülten toplayıcıları: sömürü beyanı yalnızca adı geçen CVE'ye yazılır (denetim bulguları B1, B4, B6, B9, B10)."""
+import time
 from unittest import mock
 
 import pytest
 
 from collectors import android, apple, feeds
+from collectors.base import classify_own
 from collectors.cvelist import parse_record, store_parsed
 from collectors.rapid7 import Rapid7Collector
 from core import db
@@ -240,6 +242,27 @@ OURS_ACTIVE = [
     "{b} was fixed in the May update, but the issue is being actively exploited in the wild.",
     "This vulnerability is a regression of {b} that is being exploited in the wild.",
     "This vulnerability is being actively exploited in the wild; {b} is not known to be exploited.",
+    "Fortinet has confirmed that this vulnerability and {b} are being exploited in the wild.",
+    "The Cisco PSIRT is aware that this vulnerability and {b} are being actively exploited in the wild.",
+    "Cisco has confirmed that this vulnerability, {b} and {c} have been exploited in the wild.",
+    "There is evidence that this vulnerability and {b} have been exploited in the wild.",
+    "This vulnerability was reported by Mandiant, and it and {b} have been exploited in the wild.",
+    "Active exploitation of {b} and this vulnerability has been observed.",
+    "Active exploitation of both {b} and this vulnerability has been observed.",
+    "Active exploitation of {b} combined with this vulnerability has been observed in the wild.",
+    "{b} was patched in October but a bypass is being exploited in the wild.",
+    "{b} was fixed in October, but a new variant is being exploited in the wild.",
+    "{b} was fixed in October and customers are now being exploited through this vulnerability in the wild.",
+    "{b}, together with this vulnerability, has been exploited in the wild.",
+    "{b}, along with this vulnerability, has been exploited in the wild.",
+    "{b}, as well as this vulnerability, has been exploited in the wild.",
+    "{b}, chained with this vulnerability, has been exploited in the wild.",
+    "{b} was incompletely patched and is still being exploited in the wild.",
+    "This vulnerability is a bypass of {b}, which was fixed in October and is being exploited in the wild.",
+    "The zero-day and {b} have been exploited in the wild.",
+    "It has been exploited in the wild after exploitation of {b}.",
+    "Cisco became aware of active exploitation in November 2026, similar to attacks against {b}.",
+    "Cisco is not aware of exploitation of {b}, but this vulnerability has been exploited in the wild.",
 ]
 OURS_NONE = [
     "This is similar to {b}, which was exploited in the wild.",
@@ -261,16 +284,37 @@ OURS_NONE = [
     "The previous flaw ({b}) was exploited in the wild.",
     "Note that {b} is on the KEV list and is being actively exploited in the wild.",
     "{b} has a public proof of concept.",
+    "{b} has not been exploited in the wild, but exploitation attempts have been observed.",
+    "No exploitation of {b} has been observed, but a PoC is available.",
+    "Fortinet has observed {b} being exploited in the wild.",
+    "There are reports of {b} being exploited in the wild.",
+    "{b} (FortiWeb) and {c} (FortiOS) have been exploited in the wild.",
+    "Neither {b} nor {c} has been exploited in the wild.",
+    "For {b}, active exploitation has been observed in the wild.",
+    "{b}: exploited in the wild",
+    "The vulnerability tracked as {b} has been exploited in the wild.",
 ]
 OURS_DENIED = [
     "Cisco is not aware of any malicious use of the vulnerability; {b} is a separate issue.",
     "This vulnerability has not been exploited, unlike {b}, which was exploited in the wild.",
     "{b} has been exploited, but exploitation of this vulnerability has not been observed.",
+    "There is no evidence that this vulnerability or {b} has been exploited in the wild.",
+    "Cisco is not aware that this vulnerability or {b} has been exploited in the wild.",
+    "Neither this vulnerability nor {b} has been exploited in the wild.",
+    "Exploitation of {b} or this vulnerability has not been observed.",
+    "No exploitation of {b} or this vulnerability has been observed in the wild.",
+    "Cisco is not aware of any malicious use of {b} or of this vulnerability.",
+    "There are no reports of exploitation in the wild; {b} was exploited in October.",
+    "Cisco is not aware of any malicious use, unlike the exploitation of {b}.",
+]
+OURS_POC = [
+    "A proof-of-concept exploit for {b} and this vulnerability is publicly available.",
+    "A PoC is publicly available, derived from the PoC for {b}.",
 ]
 
 
 @pytest.mark.parametrize("text,kind,denied", [(t, "active", False) for t in OURS_ACTIVE] + [(t, None, False) for t in OURS_NONE]
-                         + [(t, None, True) for t in OURS_DENIED])
+                         + [(t, None, True) for t in OURS_DENIED] + [(t, "poc", False) for t in OURS_POC])
 @pytest.mark.parametrize("path", ["cisco", "fortinet", "cna"])
 def test_foreign_cve_sentence_through_real_paths(monkeypatch, conn, path, text, kind, denied):
     own, text = "CVE-2026-0001", text.format(b="CVE-2025-0005", c="CVE-2025-0006")
@@ -287,6 +331,16 @@ def test_foreign_cve_sentence_through_real_paths(monkeypatch, conn, path, text, 
         c.run(conn)
     assert [tuple(r) for r in conn.execute("SELECT cve_id, kind FROM evidence")] == ([(own, kind)] if kind else [])
     assert [tuple(r) for r in conn.execute("SELECT cve_id, kind FROM context")] == ([(own, "denial")] if denied else [])
+
+
+@pytest.mark.parametrize("unit", ["CVE-2025-0005, ", "CVE-2025-0005 is known and was seen and ", "active exploitation of ",
+                                  "active exploitation of the thing CVE-2025-0005 patch "])
+def test_long_foreign_sentence_is_linear(unit):
+    """500 KB'lık tek cümle: süre metnin karesiyle artarsa burada dakikalar sürer (normalde ~1 sn)."""
+    text = ("CVE-2025-0005 " + unit * (500_000 // len(unit) + 1))[:500_000]
+    start = time.monotonic()
+    classify_own(text, {"CVE-2026-0001"})
+    assert time.monotonic() - start < 15
 
 
 def test_paloalto_foreign_cve_beyond_scanned_part(monkeypatch):
