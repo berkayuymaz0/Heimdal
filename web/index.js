@@ -347,7 +347,8 @@ function speedText(v) {
     if (Number.isNaN(d)) return `<b>${esc(day(at))}</b> (açıklama tarihi bilinmiyor)`;
     const after = d > 0 ? `açıklamadan ${d} gün sonra` : d === 0 ? "açıklamayla aynı gün" : "";
     if (exploited) return `<b>${after || `açıklamadan ${-d} gün önce (0-day)`}</b>`;
-    const beforeRecord = published && at < published && `CVE kaydından ${dayDiff(at, published)} gün önce`;
+    const early = published ? dayDiff(at, published) : 0;   // bozuk tarihte NaN: kayda göre süre yazılmaz
+    const beforeRecord = early > 0 && `CVE kaydından ${early} gün önce`;
     return `<b>${[after, beforeRecord].filter(Boolean).join(", ") || `açıklamadan ${-d} gün önce`}</b>`;
   };
   const part = (label, at, kind) => at ? `${label}: ${when(at, kind === "active")}` : has(kind) ? `${label}: tarihi bilinmiyor` : null;
@@ -372,7 +373,7 @@ function dateCell(v) {
   const [label, at, extra] = dateColumn(), value = at(v);
   const [date, time] = day(value).split(" ");
   const sub = [value && extra?.(v), time].filter(Boolean).join(" · ");
-  return `<td class="num c-date" data-label="${esc(label)}">${esc(date)}${sub ? `<div class="sub">${esc(sub)}</div>` : ""}</td>`;
+  return `<td role="cell" class="num c-date" data-label="${esc(label)}">${esc(date)}${sub ? `<div class="sub">${esc(sub)}</div>` : ""}</td>`;
 }
 // İnternetten sömürülebilirlik (core/exposure.py ile aynı tanım)
 const EXPO = {
@@ -410,21 +411,21 @@ function rowHtml(v) {
     v.zdi_0day && '<span class="badge" title="Zero Day Initiative bu zafiyeti üretici yamasından önce (0Day) açıkladı; üretici sonradan yamalamış olabilir">⏳ ZDI 0-day</span>',
   ].filter(Boolean).join("");
   const prod = productText(v);
-  return `<tr class="r${v.e_level}" data-cve="${esc(v.cve_id)}">
-    <td><span class="lvl l${v.e_level}" title="${esc(v.level_label)}">E${v.e_level}</span></td>
-    <td class="cve"><a class="cvelink" href="/?cve=${encodeURIComponent(v.cve_id)}">${esc(v.cve_id)}</a></td>
-    <td class="title"><div class="t" title="${esc(v.title || "")}">${v.record_status === "missing"
+  return `<tr role="row" class="r${v.e_level}" data-cve="${esc(v.cve_id)}">
+    <td role="cell"><span class="lvl l${v.e_level}" title="${esc(v.level_label)}">E${v.e_level}</span></td>
+    <td role="cell" class="cve"><a class="cvelink" href="/?cve=${encodeURIComponent(v.cve_id)}">${esc(v.cve_id)}</a></td>
+    <td role="cell" class="title"><div class="t" title="${esc(v.title || "")}">${v.record_status === "missing"
       ? '<span class="badge b-low" title="CVE Program\'da bu ID için kayıt yok: yayınlanmamış veya hatalı bir ID olabilir">👻 CVE kaydı yok</span>'
       : esc(v.title || "(metadata bekleniyor)")}</div>
       ${prod ? `<div class="sub" title="${esc(prod)}">${esc(prod)}</div>` : ""}</td>
-    <td class="ev"><div class="srcs">${ev}</div>${sig ? `<div class="sig">${sig}</div>` : ""}</td>
-    <td class="num">${pct(v.epss)}${v.epss != null ? `<div class="meter"><i class="${epc(v.epss)}" style="width:${Math.max(2, v.epss * 100)}%"></i></div>` : ""}</td>
-    <td class="num c-cvss"><span class="cvss ${sev(v.cvss)}">${esc(v.cvss ?? "–")}</span></td>
+    <td role="cell" class="ev"><div class="srcs">${ev}</div>${sig ? `<div class="sig">${sig}</div>` : ""}</td>
+    <td role="cell" class="num">${pct(v.epss)}${v.epss != null ? `<div class="meter"><i class="${epc(v.epss)}" style="width:${Math.max(2, v.epss * 100)}%"></i></div>` : ""}</td>
+    <td role="cell" class="num c-cvss"><span class="cvss ${sev(v.cvss)}">${esc(v.cvss ?? "–")}</span></td>
     ${dateCell(v)}
   </tr>`;
 }
 
-const emptyRow = html => `<tr><td colspan="7" class="empty">${html}</td></tr>`;
+const emptyRow = html => `<tr role="row"><td role="cell" colspan="7" class="empty">${html}</td></tr>`;
 const suggestText = names => "Şunu mu demek istediniz: "
   + names.map(n => `<button class="linkbtn" data-vendor="${esc(n)}">${esc(n)}</button>`).join(", ");
 function emptyText(d) {
@@ -689,8 +690,11 @@ const AFFECTED_SHOWN = 20;   // çekmecede açık gelen etkilenen ürün
 const cvssVersion = vector => /^CVSS:(\d\.\d)\//.exec(vector || "")?.[1] || (/^AV:.*\bAu:/.test(vector || "") ? "2.0" : "");
 // Öğenin (listeden kaldırılmış olsa da) bulunduğu satırın CVE'si
 const cveOf = node => node?.closest?.("tr[data-cve]")?.dataset.cve;
+// Satır listeden çıktıysa odak tabloda kalır; yoksa sayfanın başına düşerdi
 function focusRow(cve) {
-  if (cve) document.querySelector(`#rows tr[data-cve="${CSS.escape(cve)}"] a.cvelink`)?.focus({ preventScroll: true });
+  if (!cve) return;
+  const link = document.querySelector(`#rows tr[data-cve="${CSS.escape(cve)}"] a.cvelink`);
+  (link || document.getElementById("vulnTable")).focus({ preventScroll: true });
 }
 function markRow(cve) {
   document.querySelectorAll("#rows tr.sel").forEach(t => t.classList.remove("sel"));
@@ -1046,7 +1050,8 @@ function showScan(s, h) {
     const old = !last || (Date.now() - last > 3600e3 && last.toDateString() !== new Date().toDateString());
     el.className = old ? "old" : "";
     el.innerHTML = `<span>${last ? `Son tarama ${esc(old ? ago(s.last_finished) : time(s.last_finished))}` : "Henüz tarama yapılmadı"}${s.next_at ? ` · sonraki ${esc(time(s.next_at))}` : ""}</span>`;
-    el.title = (old && last ? `Son tarama: ${day(s.last_finished)} · ` : "") + `Otomatik tarama her ${Math.round(s.interval_seconds / 60)} dakikada bir`
+    // Dar ekranda etiket kısalır; tamamı ipucundadır
+    el.title = (last ? `Son tarama: ${day(s.last_finished)} · ` : "") + (s.next_at ? `sonraki ${time(s.next_at)} · ` : "") + `Otomatik tarama her ${Math.round(s.interval_seconds / 60)} dakikada bir`
       + (s.last_error ? ` · son hata: ${s.last_error}` : "");
   }
   if (warnings) el.title += (el.title ? "\n" : "") + "Uyarılar: " + warnings;

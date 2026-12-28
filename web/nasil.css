@@ -103,10 +103,11 @@ button:hover { border-color: var(--accent); background: var(--hover); }
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--bg); font-weight: 600; }
 .examples { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 10px; font-size: 13px; color: var(--muted); }
 .examples button { padding: 3px 10px; font-size: 12.5px; border-radius: 999px; background: var(--bg); }
-#verdict { margin-top: 18px; }
-.vhead { display: flex; align-items: center; gap: 12px; padding-bottom: 14px; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
+#verdict { margin-top: 18px; overflow-wrap: anywhere; }
+.vhead { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding-bottom: 14px; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
 .vhead .lvl { height: 30px; min-width: 44px; font-size: 14px; }
-.vhead h3 { margin: 0; font-family: ui-monospace, Menlo, monospace; font-size: 17px; }
+.vhead > div { flex: 1 1 170px; min-width: 0; }   /* uzun başlık satır kırar; dar ekranda bağlantı alta iner */
+.vhead h3 { white-space: nowrap; margin: 0; font-family: ui-monospace, Menlo, monospace; font-size: 17px; }
 .vhead a { margin-left: auto; font-size: 13px; }
 ol.steps { list-style: none; padding: 0; margin: 0; counter-reset: s; }
 ol.steps > li { position: relative; padding: 14px 0 14px 40px; border-bottom: 1px solid var(--line); counter-increment: s; }

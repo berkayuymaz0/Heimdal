@@ -41,8 +41,9 @@ header { position: sticky; top: 0; z-index: 30; display: flex; align-items: cent
 .brand svg { width: 30px; height: 30px; flex: none; }
 .brand h1 { margin: 0; font-size: 17px; line-height: 1.2; letter-spacing: .01em; }
 .brand > div { min-width: 0; }
+@media (min-width: 861px) { .brand { flex: none; } }   /* daralan etikettir; logo kutusu küçülürse adın üstüne biner */
 .brand p { margin: 0; color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.toolbar { margin-left: auto; display: flex; gap: 6px; align-items: center; }
+.toolbar { min-width: 0; margin-left: auto; display: flex; gap: 6px; align-items: center; }
 .toolbar button { height: 32px; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .navlink { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px; border: 1px solid transparent; border-radius: 8px; color: var(--muted); font-size: 13px; white-space: nowrap; }
 .navlink:hover { text-decoration: none; color: var(--text); background: var(--panel); border-color: var(--line); }
@@ -50,7 +51,8 @@ header { position: sticky; top: 0; z-index: 30; display: flex; align-items: cent
 .cnt { font-size: 11px; color: var(--muted); background: var(--bg); border: 1px solid var(--line); border-radius: 999px; padding: 0 6px; line-height: 16px; }
 .cnt.bad { color: var(--e3); border-color: color-mix(in srgb, var(--e3) 50%, var(--line)); }
 .cnt:empty { display: none; }
-#scanStatus { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); padding: 0 11px; height: 28px;
+.toolbar > :not(#scanStatus) { flex: none; }   /* yer daralınca yalnızca tarama etiketi kısalır */
+#scanStatus { min-width: 0; display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); padding: 0 11px; height: 28px;
   border: 1px solid var(--line); border-radius: 999px; max-width: 400px; margin-right: 4px; }
 #scanStatus span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #scanStatus::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); flex: none;
@@ -163,7 +165,7 @@ details.dd label { display: flex; gap: 9px; align-items: center; padding: 5px 6p
 details.dd label:hover { background: var(--hover); }
 details.dd .note { color: var(--muted); font-size: 12px; white-space: normal; padding: 0 6px 8px; margin-bottom: 6px; border-bottom: 1px solid var(--line); }
 details.dd select { height: 30px; }
-.activebar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 10px 0; min-height: 46px; }
+.activebar { overflow-wrap: anywhere; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 10px 0; min-height: 46px; }
 .activebar .summary { color: var(--muted); font-size: 13px; margin-right: 4px; }
 .activebar .summary b { color: var(--text); font-size: 14px; }
 .fchip { display: inline-flex; align-items: center; gap: 2px; font-size: 12px; padding: 1px 2px 1px 10px; border-radius: 999px;
@@ -187,7 +189,7 @@ tr.r3 { --c: var(--e3); } tr.r2 { --c: var(--e2); } tr.r1 { --c: var(--e1); } tr
 .cve { white-space: nowrap; font-size: 13px; }
 .c-date .sub { max-width: 135px; margin-left: auto; white-space: normal; }
 .title { max-width: 520px; }
-.title .t { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.title .t { overflow-wrap: anywhere; min-width: 170px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .title .sub { margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 480px; }
 .ev { max-width: 400px; }
 .ev .sig { margin-top: 3px; }
@@ -230,7 +232,7 @@ td.empty { text-align: center; padding: 56px 12px !important; color: var(--muted
 /* ---- detay çekmecesi ---- */
 #backdrop { position: fixed; inset: 0; z-index: 40; background: #000a; opacity: 0; pointer-events: none; transition: opacity .18s; }
 #backdrop.show { opacity: 1; pointer-events: auto; }
-#drawer { position: fixed; top: 0; right: 0; z-index: 50; width: min(680px, 100%); height: 100%; overflow-y: auto; background: var(--panel);
+#drawer { overflow-wrap: anywhere; position: fixed; top: 0; right: 0; z-index: 50; width: min(680px, 100%); height: 100%; overflow-y: auto; background: var(--panel);
   border-left: 1px solid var(--line); box-shadow: -16px 0 40px #0008; transform: translateX(100%); transition: transform .2s ease; }
 #drawer.open { transform: none; }
 .dhead { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 12px; padding: 14px 22px;
@@ -276,7 +278,6 @@ dt { color: var(--muted); } dd { margin: 0; overflow-wrap: anywhere; }
 @media (max-width: 1440px) { .brand p { display: none; } }
 @media (max-width: 1280px) {
   /* tek satır ürün adı ve uzun kelimeler tabloyu ekrandan taşırıyordu */
-  .title .t { overflow-wrap: anywhere; min-width: 170px; }
   .title .sub { white-space: normal; overflow-wrap: anywhere; }
 }
 @media (max-width: 1180px) {
@@ -292,6 +293,13 @@ dt { color: var(--muted); } dd { margin: 0; overflow-wrap: anywhere; }
   details.dd { position: static; }
   details.dd > div { left: auto; right: 0; max-width: min(100%, 420px); }
 }
+@media (min-width: 861px) and (max-width: 1100px) {   /* düğmeler sıkışır, kazanılan yer tarama etiketinindir */
+  header { gap: 10px; padding-left: 14px; padding-right: 14px; }
+  .toolbar { gap: 2px; }
+  .toolbar .sep { margin: 0; }
+  .toolbar .navlink, .toolbar button { padding: 0 6px; gap: 4px; font-size: 12.5px; }
+  #scanStatus { padding: 0 8px; }
+}
 @media (max-width: 860px) {
   header { flex-wrap: wrap; padding: 10px 14px; } #scanStatus { display: none; }
   main { padding: 14px; }
@@ -303,7 +311,9 @@ dt { color: var(--muted); } dd { margin: 0; overflow-wrap: anywhere; }
   .resultbar { flex-direction: column-reverse; gap: 0; }
   /* tablo -> kart: 1. satır seviye · CVE · EPSS, 2. satır başlık/ürün, 3. satır sinyal rozetleri, 4. satır sıralanan tarih.
      Kaynak rozetleri ayrıntıdadır */
-  #vulnTable thead { display: none; }
+  #vulnTable thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }   /* ekran okuyucu sütun adlarını okur */
+  #vulnTable th { position: static; }
+  .tablewrap { position: relative; }
   #vulnTable, #vulnTable tbody { display: block; }
   #vulnTable tbody tr { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 10px; align-items: center;
     padding: 10px 12px; border-bottom: 1px solid var(--line); box-shadow: inset 3px 0 0 var(--c, transparent); }

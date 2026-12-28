@@ -47,6 +47,11 @@ assert.strictEqual(speed({ first_poc_at: "2015-04-13" }), "ilk public exploit: 1
 assert.strictEqual(speed({ published: null, disclosed_at: "2015-05-01", first_poc_at: "2015-04-28" }), "ilk public exploit: açıklamadan 3 gün önce");
 assert.strictEqual(speed({ ...cve, evidence: [{ kind: "active", confidence: "high" }, { kind: "poc", confidence: "low" }] }), "ilk sömürü: tarihi bilinmiyor");
 assert.strictEqual(speedText(cve), "");
+// Bozuk yayın tarihi: hesaplanamayan süre yazılmaz
+for (const published of ["bozuk", "2015-99-99T00:00:00Z", "zzz"]) {
+  assert.strictEqual(speed({ published, disclosed_at: "2015-05-01", first_poc_at: "2015-04-28" }), "ilk public exploit: açıklamadan 3 gün önce", published);
+  assert.strictEqual(speed({ published, first_poc_at: "2015-04-28" }), "ilk public exploit: 28.04.2015 (açıklama tarihi bilinmiyor)", published);
+}
 
 // --- Satır ---
 assert.ok(!rowHtml({ ...row, vendor: "n/a", product: "n/a" }).includes("n/a"));
@@ -134,9 +139,9 @@ assert.ok(detail({ evidence: [{ source: "euvd", kind: "active", confidence: "hig
 
 // --- Satır tıklaması, odak, Esc ---
 const on = {}, opened = [], calls = [];
-let selection = "", active = null, menu = null;
-const doc = { getElementById: id => ({ addEventListener: (t, fn) => { on[id + ":" + t] = fn; }, classList: { contains: () => false } }),
-  querySelector: q => q.startsWith("details.dd") ? menu : q.endsWith("a.cvelink") ? { focus: () => calls.push(q) } : null, get activeElement() { return active; },
+let selection = "", active = null, menu = null, rowThere = true;
+const doc = { getElementById: id => ({ addEventListener: (t, fn) => { on[id + ":" + t] = fn; }, focus: o => calls.push([id, o]), classList: { contains: () => false } }),
+  querySelector: q => q.startsWith("details.dd") ? menu : q.endsWith("a.cvelink") && rowThere ? { focus: () => calls.push(q) } : null, get activeElement() { return active; },
   addEventListener: (t, fn) => { on["doc:" + t] = fn; } };
 const { focusRow, cveOf, setOpen } = new Function("document", "getSelection", "openDetail", "closeDetail", "CSS", "history", "location", "addEventListener", `
   let detailCve = null;
@@ -154,6 +159,10 @@ assert.ok(click(true)); assert.strictEqual(opened.length, 2, "CVE bağlantısı 
 focusRow(cveOf({ closest: () => tr }));
 assert.deepStrictEqual(calls.splice(0), ['#rows tr[data-cve="CVE-2026-1"] a.cvelink']);
 focusRow(cveOf(null)); focusRow(cveOf({}));
+assert.deepStrictEqual(calls, []);
+rowThere = false; focusRow("CVE-2026-1");
+assert.deepStrictEqual(calls.splice(0), [["vulnTable", { preventScroll: true }]], "satır listeden çıktıysa odak tabloda kalır, sayfa kaymaz");
+focusRow(undefined);
 assert.deepStrictEqual(calls, []);
 const press = key => on["doc:keydown"]({ key });
 menu = { open: true, contains: () => true, querySelector: () => ({ focus: () => calls.push("summary") }) };
@@ -204,6 +213,26 @@ const label = async last => { scans.push({ running: false, interval_seconds: 300
   const legend = page.match(/<details[^>]*id="legend"[\s\S]*?<\/details>/)[0];
   assert.ok(!/^<details[^>]*\sopen/.test(legend) && page.indexOf('id="legend"') < page.indexOf('id="vulnTable"'));
   assert.ok(legend.includes("düşük güvenli (haber, topluluk, şüpheli PoC)"));
+  // Satır kodunun çizebildiği her rozet açıklamada aynı renk ve aynı ilk sözcükle vardır
+  const badges = html => [...html.matchAll(/<span class="badge([^"]*)"[^>]*>([^<]+)/g)].map(m => `${m[1].trim()}|${m[2].trim().split(" ")[0]}`);
+  const rowCode = cut("function dueBadge(v)", "// Exploit hızı ilk") + cut("const EXPO =", "// \"Vendor · Ürün\"") + cut("function rowHtml(v)", "const emptyRow");
+  const drawn = badges(rowCode.replace("${EXPO[t].badge}", "🌐 internet")), fixed = drawn.filter(b => !b.includes("${"));
+  assert.deepStrictEqual(drawn.filter(b => b.includes("${")), ["b-${esc(kindOf(s))}|${esc(SRC[s]"]);   // kaynak rozeti: dört türü aşağıda
+  assert.strictEqual(drawn.length, (rowCode.match(/class="badge/g) || []).length, "çözümlenemeyen rozet var");
+  const explained = new Set(badges(legend));
+  for (const b of [...fixed, "b-active|KEV", "b-weaponized|MSF", "b-poc|EDB", "b-low|kesikli"]) assert.ok(explained.has(b), "açıklamada yok: " + b);
+  // Dar ekranda satırlar karta döner (display: grid): tablo anlamı açık rollerle korunur, başlıklar ekran okuyucudan gizlenmez
+  const tableHtml = page.match(/<table id="vulnTable"[\s\S]*?<\/table>/)[0];
+  assert.ok(/^<table id="vulnTable" role="table" tabindex="-1" aria-label="[^"]+"/.test(tableHtml));
+  for (const html of [tableHtml, rowHtml({ ...row, evidence: {} }), cut("const emptyRow", "const suggestText")])
+    for (const [tag, role] of [["thead", "rowgroup"], ["tbody", "rowgroup"], ["tr", "row"], ["th", "columnheader"], ["td", "cell"]])
+      for (const m of html.matchAll(new RegExp(`<${tag}\\b[^>]*>`, "g"))) assert.ok(m[0].includes(` role="${role}"`), m[0]);
+  assert.ok(!/#vulnTable thead \{[^}]*display: none/.test(css));
+  assert.ok(/#drawer \{[^}]*overflow-wrap: anywhere/.test(css));
+  for (const [file, rule] of [["nasil.css", /#verdict \{[^}]*overflow-wrap: anywhere/], ["istatistik.css", /#vendorsT td[^{]*\{[^}]*overflow-wrap: anywhere/]])
+    assert.ok(rule.test(fs.readFileSync(__dirname + "/../../web/" + file, "utf8")), file);
+  // Üst çubukta daralan yalnızca tarama etiketidir
+  assert.ok(/#scanStatus \{ min-width: 0;/.test(css) && /\.toolbar > :not\(#scanStatus\) \{ flex: none; \}/.test(css) && /\.brand \{ flex: none; \}/.test(css));
   assert.ok(page.includes("24 saatte en az 5 farklı kişi ve önceki 7 günün günlük ortalamasının en az 3 katı"));
   const luminance = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255).map(c => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
     .reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0);

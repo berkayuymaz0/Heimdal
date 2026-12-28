@@ -171,6 +171,8 @@
       <li><span class="badge b-net">🌐 internet</span> dışarıdan, giriş gerektirmeden ve kimse tıklamadan sömürülebilir; "hesap" yazıyorsa kullanıcı hesabı gerekir</li>
       <li><span class="badge b-ransom">Ransomware</span> ransomware kampanyalarında kullanıldığı biliniyor</li>
       <li><span class="badge b-warn">⚠ şüpheli PoC</span> zararlı olabilecek veya kaldırılmış PoC deposu var; <span class="badge b-ok">✓ güvenilir PoC</span> güven analizinden geçti</li>
+      <li><span class="badge b-warn">⏰ yama için N gün</span> CISA KEV yama son tarihine en çok 7 gün kaldı;
+        <span class="badge b-active">⏰ yama süresi doldu</span> süre son 30 gün içinde doldu</li>
       <li><span class="badge b-conflict">⚖ çelişkili</span> resmî bir kaynak sömürüyü sonradan reddetmiş veya raporları düzeltmiş</li>
       <li><span class="badge b-trend">🔥 Gündemde</span> bahseden kişi sayısında ani artış; <span class="badge b-trend">📣 sosyal</span> sosyal medyada en çok konuşulan 10 CVE'den biri;
         <span class="badge">💬 N</span> 24 saatte bahseden kişi</li>
@@ -182,12 +184,12 @@
   <section class="card">
     <div id="listWarn" role="status" hidden></div>
     <div class="tablewrap">
-    <table id="vulnTable">
-      <thead><tr>
-        <th>Seviye</th><th>CVE</th><th>Başlık / ürün</th><th>Kanıtlar</th>
-        <th class="num">EPSS</th><th class="num c-cvss">CVSS</th><th class="num" id="dateHead">Yayın</th>
+    <table id="vulnTable" role="table" tabindex="-1" aria-label="Zafiyet listesi">
+      <thead role="rowgroup"><tr role="row">
+        <th role="columnheader">Seviye</th><th role="columnheader">CVE</th><th role="columnheader">Başlık / ürün</th><th role="columnheader">Kanıtlar</th>
+        <th role="columnheader" class="num">EPSS</th><th role="columnheader" class="num c-cvss">CVSS</th><th role="columnheader" class="num" id="dateHead">Yayın</th>
       </tr></thead>
-      <tbody id="rows"><tr><td colspan="7" class="empty">Yükleniyor…</td></tr></tbody>
+      <tbody role="rowgroup" id="rows"><tr role="row"><td role="cell" colspan="7" class="empty">Yükleniyor…</td></tr></tbody>
     </table>
     </div>
     <div class="pager">
