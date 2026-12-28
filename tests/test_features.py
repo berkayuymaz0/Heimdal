@@ -198,7 +198,10 @@ def test_rate_limiter_memory_bound():
 
 
 def _req(headers, host="10.0.0.1"):
-    return SimpleNamespace(headers={k.lower(): v for k, v in headers.items()}, client=SimpleNamespace(host=host))
+    from starlette.datastructures import Headers
+    pairs = headers.items() if isinstance(headers, dict) else headers        # liste: aynı başlık birden çok satırda
+    raw = [(k.lower().encode("latin-1"), v.encode("latin-1")) for k, v in pairs]
+    return SimpleNamespace(headers=Headers(raw=raw), client=SimpleNamespace(host=host))
 
 
 def test_client_ip_precedence():
@@ -206,6 +209,36 @@ def test_client_ip_precedence():
     assert client_ip(_req({"X-Forwarded-For": "9.9.9.9, 2.2.2.2"}), True) == "2.2.2.2"
     assert client_ip(_req({}), True) == "10.0.0.1"
     assert client_ip(_req({"X-Real-IP": "1.1.1.1"}), False) == "10.0.0.1"   # yerelde başlıklar yok sayılır
+
+
+@pytest.mark.parametrize("header", ["X-Real-IP", "X-Forwarded-For"])
+@pytest.mark.parametrize("value,ip", [
+    ("1.2.3.4:5678", "1.2.3.4"), ("[2001:db8::1]:443", "2001:db8::1"), ("[2001:db8::1]", "2001:db8::1"),
+    ("2001:db8::1", "2001:db8::1"), ("  1.2.3.4  ", "1.2.3.4"),
+])
+def test_client_ip_drops_port_and_brackets(header, value, ip):
+    assert client_ip(_req({header: value}), True) == ip
+
+
+@pytest.mark.parametrize("header", ["X-Real-IP", "X-Forwarded-For"])
+@pytest.mark.parametrize("value", [
+    "uydurma", "unknown", "1.2.3.4:", "1.2.3.4:abc", "1.2.3.4:123456", "1.2.3", "01.2.3.4", "[2001:db8::1", "2001:db8::1]:443",
+    "[2001:db8::1]443", "[]", "[]:443", "[1.2.3.4]:80", ":443", "::1::2", "\xe9", "1.2.3.4:\xb2", "9.9.9.9, ", "9.9.9.9, uydurma", "a" * 5000,
+])
+def test_malformed_client_address_falls_back_to_connection(header, value):
+    assert client_ip(_req({header: value}), True) == "10.0.0.1"
+
+
+def test_malformed_real_ip_does_not_fall_back_to_forwarded_for():
+    """Yalnız X-Real-IP yazan bir vekilde X-Forwarded-For istemcinindir."""
+    assert client_ip(_req({"X-Real-IP": "uydurma", "X-Forwarded-For": "9.9.9.9"}), True) == "10.0.0.1"
+    assert client_ip(_req({"X-Real-IP": "", "X-Forwarded-For": "2.2.2.2"}), True) == "2.2.2.2"
+
+
+@pytest.mark.parametrize("name", ["X-Real-IP", "X-Forwarded-For"])
+def test_repeated_header_uses_the_line_the_proxy_added(name):
+    """Vekil başlığı ayrı bir satır olarak eklerse ilk satır istemcinin yazdığıdır."""
+    assert client_ip(_req([(name, "9.9.9.9"), (name, "2.2.2.2")]), True) == "2.2.2.2"
 
 
 def test_response_cache_ttl_and_lru():

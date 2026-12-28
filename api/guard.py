@@ -1,5 +1,6 @@
 """Herkese açık sunucu için hız sınırı ve yanıt önbelleği (tek süreç, bellek içi)."""
 import ipaddress
+import re
 import threading
 import time
 from collections import OrderedDict, deque
@@ -7,32 +8,48 @@ from collections import OrderedDict, deque
 from fastapi import Request
 
 
+_WITH_PORT = re.compile(r"(?:\[(?P<v6>[^\[\]]+)\]|(?P<v4>[0-9.]+))(?::[0-9]{1,5})?")
+
+
+def _parse_address(value: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    """Adres; bazı vekillerin eklediği port ve köşeli ayraç atılır ("1.2.3.4:5678", "[2001:db8::1]:443"). Adres değilse None."""
+    m = _WITH_PORT.fullmatch(value)
+    try:
+        if m and m["v6"]:
+            return ipaddress.IPv6Address(m["v6"])
+        return ipaddress.ip_address(m["v4"] if m else value)
+    except ValueError:
+        return None
+
+
 def client_ip(request: Request, trust_proxy: bool) -> str:
     """Hız sınırı anahtarı. Yalnızca hız sınırı için kullanılır; yetki kararı vermez.
 
     Railway kenar sunucusu X-Real-IP'yi istemci adresiyle yazar (Railway'in önerisi). Yoksa
     X-Forwarded-For'un en sağdaki girdisi (son vekilin gördüğü adres), o da yoksa bağlantı adresi.
+    Başlık yinelenmişse yine en sondaki geçerlidir: öncekiler istemcinin yazdığı olabilir. Adres olmayan bir değer anahtar
+    olmaz, bağlantı adresi sayılır; yoksa her istekte başka bir şey uyduran sınıra takılmazdı.
     Yerelde (trust_proxy=False) başlıklar yok sayılır.
     """
     if trust_proxy:
-        real = (request.headers.get("x-real-ip") or "").strip()
-        if real:
-            return real
-        xff = [x.strip() for x in (request.headers.get("x-forwarded-for") or "").split(",") if x.strip()]
-        if xff:
-            return xff[-1]
+        for name in ("x-real-ip", "x-forwarded-for"):
+            value = ",".join(request.headers.getlist(name)).strip()
+            if value:
+                addr = _parse_address(value.rsplit(",", 1)[-1].strip())
+                if addr:
+                    return str(addr)
+                break
     return request.client.host if request.client else "?"
 
 
 def rate_key(ip: str) -> str:
     """Hız sınırının saydığı birim: IPv4 adresin kendisi, IPv6 /64 öneki. Bir aboneye en az bir /64 verilir; adres
     başına sayılsaydı her istekte adres değiştiren biri sınıra hiç takılmazdı."""
-    try:
-        addr = ipaddress.ip_address(ip)
-    except ValueError:
+    addr = _parse_address(ip)
+    if addr is None:
         return ip
     if addr.version == 4:
-        return ip
+        return str(addr)
     if addr.ipv4_mapped:
         return str(addr.ipv4_mapped)
     return f"{ipaddress.IPv6Address(int(addr) >> 64 << 64)}/64"

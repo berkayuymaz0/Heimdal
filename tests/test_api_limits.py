@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from api import filters
-from api.guard import ResponseCache, rate_key
+from api.guard import RateLimiter, ResponseCache, rate_key
 from collectors import ALL
 from core import db
 from tests.test_filters import NOW, conn, run  # noqa: F401  (conn: fikstür)
@@ -178,6 +178,26 @@ def test_rate_key_other_addresses():
     # IPv4 eşlemeli adresler tek bir /64'e düşüp birbirinin hakkını yemesin
     assert rate_key("::ffff:1.2.3.4") == "1.2.3.4" != rate_key("::ffff:1.2.3.5")
     assert rate_key("fe80::1%en0") == rate_key("fe80::2%en0")
+
+
+def test_rate_key_ignores_port_and_brackets():
+    """Port her bağlantıda değişir; anahtara girseydi sınıra hiç takılınmazdı."""
+    assert rate_key("1.2.3.4:5678") == rate_key("1.2.3.4:9") == "1.2.3.4"
+    assert rate_key("[2001:db8:1:2::5]:443") == rate_key("[2001:db8:1:2::9]:80") == rate_key("2001:db8:1:2::1") == "2001:db8:1:2::/64"
+    assert rate_key("[::ffff:1.2.3.4]:443") == "1.2.3.4"
+
+
+def test_varying_malformed_headers_share_one_limit(monkeypatch):
+    pytest.importorskip("httpx2")
+    from fastapi.testclient import TestClient
+    import api.app as appmod
+    monkeypatch.setattr(appmod, "PUBLIC", True)
+    monkeypatch.setattr(appmod, "limiter", RateLimiter(3))
+    c = TestClient(appmod.app)
+    codes = [c.get("/api/config", headers={"X-Real-IP": f"uydurma-{i}"}).status_code for i in range(4)]
+    assert codes == [200, 200, 200, 429]
+    codes = [c.get("/api/config", headers={"X-Real-IP": f"[2001:db8::{i}]:{1000 + i}"}).status_code for i in range(1, 5)]
+    assert codes == [200, 200, 200, 429]
 
 
 # ---------------- herkese açık yanıtta gizlenen hata günlükte ----------------

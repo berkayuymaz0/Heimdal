@@ -162,7 +162,9 @@ veritabanında kalmış eski değerin (ör. yerelden taşınan yedek) önüne ge
 - **Hız sınırı ve önbellek**: IP başına dakikada 120 `/api` isteği (aşılırsa 429 + `Retry-After`; `/api/health` muaf).
   IPv6'da adres değil /64 öneki sayılır. Liste, sayaç, kaynak ve istatistik yanıtları 60 sn önbellekte tutulur (en çok 500
   yanıt ve 32 MB; 256 KB'ı aşan yanıt saklanmaz); tarama bitince önbellek geçersizleşir.
-  Railway'de istemci adresi olarak kenar sunucunun yazdığı `X-Real-IP` kullanılır.
+  Herkese açık modda istemci adresi ters vekilin yazdığı `X-Real-IP`'tir (Railway ve VDS kurulumundaki Caddy yazar); yoksa
+  `X-Forwarded-For`'un son girdisi, o da yoksa ya da değer bir adres değilse bağlantı adresi. Başka bir vekil kullanıyorsan bu başlığı
+  istemciden geleni ezerek yazdır, yoksa istemci kendi sınırını seçebilir.
 - **Girdi sınırları**: `/api/vulns` yalnızca bilinen kaynak adlarını kabul eder; `q` ve `vendor` en çok 200 karakter, `offset` en
   çok 1.000.000 olabilir. Geçersiz değer 422 döner.
 
