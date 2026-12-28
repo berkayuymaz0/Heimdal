@@ -136,7 +136,8 @@ class PocTrustCollector(Collector):
             self.waiting += 1
             if k is None or (k["retry_at"] or "") <= _iso(now):
                 (due if not never else new if root in fresh else backlog).append(root)
-        due.sort(key=lambda root: known[root]["analyzed_at"] or "")
+        # Hep hata veren depo payın başını tutmasın: son denemesi de sırayı belirler
+        due.sort(key=lambda root: max(known[root]["analyzed_at"] or "", known[root]["retry_at"] or ""))
         shares = (limit - limit * 4 // 10 - limit // 10, limit * 4 // 10, limit // 10)
         out, rest, spare = [], [], 0
         for group, share in zip((new, backlog, due), shares):
@@ -147,8 +148,9 @@ class PocTrustCollector(Collector):
         return [(root, cves[root]) for root in out + rest[:spare]]
 
     def analyze_repo(self, root: str, cve: str) -> dict:
-        """Depoyu okuyup kararını verir. Okuma hatasında karar vermez, hata fırlatır. Bazı dosyalar yoksa (404) sonuçta
-        "incomplete" olur ve depo güvenilir sayılmaz."""
+        """Depoyu okuyup kararını verir. Okuma hatasında karar vermez, hata fırlatır. Tamamı okunamayan depo güvenilir
+        sayılmaz. Bazı dosyalar yoksa (404) sonuçta "incomplete" olur ve önceki şüpheli kararı korunur; boyut sınırı
+        (kesik dosya listesi, büyük kod dosyası) kalıcı olduğu için önceki kararı tutmaz."""
         owner_name, repo = poctrust.parse_repo_url(root)
         meta, _ = _api(f"/repos/{owner_name}/{repo}")
         if meta is None:
@@ -165,21 +167,23 @@ class PocTrustCollector(Collector):
             t = {}             # boş depo
         incomplete = t is None
         tree = (t or {}).get("tree") or []
+        empty = not incomplete and not tree
+        partial = bool((t or {}).get("truncated")) or poctrust.has_oversized_code(tree)
         for path in poctrust.pick_files(tree):
             try:
-                raw = http.get(f"https://raw.githubusercontent.com/{owner_name}/{repo}/{quote(branch)}/{quote(path)}",
-                               timeout=30)
+                raw = http.get(f"https://raw.githubusercontent.com/{quote(meta['full_name'])}/{quote(branch)}/{quote(path)}",
+                               timeout=30)      # adı değişen depo raw'da yalnızca yeni adıyla bulunur
                 files[path] = raw.text[: poctrust.MAX_FILE_BYTES]
             except http.ResponseTooLarge:
-                incomplete = True
+                partial = True
             except requests.HTTPError as e:
                 if getattr(e.response, "status_code", None) != 404:
                     raise _refusal(e) from e
                 incomplete = True
         verdict, score, reasons = poctrust.analyze(meta, owner, tree, files, cve)
-        if incomplete and verdict == poctrust.GUVENILIR:
+        if verdict == poctrust.GUVENILIR and (incomplete or partial or empty):
             verdict = poctrust.BELIRSIZ
-            reasons = ["Dosyaların bir kısmı okunamadı"] + reasons
+            reasons = ["Depo boş, incelenecek kod yok" if empty else "Deponun tamamı okunamadı"] + reasons
         return {"verdict": verdict, "score": score, "reasons": reasons, "stars": meta.get("stargazers_count"),
                 "forks": meta.get("forks_count"), "repo_created": meta.get("created_at"),
                 "owner_created": (owner or {}).get("created_at"), "incomplete": incomplete}
@@ -246,9 +250,10 @@ class PocTrustCollector(Collector):
             parts.append("GITHUB_TOKEN yok, saatte ~15 depo")
         if note:
             parts.append(note)
-        db.set_source_state(conn, self.name, "ok", count=total, message=" · ".join(parts))
+        status = "warn" if failed and not analyzed else "ok"
+        db.set_source_state(conn, self.name, status, count=total, message=" · ".join(parts))
         conn.commit()
-        return {"source": self.name, "status": "ok", "records": analyzed, **counts}
+        return {"source": self.name, "status": status, "records": analyzed, **counts}
 
     def _per_day(self, elapsed: float) -> float:
         """Günde analiz edilebilecek depo: GitHub'ın saatlik sınırı (depo başına 3 istek) ya da turların hızı."""

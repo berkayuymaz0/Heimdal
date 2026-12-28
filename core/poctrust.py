@@ -21,7 +21,7 @@ INSTALL_FILES = ("setup.py", "install.sh", "setup.sh", "requirements.txt", "pack
 
 _REPO_RE = re.compile(r"^https?://(?:www\.)?github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/*([/?#].*)?$", re.I)
 # Depo kökü veya dosya ağacı dışındaki GitHub sayfaları (advisory, issue, commit...) PoC deposu değildir
-_NON_REPO_PATH = re.compile(r"^https?://github\.com/[^/]+/[^/]+/(?:security|issues|pull|commit|commits|compare|releases"
+_NON_REPO_PATH = re.compile(r"^https?://(?:www\.)?github\.com/[^/]+/[^/]+/(?:security|issues|pull|commit|commits|compare|releases"
                             r"|discussions|wiki|actions|blob)(?:[/?#]|$)", re.I)
 POC_NAME = re.compile(r"cve|poc|exploit|vuln|rce|lpe", re.I)
 NAMED_POC = re.compile(r"cve|exploit|poc", re.I)
@@ -101,6 +101,12 @@ def pick_files(tree: list[dict]) -> list[str]:
     code = [path for path in small if path.lower().endswith(CODE_EXT)]
     code.sort(key=lambda path: not NAMED_POC.search(_file_name(path)))
     return list(dict.fromkeys(readmes[:1] + list(install.values()) + code))[:MAX_FILES]
+
+
+def has_oversized_code(tree: list[dict]) -> bool:
+    """Yalnızca boyutu yüzünden okunmayan kod ya da kurulum dosyası var mı?"""
+    return any(t.get("type") == "blob" and (t.get("size") or 0) > MAX_FILE_BYTES
+               and (t["path"].lower().endswith(CODE_EXT) or _file_name(t["path"]) in INSTALL_FILES) for t in tree)
 
 
 def _age_days(iso: str | None, now: datetime) -> float | None:

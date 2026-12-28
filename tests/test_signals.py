@@ -213,6 +213,7 @@ def test_trend_event_only_to_opted_in(tmp_path, monkeypatch):
     ("https://github.com/a/tool", False, False),                     # adı PoC'ye benzemiyor
     ("https://github.com/dojo/dojo/security/advisories/GHSA-x", False, False),
     ("https://github.com/a/cve-poc/issues/1", True, False),
+    ("https://www.github.com/a/cve-poc/issues/1", True, False),
     ("https://github.com/a/cve-poc/tree/main/x", False, True),
 ])
 def test_is_poc_repo_url(url, from_list, ok):

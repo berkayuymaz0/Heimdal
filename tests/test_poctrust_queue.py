@@ -68,7 +68,7 @@ def _github(monkeypatch, answer):
     return asked
 
 
-def _repo_api(files=("README.md",), stars=500, raw=None):
+def _repo_api(files=("README.md",), stars=500, raw=None, truncated=False, full_name="a/cve-2026-1000"):
     """Köklü ve temiz bir deponun cevapları; raw(url) dosya isteğini karşılar."""
     def answer(url):
         if url.startswith("https://raw."):
@@ -76,8 +76,9 @@ def _repo_api(files=("README.md",), stars=500, raw=None):
         if "/users/" in url:
             return _response(body={"created_at": "2012-01-01T00:00:00Z"})
         if "/git/trees/" in url:
-            return _response(body={"tree": [{"type": "blob", "path": f, "size": 10} for f in files]})
-        return _response(body={"name": "x", "owner": {"login": "a"}, "stargazers_count": stars, "forks_count": 1,
+            return _response(body={"tree": [{"type": "blob", "path": f, "size": 10} if isinstance(f, str) else f for f in files],
+                                   "truncated": truncated})
+        return _response(body={"name": "x", "full_name": full_name, "owner": {"login": "a"}, "stargazers_count": stars, "forks_count": 1,
                                "created_at": "2024-01-01T00:00:00Z", "default_branch": "main"})
     return answer
 
@@ -195,11 +196,44 @@ def test_unreadable_files_never_trusted(dbx, monkeypatch):  # noqa: F811
 def test_tree_error_is_not_empty_repo(monkeypatch):
     ok, tree = _repo_api(), {}
     _github(monkeypatch, lambda url: _response(tree["status"]) if "/git/trees/" in url else ok(url))
-    tree["status"] = 409                                           # gerçekten boş depo
-    assert pt.PocTrustCollector().analyze_repo(URL, CVE)["verdict"] == "guvenilir"
+    tree["status"] = 409                                           # gerçekten boş depo: incelenecek kod yok
+    assert pt.PocTrustCollector().analyze_repo(URL, CVE)["verdict"] == "belirsiz"
     tree["status"] = 502
     with pytest.raises(requests.HTTPError):
         pt.PocTrustCollector().analyze_repo(URL, CVE)
+
+
+BIG = {"type": "blob", "path": "exploit.py", "size": poctrust.MAX_FILE_BYTES + 1}
+
+
+@pytest.mark.parametrize("api", [{"truncated": True}, {"files": ("README.md", BIG)},
+                                 {"files": ("README.md", {**BIG, "path": "package.json"})}])
+def test_partly_read_repo_never_trusted(dbx, monkeypatch, api):  # noqa: F811
+    _github(monkeypatch, _repo_api(**api))
+    res = pt.PocTrustCollector().analyze_repo(URL, CVE)
+    assert res["verdict"] == "belirsiz" and "tamamı okunamadı" in res["reasons"][0]
+    _suspicious(dbx)                                               # boyut kalıcıdır: karar 6 saatte bir ertelenmez
+    pt.PocTrustCollector().run(dbx)
+    assert tuple(dbx.execute("SELECT verdict, error FROM poc_repos").fetchone()) == ("belirsiz", None)
+
+
+def test_big_non_code_file_does_not_matter(monkeypatch):
+    _github(monkeypatch, _repo_api(files=("README.md", {**BIG, "path": "demo.gif"})))
+    assert pt.PocTrustCollector().analyze_repo(URL, CVE)["verdict"] == "guvenilir"
+
+
+def test_renamed_repo_files_are_read_from_new_name(monkeypatch):
+    asked = _github(monkeypatch, _repo_api(full_name="B/New-Name"))
+    pt.PocTrustCollector().analyze_repo(URL, CVE)
+    assert asked[-1] == "https://raw.githubusercontent.com/B/New-Name/main/README.md"
+
+
+def test_round_where_every_repo_failed_warns(dbx, monkeypatch):  # noqa: F811
+    _repos(dbx, 2)
+    monkeypatch.setattr(pt.PocTrustCollector, "analyze_repo", mock.Mock(side_effect=pt.RepoError("403")))
+    assert pt.PocTrustCollector().run(dbx)["status"] == "warn"
+    status, message = state(dbx, "poc_trust")
+    assert status == "warn" and "2 depo okunamadı" in message
 
 
 def test_file_names_are_quoted(monkeypatch):
@@ -280,6 +314,13 @@ def test_queue_shares(dbx):  # noqa: F811
     assert split(50) == (20, 20, 10)                               # yeni ve birikimin boş payları sıradakine geçer
     dbx.execute("DELETE FROM evidence WHERE first_seen = ?", (OLD,))
     assert split(10) == (10, 0, 0)                                 # sonrakiler boşsa pay başa döner
+
+
+def test_always_failing_repos_leave_head_of_due_share(dbx):  # noqa: F811
+    failing, waiting = _repos(dbx, 3, verdict="belirsiz"), _repos(dbx, 3, verdict="belirsiz", start=10)
+    dbx.executemany("UPDATE poc_repos SET analyzed_at = NULL, retry_at = '2026-01-02T00:00:00Z' WHERE url = ?",
+                    [(u,) for u in failing])
+    assert {r for r, _ in pt.PocTrustCollector().queue(dbx, 3)} == set(waiting)
 
 
 def test_repaired_error_rows_use_due_share(dbx):  # noqa: F811
