@@ -12,7 +12,7 @@ from core import db, http
 from core.http import NotModified
 from core.exploitability import conflict_events
 from core.textclass import NEGATION, NOT_A_CLAIM, classify, classify_per_cve, denial, strip_html
-from .base import CVE_RE, Collector, norm_cve
+from .base import CVE_RE, Collector, classify_own, norm_cve
 
 log = logging.getLogger("heimdal")
 
@@ -102,10 +102,12 @@ class FeedCollector(Collector):
     # (yüksek güvenli vendor ve CERT kaynakları). process() sınıflanan metni self._text'e yazar.
     records_denials = True
     # CVE adı vermeyen sömürü/yalanlama cümlesi en fazla bu kadar CVE'li öğede hepsi için geçerlidir. Tek konulu
-    # bültenlerde 99; CVE adı veren cümle her durumda yalnızca adı geçenlere yazılır (core/textclass.classify_per_cve).
+    # bültenlerde 99; CVE adı veren cümle her durumda yalnızca adı geçenlere yazılır (base.classify_own).
     page_level = 3
     # process() öğeyi bilerek atladıysa True yapar: "CVE okunamadı" uyarısına girmez
     _skipped = False
+    # Yalnızca bazı CVE'ler için karar verildiyse (Ivanti) onlar; yalanlama da aynı kümeye bakar. None: hepsi
+    _subjects = None
 
     def item_key(self, item: dict) -> str:
         return f"{item.get('guid') or item.get('link')}|{item.get('pubVersion') or item.get('pubDate') or ''}"
@@ -149,7 +151,7 @@ class FeedCollector(Collector):
             if self._conn.execute("SELECT 1 FROM feed_items WHERE source=? AND item_key=?",
                                   (self.name, key)).fetchone():
                 continue
-            self._text, self._skipped = None, False
+            self._text, self._skipped, self._subjects = None, False, None
             try:
                 cves, kind, snippet, url = self.process(item)
             except Exception as e:  # tek bozuk advisory tüm kaynağı kilitlemesin
@@ -182,7 +184,7 @@ class FeedCollector(Collector):
                         r["confidence"] = conf[0]
                     yield r
             if self.records_denials and self.confidence == "high" and self._text and cves:
-                denied = classify_per_cve(self._text, cves, max_page_level=self.page_level, fn=denial)
+                denied = classify_own(self._text, self._subjects or cves, page_level=self.page_level, fn=denial)
                 for cve, (dk, dsnip) in denied.items():
                     if dk and per.get(cve, (None,))[0] != "active" and self._speaks_for(cve):
                         self._context.append((cve, dk, f"{item.get('title', '')[:160]} — “{dsnip}”", url,
@@ -235,7 +237,7 @@ class FortinetCollector(FeedCollector):
             text += " " + " ".join(notes)
         self._text = text
         cves = {norm_cve(c) for c in cves}
-        return cves, classify_per_cve(text, cves, max_page_level=self.page_level), None, url
+        return cves, classify_own(text, cves, page_level=self.page_level), None, url
 
 
 class CiscoCollector(FeedCollector):
@@ -266,7 +268,7 @@ class CiscoCollector(FeedCollector):
             text = strip_html(item.get("description", ""))
         self._text = text
         cves = {norm_cve(c) for c in cves}
-        return cves, classify_per_cve(text, cves, max_page_level=self.page_level), None, guid
+        return cves, classify_own(text, cves, page_level=self.page_level), None, guid
 
 
 class PaloAltoCollector(FeedCollector):
@@ -301,7 +303,7 @@ class PaloAltoCollector(FeedCollector):
                 raise
         self._text = " ".join(dict.fromkeys(texts))
         cves = {norm_cve(c) for c in cves}
-        return cves, classify_per_cve(self._text, cves, max_page_level=self.page_level), None, url
+        return cves, classify_own(self._text, cves, page_level=self.page_level), None, url
 
 
 # ---------------- Haberler (düşük güven) ----------------
@@ -410,8 +412,12 @@ class IvantiCollector(FeedCollector):
             m = re.search(r"<article\b.*?</article>", page, re.S)
             body = m.group(0) if m else body
         text = self._text = strip_html(body)
-        cves = {norm_cve(c) for c in CVE_RE.findall(f"{item.get('title', '')} {body}")}
-        return cves, classify_per_cve(text, cves), None, url
+        title = item.get("title", "")
+        cves = {norm_cve(c) for c in CVE_RE.findall(f"{title} {body}")}
+        # Görünür metin 1-3 CVE anıyorsa beyan onlara aittir; bağlantıdakiler sayıyı sınırın üstüne taşımaz
+        named = {norm_cve(c) for c in CVE_RE.findall(f"{title} {text}")}
+        self._subjects = named if 1 <= len(named) <= self.page_level else cves
+        return cves, classify_per_cve(text, self._subjects), None, url
 
 
 # ---------------- Ulusal CERT'ler (devam) ----------------
@@ -443,7 +449,7 @@ def ics_statement(doc: dict) -> dict[str, tuple[str | None, str | None]]:
         for sent in re.split(r"(?<=[.!?])\s+", strip_html(n.get("text") or "")):
             if not ICS_STATEMENT.search(sent):
                 continue
-            for cve, (kind, snippet) in classify_per_cve(sent, cves, max_page_level=len(cves), fn=_ics_claim).items():
+            for cve, (kind, snippet) in classify_own(sent, cves, page_level=len(cves), fn=_ics_claim).items():
                 if kind and out[cve][0] != "active" and (kind == "active" or not out[cve][0]):
                     out[cve] = (kind, snippet)
     return out
@@ -510,14 +516,22 @@ class CisaIcsCollector(Collector):
         return set()
 
 
-_TABLE_RULE = re.compile(r"[|\s:]*-[|\s:-]*")          # başlığın altındaki "|---|:---:|" satırı
+# Başlığın altındaki "|---|:---:|" satırı; "| - | - |" boş bırakılmış bir satırdır
+_TABLE_RULE = re.compile(r"\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?")
+_HEADER_WORDS = {"date", "dates", "référence", "références", "reference", "references", "source", "sources", "confiance",
+                 "type", "commentaire", "commentaires", "catégorie", "contenu", "description", "lien", "liens", "cve",
+                 "identifiant", "identifiants", "vulnérabilité", "vulnérabilités"}
 
 
-def certfr_row_kind(row: str) -> str | None:
-    """Zaman çizelgesi satırının türü. "Exploitation" satırı ikinci hücresinde tarih taşır; rakam yoksa sütun
-    başlığıdır ("Exploitation | Date | Référence")."""
-    cells = [c.strip() for c in row.strip().strip("|").split("|")]
-    if cells[0].lower() == "exploitation" and len(cells) > 1 and re.search(r"\d", cells[1]):
+def certfr_row_kind(row: str, below: str = "") -> str | None:
+    """Zaman çizelgesi satırının türü; sütun başlığıysa None. Başlık: "Exploitation" satırında ikinci hücresi başlık
+    sözcüğü olan ("Exploitation | Date | Référence") ya da altında ayraç olup hiçbir hücresinde rakam bulunmayan satır.
+    Tarihsiz gerçek satırlar ("Depuis plusieurs semaines", "En cours") sayılır."""
+    cells = [c.strip().lower() for c in row.strip().strip("|").split("|")]
+    exploitation = cells[0] == "exploitation" and len(cells) > 1
+    if (_TABLE_RULE.fullmatch(below.strip()) and not re.search(r"\d", row)) or (exploitation and cells[1] in _HEADER_WORDS):
+        return None
+    if exploitation:
         return "active"
     if any(w in row.lower() for w in ("preuve de concept", "preuves de concept", "code d'exploitation")):
         return "poc"
@@ -526,15 +540,13 @@ def certfr_row_kind(row: str) -> str | None:
 
 def certfr_table(content: str, cves: set[str] | None = None) -> dict[str, tuple[str, str]]:
     """CERT-FR bildirimindeki zaman çizelgesi tablosu: "| Exploitation | tarih | kaynak | CVE | …" -> active,
-    "Publication d'une preuve de concept" satırı -> poc. Tablonun başlık satırı (hemen altında "|---|" olan) atlanır.
+    "Publication d'une preuve de concept" satırı -> poc. Tablonun başlık satırı atlanır (certfr_row_kind).
     Her satır yalnızca kendi CVE'leri için geçerlidir; CVE adı vermeyen satır, bildirim en fazla 3 CVE içeriyorsa
     (tek konulu) hepsi için geçerlidir."""
     out: dict[str, tuple[str, str]] = {}
     lines = [line.strip() for line in (content or "").splitlines()]
     for line, below in zip(lines, [*lines[1:], ""]):
-        if not line.startswith("|") or _TABLE_RULE.fullmatch(below):
-            continue
-        kind = certfr_row_kind(line)
+        kind = certfr_row_kind(line, below) if line.startswith("|") else None
         if not kind:
             continue
         row = strip_html(line).strip(" |")
@@ -593,7 +605,7 @@ class CertFrCollector(FeedCollector):
         cves |= {norm_cve(c) for c in CVE_RE.findall(content)}
         # Özet, bildirimin konusu olmayan CVE'leri de anar ("CVE-B'den farklıdır"): yalnızca başka yerde CVE yoksa okunur
         cves = cves or {norm_cve(c) for c in CVE_RE.findall(text)}
-        per = classify_per_cve(text, cves, max_page_level=self.page_level, fn=_certfr_claim)
+        per = classify_own(text, cves, page_level=self.page_level, fn=_certfr_claim)
         for c, hit in certfr_table(content, cves).items():
             if c in cves and (per.get(c, (None,))[0] != "active"):
                 per[c] = hit

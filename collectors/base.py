@@ -5,6 +5,7 @@ import re
 from core import db, http
 from core.exploitability import recompute, refresh_speed
 from core.http import NotModified
+from core.textclass import _SENT, classify, classify_per_cve
 
 log = logging.getLogger("heimdal")
 # Yıl 1999-2099: Telegram/sosyal metinlerdeki "CVE-1234-12345", "CVE-4045-2021" gibi uydurmalar baştan elensin.
@@ -26,6 +27,30 @@ def http_get(url: str, **kw):
 
 def norm_cve(s: str) -> str:
     return s.strip().upper()
+
+
+_THIS_FLAW = (r"(?:this|these|cette|ces) (?:[\w-]+ ){0,2}?"
+              r"(?:vulnerabilit(?:y|ies)|flaws?|issues?|bugs?|vulnérabilités?|failles?)\b")
+# Yabancı bir CVE anan cümlenin sömürü ifadesi yine de bu bültenin açığına ait: "exploitation of this vulnerability in
+# conjunction with CVE-B", "this vulnerability, a bypass of CVE-B, is being exploited". "This vulnerability is similar to
+# CVE-B, which was exploited" değildir.
+_ABOUT_THIS_FLAW = re.compile(
+    rf"\b(?:exploit\w*|malicious use|attacks?|proofs?[- ]of[- ]concept|pocs?)"
+    rf"(?: (?:of|for|against|targeting|exploiting|de|both|CVE-[\d-]+,?|and|or)){{0,5}} {_THIS_FLAW}"
+    rf"|{_THIS_FLAW}(?:,[^,]{{1,100}},)?(?: (?!CVE-)[\w-]+){{0,6}} (?:exploit|activement exploit)", re.I)
+
+
+def classify_own(text: str, own: set[str], page_level: int = 3, fn=classify) -> dict[str, tuple[str | None, str | None]]:
+    """classify_per_cve, metnin kendi CVE'leri dışındaki açıkları da anabildiği kaynaklar için: yalnızca yabancı CVE anan
+    cümle ("CVE-B, which was exploited in the wild") kendi CVE'lerimize yazılmaz. Hiç CVE anmayan cümle
+    `page_level` sınırıyla yine hepsi için geçerlidir."""
+    ids = {c.upper() for c in own}
+    sents = []
+    for sent in _SENT.split(text or ""):
+        named = {norm_cve(c) for c in CVE_RE.findall(sent)}
+        # Yerine boş olmayan bir cümle konur: "this vulnerability" bir önceki cümledeki CVE'ye kaymasın
+        sents.append("…" if named and not named & ids and not _ABOUT_THIS_FLAW.search(sent) else sent)
+    return classify_per_cve("\n".join(sents), own, max_page_level=page_level, fn=fn)
 
 
 class Collector:

@@ -280,14 +280,14 @@ def certfr_header_verdict(cve: str, detail: str | None) -> str | None:
     from collectors.feeds import certfr_row_kind
     from core.textclass import _CVE
     # Boru içinde boş hücre yeni satır demektir: eski sürümler tabloyu tek satıra düşürerek saklıyordu
-    rows = re.split(r"\|\s*\|", (detail or "").rsplit(" — “", 1)[-1].rstrip("”"))
-    if not re.match(r"[…|\s]*exploitation\s*\|\s*dates?\s*(?:\||$)", rows[0], re.I):
-        return None
+    rows = [r.strip(" |…") for r in re.split(r"\|\s*\|", (detail or "").rsplit(" — “", 1)[-1].rstrip("”"))]
+    if not re.match(r"exploitation\s*\|", rows[0], re.I):
+        return None                                          # tablo satırı değil: cümleden çıkarılmış kanıt
     kinds = set()
-    for row in rows[1:]:
+    for row, below in zip(rows, [*rows[1:], ""]):
         named = {c.upper() for c in _CVE.findall(row)}
         if not named or cve in named:
-            kinds.add(certfr_row_kind(row))
+            kinds.add(certfr_row_kind(row, below))
     return None if "active" in kinds else "poc" if "poc" in kinds else "delete"
 
 
@@ -316,7 +316,9 @@ def _repair_certfr_headers(conn) -> None:
             log.info("onarım: %s CERT-FR tablo başlığı kanıtı -> %s", cve, v)
     if touched:
         # E3'teki CVE yalnızca düşebilir (iz kalır). Seviyesi kanıtından geride kalmış CVE yükselebilir: sessizce
-        at_top = {c for c in touched if conn.execute("SELECT e_level FROM vulns WHERE cve_id = ?", (c,)).fetchone()[0] == 3}
+        # (vulns satırı olmayan kanıt da olabilir: hata bütün göçü geri alırdı)
+        at_top = {c for c in touched
+                  if conn.execute("SELECT 1 FROM vulns WHERE cve_id = ? AND e_level = 3", (c,)).fetchone()}
         recompute(conn, at_top, emit_events=True, source="onarım")
         recompute(conn, touched - at_top, emit_events=False, source="onarım")
         refresh_speed(conn, touched)

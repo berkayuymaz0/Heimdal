@@ -58,6 +58,21 @@ def test_certfr_header_without_separator_or_with_poc_words():
     assert feeds.certfr_table("| Preuve de concept | Date |\r\n| :--- | ---: |\r\n", {C}) == {}
 
 
+@pytest.mark.parametrize("rows,kind", [
+    ("| Exploitation | 12 mai 2026 | x |\n|---|---|---|", "active"),          # tarihli satır hiçbir zaman başlık değildir
+    ("| Exploitation | 12 mai 2026 | x |\n| - | - | - |", "active"),
+    ("| Exploitation | Depuis plusieurs semaines | x |\n| - | - | - |", "active"),   # "| - |" ayraç değil, boş satır
+    ("| Exploitation | Depuis plusieurs semaines | CERT-FR |", "active"),
+    ("| Exploitation | En cours | CERT-FR |", "active"),
+    ("| Exploitation | CERT-FR | 12 mai 2026 |\n|---|---|---|", "active"),
+    ("| Exploitation | Référence | Confiance |", None),
+    ("| Exploitation | Période | Origine |\n|:---|:---:|---:|", None),
+    ("| Preuve de concept | 12 mai 2026 | x |\n| - | - | - |", "poc"),
+])
+def test_certfr_header_rule(rows, kind):
+    assert feeds.certfr_table(rows, {C}).get(C, (None,))[0] == kind
+
+
 def _certfr(monkeypatch, kind, doc):
     _json(monkeypatch, doc)
     link = f"https://www.cert.cyber.gouv.fr/{kind}/CERTFR-2026-ALE-001/"
@@ -145,7 +160,86 @@ def test_mixed_sentence_names_another_cve(monkeypatch, conn):
     assert conn.execute("SELECT cve_id, kind FROM context").fetchall()[0][:] == (C, "denial")
 
 
+# --- Yalnızca yabancı CVE anan cümle ---
+
+OWN = {"CVE-2026-0001", "CVE-2026-0002"}
+FOREIGN = [("This is similar to CVE-2026-0005, which was exploited in the wild.", set()),
+           ("Cisco is aware of continued exploitation of CVE-2026-0005.", set()),
+           ("This vulnerability is similar to CVE-2026-0005, which was exploited in the wild.", set()),
+           ("CVE-2026-0005 was not exploited at first, but it is now being exploited in the wild.", set()),
+           # Cümlenin kendisi bültenin açığından söz ediyor ya da hiç CVE anmıyor
+           ("Cisco is aware of exploitation of this vulnerability in conjunction with CVE-2026-0005.", OWN),
+           ("This vulnerability, a bypass of CVE-2026-0005, is being exploited in the wild.", OWN),
+           ("This is a bypass of CVE-2026-0005. This vulnerability is being exploited in the wild.", OWN),
+           ("Cisco is aware of active exploitation of these vulnerabilities.", OWN)]
+
+
+def _cna(conn, text):
+    store_parsed(conn, parse_record({
+        "cveMetadata": {"state": "PUBLISHED", "cveId": "CVE-2026-0001"},
+        "containers": {"cna": {"providerMetadata": {"shortName": "acme"}, "descriptions": [{"lang": "en", "value": "x"}],
+                               "exploits": [{"lang": "en", "value": text}]}}}))
+
+
+@pytest.mark.parametrize("text,active", FOREIGN)
+def test_claim_about_foreign_cve_is_not_ours(monkeypatch, conn, text, active):
+    _cna(conn, text)
+    assert {r[0] for r in conn.execute("SELECT cve_id FROM evidence")} == active & {"CVE-2026-0001"}
+    vulns = [{"cve": c, "notes": [{"text": text}]} for c in sorted(OWN)]
+    _json(monkeypatch, {"document": {"notes": [{"title": "Exploitation", "text": text}]}, "vulnerabilities": vulns})
+    _, per, _, _ = feeds.CiscoCollector().process({"guid": "https://x/cisco-sa-1"})
+    assert set(_kinds(per)) == active
+    _, per, _, _ = feeds.FortinetCollector().process({"description": "", "ns/csaf|link": "https://x/csaf"})
+    assert set(_kinds(per)) == active
+
+
+def test_paloalto_foreign_cve_beyond_scanned_part(monkeypatch):
+    """JSON'un yalnızca ilk 200.000 karakterindeki CVE'ler bültenindir; sonrasında adı geçen yabancıdır."""
+    _json(monkeypatch, {"cves": sorted(OWN), "pad": "x" * 200000, "exploit": FOREIGN[1][0]})
+    cves, per, _, _ = feeds.PaloAltoCollector().process({"link": "https://security.paloaltonetworks.com/PAN-SA-1"})
+    assert cves == OWN and _kinds(per) == {}
+
+
+@pytest.mark.parametrize("text,denied", [
+    ("CVE-2026-0005 has not been exploited.", set()),
+    ("Cisco is not aware of any malicious use of these vulnerabilities.", OWN)])
+def test_denial_about_foreign_cve_is_not_ours(monkeypatch, conn, text, denied):
+    _run(monkeypatch, conn, _cisco(monkeypatch, sorted(OWN), text), {"guid": "https://x/cisco-sa-1", "title": "T"})
+    assert {r[0] for r in conn.execute("SELECT cve_id FROM context WHERE kind = 'denial'")} == denied
+    conn.execute("DELETE FROM context")
+    _cna(conn, text)
+    assert {r[0] for r in conn.execute("SELECT cve_id FROM context")} == denied & {"CVE-2026-0001"}
+
+
+def test_certfr_and_ics_foreign_cve(monkeypatch):
+    summary = "La vulnérabilité CVE-2026-0005 est activement exploitée."
+    _, per, _, _ = _certfr(monkeypatch, "alerte", {"summary": summary, "content": "x", "cves": [{"name": C}]})
+    assert _kinds(per) == {}
+    assert _kinds(feeds.ics_statement(_ics("CVE-2026-0005 has been actively exploited."))) == {}
+
+
 # --- Ivanti (B6) ---
+
+def _ivanti(n_links, text):
+    links = "".join(f'<a href="https://forums.ivanti.com/s/article/X-CVE-2026-100{i}">x</a>' for i in range(n_links))
+    return {"guid": "g", "title": "Update", "description": f"<p>{text}</p>{links}", "link": ""}
+
+
+@pytest.mark.parametrize("text,table", [
+    ("We are aware of a limited number of customers whose solution has been exploited.", "evidence"),
+    ("We have no evidence of these vulnerabilities being exploited in the wild.", "context")])
+def test_ivanti_visible_cves_decide_page_level(monkeypatch, conn, text, table):
+    """Bağlantılardaki CVE'ler yazıyı 3 sınırının üstüne taşıyıp görünür CVE'nin beyanını düşürmez."""
+    _run(monkeypatch, conn, feeds.IvantiCollector(), _ivanti(3, f"CVE-2026-0001 is fixed. {text}"))
+    assert [r[0] for r in conn.execute(f"SELECT cve_id FROM {table}")] == ["CVE-2026-0001"]
+    assert conn.execute("SELECT COUNT(*) FROM vulns").fetchone()[0] == 4          # bağlantıdakiler yine izlenir
+
+
+def test_ivanti_links_only_uses_link_set():
+    claim = "We are aware of a limited number of customers whose solution has been exploited."
+    assert len(_kinds(feeds.IvantiCollector().process(_ivanti(3, claim))[1])) == 3
+    assert _kinds(feeds.IvantiCollector().process(_ivanti(4, claim))[1]) == {}
+
 
 def test_ivanti_cves_from_links():
     body = ('<a href="https://forums.ivanti.com/s/article/X-CVE-2026-104935">EPMM</a> We are aware of a limited'
@@ -264,6 +358,7 @@ def test_repair_keeps_genuine_rows(conn):
     kept = {"CVE-2026-0001": "Exploitation | Depuis novembre 2026 | CSIRT Italie | Validé",
             "CVE-2026-0002": "Exploitation | Depuis plusieurs semaines | CERT-FR | Validé",
             "CVE-2026-0008": "Exploitation | Date inconnue | CERT-FR | Validé",
+            "CVE-2026-0009": "Exploitation | En cours | 12 mai 2026 | Validé",
             "CVE-2026-0003": "L'éditeur indique que cette vulnérabilité est activement exploitée.",
             # Başlıkla aynı saklanan metinde gerçek satır da var
             "CVE-2026-0004": f"{HEADER} | |---|---|---|---| | Exploitation | 11 décembre 2026 | Ajout au KEV | Validé"}
@@ -273,7 +368,7 @@ def test_repair_keeps_genuine_rows(conn):
     _seed(conn, "CVE-2026-0005", f"{HEADER} {poc} | Qualifié")
     _seed(conn, "CVE-2026-0006", f"{HEADER} {poc} pour CVE-2026-9999 | Qualifié")      # satır başka bir CVE'nin
     _seed(conn, "CVE-2026-0007", HEADER, source="jpcert")
-    recompute(conn, {f"CVE-2026-000{i}" for i in range(1, 9)}, emit_events=False)
+    recompute(conn, {f"CVE-2026-000{i}" for i in range(1, 10)}, emit_events=False)
     _repair(conn)
     assert _evidence(conn) == {**dict.fromkeys(kept, "active"), "CVE-2026-0005": "poc"}
     levels = dict(conn.execute("SELECT cve_id, e_level FROM vulns").fetchall())
@@ -287,6 +382,14 @@ def test_repair_never_queues_a_rise(conn):
     _repair(conn)
     assert conn.execute("SELECT e_level FROM vulns").fetchone()[0] == 1
     assert not conn.execute("SELECT 1 FROM events WHERE notified = 0").fetchone()
+
+
+def test_repair_tolerates_evidence_without_vuln_row(conn):
+    """Hata göçü geri alır ve veritabanı hiç açılmazdı."""
+    _seed(conn, C, HEADER)
+    conn.execute("DELETE FROM vulns")
+    _repair(conn)
+    assert _evidence(conn) == {}
 
 
 def test_repair_refreshes_groups_once(conn):

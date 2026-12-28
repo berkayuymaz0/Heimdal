@@ -15,8 +15,8 @@ from itertools import batched
 
 from core import db
 from core.exploitability import recompute, refresh_speed
-from core.textclass import classify_per_cve, denial
-from .base import Collector, http_get, norm_cve
+from core.textclass import denial
+from .base import Collector, classify_own, http_get, norm_cve
 
 log = logging.getLogger("heimdal")
 RAW = "https://raw.githubusercontent.com/CVEProject/cvelistV5/main/cves"
@@ -161,7 +161,7 @@ def store_parsed(conn, p: dict, fresh: bool = False) -> None:
                      p.get("ssvc_at"), fresh)
     # CNA exploit beyanı: tek satır; beyan kaldırılır veya olumsuza dönerse kanıt silinir
     # Metin başka CVE'leri de anabilir: yalnızca bu kaydın CVE'si için geçerli olan beyan alınır
-    kind, snippet = classify_per_cve(p.get("cna_exploits") or "", {cve})[cve]
+    kind, snippet = classify_own(p.get("cna_exploits") or "", {cve})[cve]
     existing = conn.execute("SELECT kind FROM evidence WHERE cve_id=? AND source='cna_exploits'", (cve,)).fetchone()
     detail = f"{p.get('cna_name') or 'CNA'} beyanı — “{snippet}”" if kind else None
     if kind is None:
@@ -169,7 +169,7 @@ def store_parsed(conn, p: dict, fresh: bool = False) -> None:
     else:
         _sync_single(conn, cve, "cna_exploits", existing, kind, url, detail, p.get("cna_at"), fresh)
     # CNA'nın sömürü yalanlaması ("Juniper SIRT is not aware of any malicious exploitation"): bağlam kaydı
-    dk, dsnip = (None, None) if kind else classify_per_cve(p.get("cna_exploits") or "", {cve}, fn=denial)[cve]
+    dk, dsnip = (None, None) if kind else classify_own(p.get("cna_exploits") or "", {cve}, fn=denial)[cve]
     conn.execute("DELETE FROM context WHERE cve_id=? AND source='cna_exploits' AND kind IN ('denial', 'correction')"
                  + (" AND kind != ?" if dk else ""), (cve, dk) if dk else (cve,))
     if dk:
