@@ -18,6 +18,7 @@ REARM_DAYS = 7         # aynı CVE için en fazla 7 günde bir gündem olayı
 TRACK_MIN_7D = 3       # vulns tablosuna eklenmesi için 7 günde en az bu kadar farklı kişi
 AUTO_MIN_CVES = 50     # 30 günde bu kadar farklı CVE paylaşan yazar otomatik hesap sayılır
 AUTO_WINDOW_DAYS = 30
+TRENDING_HOURS = 48    # gündem olayından sonra CVE bu süre "Gündemde" gösterilir
 
 _AUTHOR = (re.compile(r"^https?://bsky\.app/profile/([^/?#]+)"),
            re.compile(r"^https?://([^/]+)/@([^/?#]+)"),

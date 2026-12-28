@@ -10,7 +10,7 @@ self.addEventListener("push", event => {
     body: d.body || "",
     tag: d.tag || undefined,
     renotify: Boolean(d.tag),
-    requireInteraction: /^E3/.test(title),   // aktif sömürü bildirimleri kendiliğinden kapanmasın
+    requireInteraction: d.urgent === true,   // aktif sömürü (sunucu belirler) kendiliğinden kapanmasın
     // Olayın gerçekleştiği an (gecikmeli teslimde varış anı değil)
     timestamp: Number.isFinite(d.timestamp) ? d.timestamp : undefined,
     data: { url: d.url || "/" },

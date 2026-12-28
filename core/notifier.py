@@ -21,6 +21,7 @@ from urllib3.util import parse_url
 
 from core import db, exposure, settings, telegram
 from core.exploitability import LEVEL_LABEL, conflict_statement
+from core.telegram import summary_url  # noqa: F401  (özet bağlantısı buradan da kullanılır)
 
 log = logging.getLogger("heimdal")
 KEY_PATH = db.DATA_DIR / "vapid_private.pem"
@@ -185,16 +186,22 @@ def _tag(e) -> str:
     return exposure.SHORT[t] + " " if t else ""
 
 
+def _prod(e) -> str:
+    """"Vendor · Ürün"; uzun adlar altındaki uyarı satırlarını bildirimin dışına itmesin diye kısaltılır."""
+    return telegram._short(" · ".join(x for x in (e["vendor"], e["product"]) if x and x.lower() != "n/a"), 80)
+
+
 def _payloads(events: list) -> list[dict]:
+    """urgent: aktif sömürü içerir; bildirim kendiliğinden kapanmaz (web/sw.js)."""
     if len(events) <= MAX_SINGLE:
         out = []
         for e in events:
-            prod = " · ".join(x for x in (e["vendor"], e["product"]) if x and x.lower() != "n/a")
             out.append({
                 "title": _tag(e) + f"E{e['new_level']} {LEVEL_LABEL[e['new_level']]}: {e['cve_id']}",
-                "body": "\n".join(x for x in (prod, ("Neden: " + e["why"]) if e.get("why") else "", e["title"] or "")
-                                  if x)[:240],
+                "body": "\n".join(x for x in (_prod(e), *telegram.warnings(e), ("Neden: " + e["why"]) if e.get("why") else "",
+                                              e["title"] or "") if x)[:240],
                 "tag": e["cve_id"], "url": f"/?cve={e['cve_id']}", "timestamp": _epoch_ms(e["at"]),
+                "urgent": e["new_level"] == 3,
             })
         return out
     top = max(e["new_level"] for e in events)
@@ -202,23 +209,26 @@ def _payloads(events: list) -> list[dict]:
     return [{
         "title": f"{len(events)} zafiyetin exploitability seviyesi yükseldi (en yüksek E{top})",
         "body": ids + (" …" if len(events) > 5 else ""),
-        "tag": "heimdal-summary", "url": "/?preset=urgent", "timestamp": max(_epoch_ms(e["at"]) or 0 for e in events) or None,
+        "tag": "heimdal-summary", "url": telegram.events_url(events),
+        "timestamp": max(_epoch_ms(e["at"]) or 0 for e in events) or None, "urgent": top == 3,
     }]
 
 
 def _trend_payloads(events: list) -> list[dict]:
     if len(events) <= MAX_SINGLE:
         return [{
-            "title": _tag(e) + f"🔥 Gündemde: {e['cve_id']} (24 saatte {e['seen_24h']} bahsetme)",
-            "body": (f"E{e['new_level']} {LEVEL_LABEL[e['new_level']]} · "
-                     + " · ".join(x for x in (e["vendor"], e["product"]) if x and x.lower() != "n/a") + f"\n{e['title'] or ''}").strip()[:240],
+            "title": _tag(e) + f"🔥 Gündemde: {e['cve_id']} (24 saatte {e['seen_24h'] or '?'} kişi bahsetti)",
+            "body": "\n".join(x for x in (
+                " · ".join(x for x in (f"E{e['new_level']} {LEVEL_LABEL[e['new_level']]}", _prod(e)) if x),
+                *telegram.warnings(e), e["title"] or "") if x)[:240],
             "tag": f"trend-{e['cve_id']}", "url": f"/?cve={e['cve_id']}", "timestamp": _epoch_ms(e["at"]),
+            "urgent": False,
         } for e in events]
     return [{
         "title": f"🔥 {len(events)} zafiyet gündemde",
         "body": ", ".join(e["cve_id"] for e in events[:5]) + (" …" if len(events) > 5 else ""),
         "tag": "heimdal-trend-summary", "url": "/?preset=trending",
-        "timestamp": max(_epoch_ms(e["at"]) or 0 for e in events) or None,
+        "timestamp": max(_epoch_ms(e["at"]) or 0 for e in events) or None, "urgent": False,
     }]
 
 
@@ -227,7 +237,8 @@ def _minimal_payload(events: list) -> list[dict]:
     e = events[0]
     more = f" (+{len(events) - 1} zafiyet)" if len(events) > 1 else ""
     return [{"title": f"E{e['new_level']}: {e['cve_id']}{more}", "body": ", ".join(x["cve_id"] for x in events[1:6]),
-             "tag": e["cve_id"], "url": f"/?cve={e['cve_id']}", "timestamp": _epoch_ms(e["at"])}]
+             "tag": e["cve_id"], "url": f"/?cve={e['cve_id']}", "timestamp": _epoch_ms(e["at"]),
+             "urgent": any(x["kind"] == "level" and x["new_level"] == 3 for x in events)}]
 
 
 EXTRA_LABELS = {"cisa_ssvc": "CISA SSVC (CVE kaydı)", "cna_exploits": "CNA exploit beyanı (CVE kaydı)",
@@ -276,7 +287,7 @@ def _take_events(conn, now: datetime | None) -> tuple[list[dict], int]:
     (taze olaylar, bildirilmeyecek kadar eski olay sayısı)"""
     events = conn.execute(
         "SELECT ev.id, ev.cve_id, ev.old_level, ev.new_level, ev.kind, ev.at, ev.source, v.title, v.vendor, v.product,"
-        " v.seen_24h, v.cvss, v.epss, v.kev_date, v.cvss_vector, v.ssvc_automatable, v.record_status,"
+        " v.seen_24h, v.cvss, v.epss, v.kev_date, v.cvss_vector, v.ssvc_automatable, v.record_status, v.e3_basis,"
         " EXISTS (SELECT 1 FROM evidence hx WHERE hx.cve_id = ev.cve_id AND hx.source = 'shadowserver') AS honeypot,"
         " (SELECT COUNT(*) FROM affected a WHERE a.cve_id = ev.cve_id) AS affected_n"
         " FROM events ev"

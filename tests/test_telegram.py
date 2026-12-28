@@ -53,7 +53,7 @@ def test_min_level_setting(tg):
 def test_summary_and_escaping():
     many = [ev(f"CVE-2026-{i:04d}", 3) for i in range(1, 30)]
     msgs = telegram.messages(many, "https://h.example")
-    assert len(msgs) == 1 and "29 zafiyet" in msgs[0] and "… ve 9 zafiyet daha" in msgs[0] and "preset=urgent" in msgs[0]
+    assert len(msgs) == 1 and "29 zafiyet" in msgs[0] and "… ve 9 zafiyet daha" in msgs[0] and "/?levels=3&amp;" in msgs[0]
     assert "🔴 <b>E3 · Aktif sömürü</b> (29)" in msgs[0]
     one = telegram.messages([ev("CVE-2026-0001", 3, title="<script>&")], None)[0]
     assert "&lt;script&gt;&amp;" in one and "<b>CVE-2026-0001</b>" in one

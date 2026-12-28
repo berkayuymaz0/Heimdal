@@ -19,6 +19,10 @@ for (const p of PRESETS) {
 }
 // 3) ?preset=urgent (bildirim linki)
 assert.strictEqual(cur(paramsToState(new URLSearchParams("preset=urgent"))), "urgent");
+// Özet bildiriminin bağlantısı (telegram.summary_url): bütün parametreler uygulanır, listeye ve URL'ye aynen taşınır
+const sum = paramsToState(new URLSearchParams("levels=2,1&date_field=change&days=1&sort=changed"));
+assert.deepStrictEqual(sum, { ...DEFAULT_STATE, levels: [2, 1], days: "1", sort: "changed" });
+assert.strictEqual(stateToParams(sum).toString(), "levels=2%2C1&days=1&sort=changed");
 // 4) Seviye sırası farklı olsa da aynı preset (E2,E3 == E3,E2)
 assert.strictEqual(cur({ ...presetState("remote"), levels: [2, 3] }), "remote");
 // 5) Preset üzerinde değişiklik -> özel görünüm

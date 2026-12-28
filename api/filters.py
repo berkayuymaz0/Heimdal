@@ -10,8 +10,10 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
 from collectors import ALL
+from core.db import like
 from core.exploitability import CONFLICT_SQL
 from core.exposure import EXPOSURE_SQL
+from core.trend import TRENDING_HOURS
 
 CVE_EXACT = re.compile(r"^CVE-\d{4}-\d{4,}$", re.I)
 DEFAULT_LEVELS = (3, 2, 1)
@@ -51,7 +53,6 @@ def cwe_type(cwe: str | None) -> str | None:
         return None
     n = int(cwe[4:])
     return next((k for k, (_, ids) in CWE_TYPES.items() if n in ids), None)
-TRENDING_HOURS = 48
 
 # Son seviye yükselmesi: recompute olay yazarken vulns.last_change kolonunu günceller (indeksli)
 LAST_CHANGE = "v.last_change"
@@ -100,11 +101,6 @@ def text(name: str, value: str | None) -> str | None:
     if len(s) > MAX_TEXT:
         raise ValueError(f"{name} en çok {MAX_TEXT} karakter olabilir")
     return s or None
-
-
-def like(s: str) -> str:
-    """İçinde geçen metin için LIKE kalıbı; SQL tarafında ESCAPE '\\' ile kullanılır (% ve _ düz karakterdir)."""
-    return "%" + re.sub(r"([\\%_])", r"\\\1", s) + "%"
 
 
 @dataclass

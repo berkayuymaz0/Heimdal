@@ -204,7 +204,7 @@ def test_trend_event_only_to_opted_in(tmp_path, monkeypatch):
     monkeypatch.setattr(notifier, "_vapid", lambda: None)
     monkeypatch.setattr(notifier, "_push", lambda s, p: (sent.append((s["endpoint"], p["title"])), (True, None))[1])
     notifier.dispatch(conn)
-    assert sent == [("https://p/2", "🔥 Gündemde: CVE-2026-5 (24 saatte 9 bahsetme)")]
+    assert sent == [("https://p/2", "🔥 Gündemde: CVE-2026-5 (24 saatte 9 kişi bahsetti)")]
 
 
 @pytest.mark.parametrize("url,from_list,ok", [

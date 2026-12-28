@@ -16,6 +16,12 @@ NOT_REJECTED = "COALESCE(record_status, '') != 'rejected'"
 # Varsayılan listede görünenler (api/filters.py ile aynı ölçüt): CVE Program'da kaydı olmayan ID'ler de hariç
 LISTED = "COALESCE(record_status, '') NOT IN ('rejected', 'missing') AND COALESCE(title, '') != 'REJECTED'"
 
+
+def like(s: str) -> str:
+    """İçinde geçen metin için LIKE kalıbı; SQL tarafında ESCAPE '\\' ile kullanılır (% ve _ düz karakterdir)."""
+    return "%" + re.sub(r"([\\%_])", r"\\\1", s) + "%"
+
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS vulns (
     cve_id TEXT PRIMARY KEY,

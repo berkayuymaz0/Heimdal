@@ -263,7 +263,9 @@
       <h2>Bildirimler</h2>
       <ul class="plain">
         <li>Bir CVE'nin seviyesi <b>eşiğinize veya üstüne yükseldiğinde</b> bildirim gelir (E3, E2+ veya E1+).</li>
-        <li>Bir taramada 3'ten fazla olay varsa tek bir <b>özet bildirim</b> gönderilir; tıklayınca "Acil" görünümü açılır.</li>
+        <li>Bir taramada 3'ten fazla olay varsa tek bir <b>özet bildirim</b> gönderilir; tıklayınca son 24 saatte seviyesi yükselenlerin listesi, özetteki seviyelerle açılır.</li>
+        <li>Aktif sömürü (E3) içeren bildirim siz kapatana kadar ekranda kalır (tarayıcı destekliyorsa).</li>
+        <li><b>Uyarı satırları:</b> E3 yalnızca derleyici bir kaynağa (ör. VulnCheck) dayanıyorsa bildirimde "resmî doğrulama yok", CVE Program'da kaydı olmayan bir ID ise "CVE Program'da kaydı yok" yazar.</li>
         <li>Web Push kullanılır: sekme kapalıyken de gelir (tarayıcının arka planda açık olması yeterli).</li>
         <li><b>Bildirim yeni gelişme içindir, CVE'nin yaşına bakılmaz.</b> 2015 tarihli bir açık bugün KEV'e eklenirse bildirilir. Ama yükselmeyi tetikleyen kanıt 30 günden eski tarihliyse (ör. 2024'teki bir sömürü bildiriminin bugün bulunması, geriye dönük tarama veya yeniden sınıflandırma) seviye güncellenir, zaman çizelgesine yazılır, bildirim gitmez.</li>
         <li><b>Kanıtın tarihi kaynağın yayın tarihidir</b>, Heimdal'ın bulduğu an değil: KEV'e eklenme günü, bültenin/haberin yayın tarihi, SSVC kararının zamanı. Yayımlandıktan sonra bültene eklenen sömürü notu Heimdal'ın gördüğü gün (CERT-FR'de ilgili revizyonun, MSRC'de varsa sömürüyü bildiren revizyonun günü) sayılır; Heimdal'ın yükseltmesinden sonraki ilk sessiz yeniden okumada bulunan eski not ise bültenin yayın gününü alır. Tarih vermeyen kaynaklarda (Metasploit, Nuclei, GitHub PoC) görüldüğü gün kullanılır.</li>

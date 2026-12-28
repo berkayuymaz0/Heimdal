@@ -95,6 +95,17 @@ def site_url() -> str | None:
     return url.rstrip("/") if url else None
 
 
+def summary_url(levels, missing: bool = False) -> str:
+    """Özet bildiriminin açtığı liste: son 24 saatte yükselen CVE'ler, yalnızca özetteki seviyeler.
+    missing: özette CVE Program'da kaydı olmayan ID var (liste onları varsayılan olarak gizler)."""
+    lv = ",".join(str(x) for x in sorted(set(levels), reverse=True))
+    return f"/?levels={lv}&date_field=change&days=1&sort=changed" + ("&include_missing=1" if missing else "")
+
+
+def events_url(events: list) -> str:
+    return summary_url((e["new_level"] for e in events), any(e.get("record_status") == "missing" for e in events))
+
+
 def _cve_head(cve: str, base: str | None) -> str:
     """Başlıktaki kalın CVE (bağlantılı ya da değil); iç içe <b> üretmez."""
     return f"<b>{_cve_link(cve, base)}</b>" if base else _cve_link(cve, base)
@@ -137,6 +148,24 @@ def _lead(e, limit: int = 45) -> str:
     """Özet satırının başı: ürün (kalın) önde, yoksa boş."""
     prod = _product(e, limit)
     return f"<b>{_esc(prod)}</b> — " if prod else ""
+
+
+def warnings(e, short: bool = False) -> list[str]:
+    """Bildirime güveni azaltan durumlar, düz metin (Telegram ve push ortak). short: özet satırına sığan hali."""
+    out = []
+    if e["new_level"] == 3 and e.get("e3_basis"):
+        out.append("⚠️ resmî doğrulama yok" if short else f"⚠️ Yalnız {e['e3_basis']} bildiriyor · resmî doğrulama yok")
+    if e.get("record_status") == "missing":
+        out.append("👻 CVE kaydı yok" if short else "👻 CVE Program'da kaydı yok (RESERVED veya hatalı ID olabilir)")
+    return out
+
+
+def _warning_lines(e) -> list[str]:
+    return [html.escape(w, quote=False) for w in warnings(e)]
+
+
+def _warning_tail(e) -> str:
+    return "".join(f" · {html.escape(w, quote=False)}" for w in warnings(e, short=True))
 
 
 def _title(e, limit: int = 220) -> str:
@@ -188,8 +217,11 @@ def _single_level(e, base: str | None) -> str:
     out += [*_exposure_lines(e), _cve_head(e['cve_id'], base)]
     if _title(e):
         out.append(f"<i>{_esc(_title(e))}</i>")
+    out += _warning_lines(e)
     if e.get("trend_merged"):
         out.append(f"🔥 <b>Gündemde</b> · son 24 saatte {_esc(e.get('seen_24h') or '?')} kişi bahsetti")
+    elif e.get("mentioned"):
+        out.append(f"💬 Son 24 saatte {_esc(e['seen_24h'])} kişi bahsetti")
     p = e.get("why_parts")
     if p or e.get("why"):
         was = f" · E{e['old_level']} → E{lvl}" if e.get("old_level") is not None else ""
@@ -265,13 +297,13 @@ def messages(events: list, base: str | None = None) -> list[str]:
                     + (" 🔥" if e.get("trend_merged") else ""))
             if src:
                 line += f" · <i>{_esc(src)}</i>"
-            out.append(line)
+            out.append(line + _warning_tail(e))
             shown += 1
     if len(events) > shown:
         out.append(f"… ve {len(events) - shown} zafiyet daha")
     out += _legend(events[:shown])
     if base:
-        out += ["", f'🔗 <a href="{_esc(base)}/?preset=urgent">Tümünü Heimdal\'da gör</a>']
+        out += ["", f'🔗 <a href="{_esc(base + events_url(events))}">Tümünü Heimdal\'da gör</a>']
     return ["\n".join(out)]
 
 
@@ -286,6 +318,7 @@ def trend_messages(events: list, base: str | None = None) -> list[str]:
                      *([_product_line(e)] if _product_line(e) else []), *_exposure_lines(e), _cve_head(e['cve_id'], base)]
             if _title(e):
                 lines.append(f"<i>{_esc(_title(e))}</i>")
+            lines += _warning_lines(e)
             tail = [x for x in (_risk_line(e, with_level=True), _open_link(e["cve_id"], base)) if x]
             out.append("\n".join(lines + [""] + tail))
         return out
@@ -294,7 +327,7 @@ def trend_messages(events: list, base: str | None = None) -> list[str]:
         lines.append(f"• {_lead(e)}{_cve_link(e['cve_id'], base)}"
                      + (f" {exposure.SHORT[e['exposure']]}" if e.get("exposure") else "")
                      + (f" {LEVEL_ICON[e['new_level']]} E{e['new_level']}" if e["new_level"] else "")
-                     + f" · {_esc(e.get('seen_24h') or '?')} kişi")
+                     + f" · {_esc(e.get('seen_24h') or '?')} kişi" + _warning_tail(e))
     if len(events) > SUMMARY_IDS:
         lines.append(f"… ve {len(events) - SUMMARY_IDS} zafiyet daha")
     lines += _legend(events[:SUMMARY_IDS])
@@ -313,6 +346,7 @@ def conflict_messages(events: list, base: str | None = None) -> list[str]:
                  *([_product_line(e)] if _product_line(e) else []), _cve_head(e["cve_id"], base)]
         if _title(e):
             lines.append(f"<i>{_esc(_title(e))}</i>")
+        lines += _warning_lines(e)
         lines += ["", f"<b>{_esc(d.get('label') or '?')}</b> {verb}:"]
         if d.get("value"):
             lines.append(f"<blockquote>{_esc(_short(d['value'], 220))}</blockquote>")
