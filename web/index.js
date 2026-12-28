@@ -505,7 +505,7 @@ function fixedVersionsRow(f) {
 // Linux yama durumu: [etiket, renk, açıklama]
 const PATCH = {
   fixed: ["düzeltildi", "b-ok"],
-  fixed_except_eol: ["düzeltildi · destek dışı sürümler hariç", "b-ok", "Kalan ürünler destek dışı ya da dağıtım düzeltmeyeceğini bildirdi"],
+  fixed_except_eol: ["düzeltildi · düzeltme almayacak sürümler hariç", "b-ok", "Kalan ürünler düzeltme almayacak: destek dışı ya da dağıtım düzeltmeyeceğini bildirdi"],
   partial: ["kısmen düzeltildi", "b-warn", "Bazı paket ya da sürümlerde düzeltme bekleniyor veya yalnız Ubuntu Pro abonelerine açık"],
   pending: ["yama bekliyor", "b-warn"],
   wont_fix: ["düzeltilmeyecek", "b-weaponized", "Dağıtım etkilenen ürünlerini düzeltmeyecek"],

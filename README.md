@@ -312,8 +312,9 @@ Bu bölümdeki özellikler örnek VulnRadar projesinden uyarlandı. **Hiçbiri s
 - **Zero Day Initiative** (yayımlanmış advisory'ler, 60 dk): Advisory bağlantısı detayda gösterilir. "(0Day)" etiketli,
   yani yamasız açıklananlar için "⏳ ZDI 0-day" rozeti ve *Diğer → Yamasız açıklanmış* filtresi vardır.
 - **Linux yama durumu** (Red Hat CSAF/VEX; Ubuntu ve Debian için OSV; 60 dk): Yalnızca E2/E3 CVE'ler için çalışır. Turda en
-  fazla 400 CVE işlenir, her CVE 7 günde bir yeniden kontrol edilir; önce E3'ler ve son değişenler gelir. Durumlar: düzeltildi,
-  düzeltildi · destek dışı sürümler hariç (kalanlar destek dışı ya da dağıtım düzeltmeyeceğini bildirdi), kısmen düzeltildi (bazı
+  fazla 400 CVE işlenir, her CVE 7 günde bir yeniden kontrol edilir. Sıra: önce hiç okunmayanlar
+  (E3'ler, sonra seviyesi son yükselenler), ardından en uzun süredir okunmayanlar. Durumlar: düzeltildi,
+  düzeltildi · düzeltme almayacak sürümler hariç (kalanlar destek dışı ya da dağıtım düzeltmeyeceğini bildirdi), kısmen düzeltildi (bazı
   paket/sürümlerde), yama bekliyor, düzeltilmeyecek, inceleniyor, etkilenmiyor, kayıt yok (404 ya da geri çekilmiş kayıt).
   Çekirdekte ana `linux` paketi belirler; bulut ve donanım türevlerine (`linux-aws`, `linux-hwe` …) yalnızca ana paket kayıtta
   yoksa bakılır. Yalnız Ubuntu Pro abonelerine açık düzeltme, olağan desteği süren sürümde "kısmen" sayılır. Emin olunamayan

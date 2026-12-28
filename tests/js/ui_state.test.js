@@ -80,7 +80,7 @@ const patchStatusRow = new Function("const day = String, safeUrl = String;" + sr
   + cutTo("// Linux yama durumu: [etiket", "function pocSection(") + "; return patchStatusRow;")();
 const ps = (source, value) => ({ kind: "patch_status", source, value, url: "https://x", seen_at: "2026-12-28" });
 const row = patchStatusRow([ps("redhat", "fixed_except_eol · 3 RHSA"), ps("ubuntu", "wont_fix"), ps("debian", "investigating")]);
-assert.ok(row.includes("düzeltildi · destek dışı sürümler hariç · 3 RHSA") && row.includes(">düzeltilmeyecek<") && row.includes(">inceleniyor<"));
+assert.ok(row.includes("düzeltildi · düzeltme almayacak sürümler hariç · 3 RHSA") && row.includes(">düzeltilmeyecek<") && row.includes(">inceleniyor<"));
 assert.ok(!row.includes("okunamadı"));
 assert.ok(patchStatusRow([ps("ubuntu", "fixed")]).includes("Red Hat <span") && patchStatusRow([ps("ubuntu", "fixed")]).includes(">okunamadı<"));
 for (const odd of ["yeni_durum", "constructor", "toString", "__proto__", "", null, bad]) {

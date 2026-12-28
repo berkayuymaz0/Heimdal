@@ -57,8 +57,9 @@ def test_redhat_other_remediations_stay_open(category):
     assert redhat_status(rh(["a"], ["b"], rem=rem))[0] == "partial"
 
 
-def test_redhat_fix_and_no_fix_on_same_product_stays_open():
-    rem = [{"category": "vendor_fix", "product_ids": ["b"], "url": "https://rh/RHSA-1"}]
+@pytest.mark.parametrize("category", ["vendor_fix", "none_available"])
+def test_redhat_contradicting_no_fix_stays_open(category):
+    rem = [{"category": category, "product_ids": ["b"], "url": "https://rh/RHSA-1"}]
     assert redhat_status(rh(["a"], ["b"], ["b"], rem=rem))[0] == "partial"
     assert redhat_status(rh([], ["b"], ["b"], rem=rem))[0] == "pending"
 
@@ -130,8 +131,18 @@ def test_ubuntu_pro_fix_is_not_a_fix_for_everyone():
     assert osv(current, free) == "partial"                               # 22.04 destekte ama düzeltme yalnız abonelere
     assert osv(old) == osv(current) == "partial"
     assert osv(pkg("a", True, "Ubuntu:22.04:LTS", **pro), free) == "partial"
-    # Yalnız abonelere verilen ürünün (FIPS, Realtime) düzeltmesi o ürün için tamdır
-    assert osv(pkg("a", True, "Ubuntu:Pro:FIPS-updates:22.04:LTS", **pro), free) == "fixed"
+
+
+def test_subscriber_only_product_fix_is_not_public():
+    """FIPS ve Realtime ürünleri yalnız abonelere verilir: düzeltmeleri herkese açık düzeltme yerine geçmez."""
+    pro = {"availability": "Available with Ubuntu Pro: https://ubuntu.com/pro"}
+    old = [pkg("a", True, f"Ubuntu:Pro:{v}:LTS", **pro) for v in ("18.04", "20.04")]
+    for product in ("FIPS", "FIPS-updates", "Realtime"):
+        special = pkg("a", True, f"Ubuntu:Pro:{product}:20.04:LTS", **pro)
+        assert osv(*old, special) == "partial"
+        assert osv(pkg("a", False, "Ubuntu:20.04:LTS"), special) == "partial"
+        assert osv(special) == "partial"
+        assert osv(pkg("a", True, "Ubuntu:24.04:LTS"), special) == "fixed"       # herkese açık düzeltmeyi de bozmaz
 
 
 def test_ubuntu_release_out_of_support():
@@ -140,6 +151,9 @@ def test_ubuntu_release_out_of_support():
     assert osv(pkg("a", False, "Ubuntu:22.04:LTS"), free) == "partial"
     assert osv(pkg("a", False, "Ubuntu:25.04"), free) == "fixed_except_eol"   # ara sürüm: 9 ay
     assert osv(pkg("a", False, "Ubuntu:26.10"), free) == "partial"
+    # Adında ":LTS" olmasa da çift yılın .04 sürümü LTS'tir
+    assert osv(pkg("a", False, "Ubuntu:22.04"), free) == "partial"
+    assert osv(pkg("a", False, "Ubuntu:18.04"), free) == "fixed_except_eol"
     # Canonical "düzeltilmeyecek" demiyor; düzeltilen sürüm yoksa beklemede kalır
     assert osv(pkg("a", False, "Ubuntu:18.04:LTS")) == "pending"
 

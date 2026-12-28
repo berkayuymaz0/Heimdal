@@ -1,11 +1,12 @@
 """Linux dağıtımlarında yama durumu: Red Hat (CSAF/VEX), Ubuntu ve Debian (OSV). Yalnızca bağlam; seviyeyi değiştirmez.
 
 CVE başına istek gerektirdiği için yalnızca E2/E3 CVE'ler, turda en fazla `per_run` CVE ve CVE başına 7 günde bir
-kontrol edilir (E3 ve son değişenler önce). Debian'ın toplu JSON'u ~100 MB olduğu için OSV kullanılır.
+kontrol edilir. Sıra: önce hiç okunmayanlar (E3'ler, sonra son yükselenler), ardından en uzun süredir
+okunmayanlar. Debian'ın toplu JSON'u ~100 MB olduğu için OSV kullanılır.
 
 context(kind='patch_status', source=redhat|ubuntu|debian, value):
   fixed             etkilenen tüm paket/sürümlerde herkese açık düzeltme var
-  fixed_except_eol  düzeltildi; düzeltilmeyen kısım destek dışı ya da dağıtım düzeltmeyeceğini bildirdi
+  fixed_except_eol  düzeltildi; kalan ürünler düzeltme almayacak (destek dışı ya da dağıtım düzeltmeyeceğini bildirdi)
   partial           bazı paket/sürümlerde düzeltildi, bazılarında hâlâ bekliyor (ya da düzeltme yalnız Ubuntu Pro'da)
   pending           dağıtım etkilendiğini kabul ediyor, düzeltme yok
   wont_fix          etkilenen hiçbir ürün düzeltilmeyecek
@@ -38,7 +39,8 @@ RECHECK_DAYS = 7
 MAX_BYTES = 20_000_000
 TIMEOUT = (10, 30)       # bağlantı, okuma (sn)
 # Bir dağıtım art arda bu kadar CVE'de yanıt vermezse turun kalanında ona sorulmaz: her istek yeniden denemelerle
-# dakikalarca sürebildiği için ağ kesintisinde tur bir saati aşıyordu. Diğer dağıtımlar sürer.
+# dakikalarca sürebildiği için ağ kesintisinde tur bir saati aşıyordu
+# (bu sınırla en çok ~20 dk). Diğer dağıtımlar sürer.
 MAX_FAILURES = 16
 SOURCES = {"redhat": "Red Hat", "ubuntu": "Ubuntu", "debian": "Debian"}
 # Turda ~1.200 istek atılır; birkaç geçici hata (zaman aşımı, 5xx) olağandır. O CVE'ler kaydedilmediği için sonraki
@@ -102,9 +104,9 @@ def redhat_status(doc: dict) -> tuple[str, list[str], str | None]:
     def products(category):
         return {p for r in rem if r.get("category") == category for p in r.get("product_ids") or []}
     affected = set(st.get("known_affected") or [])
-    # Yalnızca no_fix_planned: "none_available" (henüz yok, ertelendi) düzeltme beklemeyi sürdürür. Hem düzeltmesi hem
-    # "düzeltilmeyecek" notu olan ürün çelişkilidir, bekliyor sayılır.
-    waiting = affected - (products("no_fix_planned") - products("vendor_fix"))
+    # Yalnızca no_fix_planned: "none_available" (henüz yok, ertelendi) düzeltme beklemeyi sürdürür. "Düzeltilmeyecek" notunun
+    # yanında düzeltmesi ya da "henüz yok" notu da olan ürün çelişkilidir, bekliyor sayılır.
+    waiting = affected - (products("no_fix_planned") - products("vendor_fix") - products("none_available"))
     if st.get("fixed"):
         status = "partial" if waiting or st.get("under_investigation") else "fixed_except_eol" if affected else "fixed"
     elif waiting:
@@ -124,6 +126,7 @@ def redhat_status(doc: dict) -> tuple[str, list[str], str | None]:
 # "no-dsa" (acil güncelleme çıkmayacak) OSV'de yer almaz; düzeltmesi yoksa bekliyor sayılır.
 _DEBIAN_NO_FIX = {"end-of-life", "unimportant"}
 _UBUNTU_RELEASE = re.compile(r"^Ubuntu:.*?(\d\d)\.(\d\d)(:LTS)?")
+_SUBSCRIBER_PRODUCT = re.compile(r"Ubuntu:Pro:\D")       # yalnız abonelere verilen ürün: FIPS, FIPS-updates, Realtime
 
 
 def _has_fix(entry: dict) -> bool:
@@ -137,18 +140,17 @@ def _has_fix(entry: dict) -> bool:
 
 
 def _ubuntu_expired(ecosystem: str, today: date) -> bool:
-    """Ubuntu sürümünün herkese açık desteği bitti mi? LTS 5 yıl (Mayıs sonu), ara sürüm 9 ay."""
+    """Ubuntu sürümünün herkese açık desteği bitti mi? LTS (çift yılın .04 sürümü) 5 yıl, Mayıs sonu; ara sürüm 9 ay."""
     m = _UBUNTU_RELEASE.match(ecosystem)
     if not m:
         return False
     months = (today.year - 2000 - int(m[1])) * 12 + today.month - int(m[2])
-    return months > (61 if m[3] else 9)
+    lts = m[3] or int(m[1]) % 2 == 0 and m[2] == "04"
+    return months > (61 if lts else 9)
 
 
 def _pro_only(entry: dict, ecosystem: str) -> bool:
-    """Düzeltme yalnız Ubuntu Pro abonelerine mi? FIPS, Realtime gibi zaten yalnız aboneye verilen ürünler sayılmaz."""
-    if re.match(r"Ubuntu:Pro:\D", ecosystem):
-        return False
+    """Düzeltme yalnız Ubuntu Pro abonelerine mi?"""
     availability = (entry.get("ecosystem_specific") or {}).get("availability") or ""
     return ecosystem.startswith("Ubuntu:Pro:") or "Ubuntu Pro" in availability
 
@@ -170,13 +172,15 @@ def osv_status(doc: dict, today: date | None = None) -> str:
         any_fix |= fix
         if fix and not _pro_only(a, ecosystem):
             kinds.add("fixed")
+        elif fix and _SUBSCRIBER_PRODUCT.match(ecosystem):
+            continue                            # herkese açık düzeltme değildir ama başka ürünü de açık bırakmaz
         elif not fix and (a.get("ecosystem_specific") or {}).get("urgency") in _DEBIAN_NO_FIX:
             kinds.add("no_fix")
         else:
             kinds.add("expired" if _ubuntu_expired(ecosystem, today) else "open")
     if "open" not in kinds and "fixed" in kinds:
         return "fixed" if kinds == {"fixed"} else "fixed_except_eol"
-    if kinds == {"no_fix"}:
+    if kinds == {"no_fix"} and not any_fix:
         return "wont_fix"
     return "partial" if any_fix else "pending"
 
