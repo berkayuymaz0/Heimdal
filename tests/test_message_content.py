@@ -361,8 +361,20 @@ def test_vendor_argument_is_cut(dbx):
     assert "x" * 60 in text and "x" * 61 not in text
 
 
+def test_vendor_date_ignores_rise_to_lost_level(dbx, clock):
+    """0→2, 2→3, sonra E2'ye düşüş: /vendor, E2'yi veren yükselmenin gününü gösterir (last_change ile aynı ölçüt)."""
+    vuln(dbx, CVE, 0, vendor="Acme", product="Gate")
+    go(dbx, clock, CVE, 2, sent=True)
+    risen = clock[0]
+    go(dbx, clock, CVE, 3, hours=96, sent=True)
+    lost = clock[0]
+    go(dbx, clock, CVE, 2, hours=96)
+    text = telegram_bot.vendor_reply(dbx, "acme", None, clock[0])
+    assert f"🟠 · {risen:%d.%m}" in text and f"{lost:%d.%m}" not in text
+
+
 def test_vendor_uses_current_level_and_listed(dbx):
-    vuln(dbx, "CVE-2026-2001", 2, vendor="Acme", product="Gate")
+    vuln(dbx, "CVE-2026-2001", 2, vendor="Acme", product="Gate", last_change=db.now())
     vuln(dbx, "CVE-2026-2002", 1, vendor="Acme", product="Gate")
     vuln(dbx, "CVE-2026-2003", 3, vendor="Acme", product="Gate", record_status="missing")
     for i in (1, 2, 3):

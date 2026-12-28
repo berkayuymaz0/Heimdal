@@ -126,10 +126,10 @@ PLACEHOLDER_VENDORS = {"n/a", "na", "unknown", "-"}
 
 
 def _rows(conn, where: str, args) -> list[dict]:
-    """Mesaj satırlarının CVE'leri (vulns v): güncel seviye (lvl), son yükselme anı (at) ve erişim etiketi."""
+    """Mesaj satırlarının CVE'leri (vulns v): güncel seviye (lvl), son yükselme anı (at: last_change) ve erişim etiketi."""
     rows = [dict(r) for r in conn.execute(
         "SELECT v.cve_id, v.e_level lvl, v.vendor, v.product, v.epss, v.seen_24h, v.cvss_vector, v.ssvc_automatable,"
-        " (SELECT MAX(ev.at) FROM events ev WHERE ev.cve_id = v.cve_id AND ev.kind = 'level' AND ev.notified != 2) at,"
+        " v.last_change at,"
         " EXISTS (SELECT 1 FROM evidence hx WHERE hx.cve_id = v.cve_id AND hx.source = 'shadowserver')"
         f" honeypot FROM vulns v WHERE {where}", args)]
     for r in rows:
