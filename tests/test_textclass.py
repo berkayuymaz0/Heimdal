@@ -770,6 +770,237 @@ def test_clause_combinations():
     assert not wrong
 
 
+# ---------------- "not been": yalanlama yalnızca öznesi sömürü olunca ----------------
+
+@pytest.mark.parametrize("text", _spellings([
+    "There have not been any reports of this vulnerability being exploited in the wild.",
+    f"There have not been any reports of {A} being exploited in the wild.",
+    "There have not been any reports that this vulnerability has been exploited.",
+    "There has not been any evidence that this vulnerability has been exploited in the wild.",
+    "We have not been notified that this vulnerability has been exploited.",
+    "There have not been verified reports of exploitation.",
+    "There have not been publicly reported attacks.",
+    "Active exploitation of this vulnerability has not been identified.",
+    "Active exploitation has not been confirmed.",
+    "Active exploitation has not been publicly reported.",
+]))
+def test_not_been_about_exploitation_is_a_denial(text):
+    assert classify(text)[0] is None
+    assert denial(text)[0] == "denial"
+
+
+@pytest.mark.parametrize("text", _spellings([
+    "This vulnerability is being actively exploited in the wild, but the threat actor behind the exploitation has not been"
+    " identified.",
+    "This vulnerability has been exploited in the wild, but the group behind the exploitation has not been identified.",
+    "The vulnerability is being actively exploited; the source of the exploitation has not been identified.",
+    "The vulnerability has been exploited in the wild, but the full scope of exploitation has not been identified.",
+    "The vulnerability has been exploited in the wild, but the extent of exploitation has not been confirmed.",
+    "Active exploitation has been confirmed, but victims of the exploitation have not been publicly identified.",
+    "The threat actor behind the active exploitation of this vulnerability has not been identified.",
+    # Kısıtlayan yan cümle kendi yan cümlesindeki iddiayı düşürmez
+    "The vulnerability has been exploited in the wild, but it has not been widely exploited.",
+    "The vulnerability has been exploited in the wild, but there have not been reports of widespread exploitation.",
+    "This vulnerability is being actively exploited in the wild, but customers have not been notified of attacks.",
+]))
+def test_not_been_about_something_else_keeps_the_claim(text):
+    assert classify(text)[0] == "active"
+    assert denial(text)[0] is None
+
+
+@pytest.mark.parametrize("text", _spellings(["The threat actor behind the exploitation has not been identified."]))
+def test_unidentified_attacker_is_not_a_denial(text):
+    assert classify(text)[0] is None
+    assert denial(text)[0] is None
+
+
+# Dördüncü tur sonrası elle yazılıp değerlendirilen üretici cümleleri
+@pytest.mark.parametrize("text", _spellings([
+    "There have not been any reports of exploitation of this vulnerability to date.",
+    "There has not been any evidence to suggest that this flaw has been exploited in the wild.",
+    "There have not been any indications that CVE-2026-0001 or CVE-2026-0002 has been exploited in the wild.",
+    "At the time of publication, there have not been any reports of active exploitation.",
+    "There have not been any reports of the vulnerability in FortiOS being actively exploited.",
+    "As of December 28 active exploitation has not been confirmed.",
+    "As of today, active exploitation of this vulnerability has not been reported.",
+    "To date, attacks exploiting this vulnerability have not been reported.",
+    "Zero-day attacks have not been reported.",
+    "Reports of active exploitation have not been confirmed.",
+    "Evidence of active exploitation has not been found.",
+    "Evidence that this vulnerability has been exploited in the wild has not been found.",
+    "Although a PoC is public, active exploitation has not been confirmed.",
+    "A PoC has been released, but exploitation in the wild has not been confirmed.",
+    "It has not been confirmed that this vulnerability has been exploited in the wild.",
+    "Cisco PSIRT has not been notified of any active exploitation of this issue.",
+    "The vendor has not been informed of any active exploitation.",
+    "Palo Alto Networks has not been made aware that this vulnerability is being actively exploited.",
+    "We have not been advised of any instances of this vulnerability being actively exploited.",
+    "Active exploitation of CVE-2026-0001 and CVE-2026-0002 has not been confirmed.",
+    "Active exploitation of the flaw by ransomware groups has not been confirmed.",
+    "This vulnerability has not been exploited in the wild as far as we know.",
+    "The issue has not been publicly disclosed or exploited in the wild.",
+    "Active exploitation attempts have not been detected.",
+    "These vulnerabilities have not been used in active attacks.",
+    "Researchers say active exploitation has not been confirmed.",
+    "CISA states that active exploitation has not been verified.",
+    "There have not been any publicly confirmed cases of active exploitation at the time of writing.",
+    "There have not been any reports of active exploitation from customers.",
+    "There have not been any reports from customers of active exploitation.",
+    "There have not been any known instances of this issue being actively exploited.",
+    "There has not been any known active exploitation of these vulnerabilities in the wild.",
+    "There have not been any reports of attackers actively exploiting this vulnerability in the wild.",
+    "There have not been any reports of this being exploited in the wild.",
+    "There have not been any reports of these being actively exploited.",
+    "There has not been any indication of these issues being actively exploited in the wild.",
+    "There has not been any public disclosure or active exploitation of this vulnerability.",
+    "So far there have not been any reports of active exploitation.",
+    "This issue was found internally and there have not been any reports of it being exploited in the wild.",
+    "We have not been contacted about active exploitation of this vulnerability.",
+    "Our team has not been alerted to any active exploitation.",
+    "Juniper SIRT has not been made aware of any active exploitation of this vulnerability.",
+    "The Acme security team has not been made aware of active exploitation of this vulnerability.",
+    "Exploitation of this vulnerability in the wild has not been reported to Acme.",
+    "In-the-wild exploitation of CVE-2026-0001 has not been reported.",
+    "Currently, active exploitation in the wild has not been reported.",
+    "Active exploitation of the vulnerability described in this advisory has not been reported.",
+    "Active exploitation of this vulnerability, tracked as CVE-2026-0001, has not been confirmed.",
+    "Active exploitation of these flaws has not been independently confirmed by Acme.",
+    "According to the vendor, active exploitation has not been confirmed.",
+    "Acme believes active exploitation has not been established.",
+    "Public reporting indicates that active exploitation has not been observed.",
+    "No PoC exists and active exploitation has not been reported.",
+    "Active, in-the-wild exploitation has not been confirmed.",
+    "Active exploitation (as of 12 December) has not been confirmed.",
+    "Active exploitation or public disclosure of this flaw has not been reported.",
+    "Attacks in the wild have not been confirmed.",
+    "Active exploitation has not been publicly disclosed.",
+    "The vulnerability has not been known to be exploited in the wild.",
+    "The vulnerability has not been seen exploited in the wild.",
+    "Confirmed active exploitation has not been documented.",
+    "For CVE-2026-0001, active exploitation has not been confirmed.",
+    "In our telemetry active exploitation has not been identified.",
+    "For this vulnerability active exploitation has not been reported.",
+    "The vulnerability has not been actively or publicly exploited.",
+    "While active exploitation has not been confirmed, customers should patch immediately.",
+    "Although there have not been any reports of this vulnerability being exploited, we recommend upgrading.",
+    "There have not been any reports of attacks against this vulnerability.",
+    "There have not been any reports of attacks exploiting CVE-2026-0001 in the wild.",
+    "The Cisco PSIRT has not been made aware of any malicious use of the vulnerability.",
+    "We have not been made aware of any malicious use of this vulnerability.",
+    "We have not been made aware of any exploit attempts in the wild.",
+    "Active exploitation attempts have not been reported.",
+    "There have not been any reports of malicious activity exploiting this vulnerability in the wild.",
+    "There have not been any reports of malicious use of this issue.",
+    "We have not been made aware of any public announcements or malicious use of the vulnerability.",
+    "Acme has not been made aware of any security breach or active exploitation.",
+]))
+def test_not_been_variation_is_denial(text):
+    assert classify(text)[0] is None
+    assert denial(text)[0] == "denial"
+
+
+@pytest.mark.parametrize("text", _spellings([
+    "The vulnerability is being actively exploited in the wild, but the attacks have not been attributed to any"
+    " group.",
+    "This vulnerability is being actively exploited in the wild, but the initial access vector has not been"
+    " confirmed.",
+    "The vulnerability has been exploited in the wild, but the number of systems affected by the exploitation has"
+    " not been confirmed.",
+    "The vulnerability has been exploited in the wild, but there have not been any reports of data theft.",
+    "The vulnerability has been exploited in the wild, but there have not been any further attacks since the patch.",
+    "The vulnerability has been exploited in the wild, but there have not been any attacks against our cloud"
+    " customers.",
+    "The vulnerability is being actively exploited in the wild; the motive for the exploitation has not been"
+    " established.",
+    "The vulnerability is being actively exploited in the wild, although a fix has not been released.",
+    "This flaw is being exploited in the wild, but a CVSS score has not been assigned.",
+    "The vulnerability is being actively exploited in the wild, but it has not been used in ransomware attacks.",
+    "The vulnerability is being actively exploited in the wild, but it has not been added to the KEV catalog.",
+    "The vulnerability has been exploited in the wild, but indicators of compromise have not been published.",
+    "The vulnerability has been exploited in the wild and the identity of the attackers has not been confirmed.",
+    "The vulnerability has been exploited in the wild, but the method of exploitation has not been publicly reported.",
+    "The vulnerability has been exploited in the wild, but the date of first exploitation has not been established.",
+    "While the group responsible for the attacks has not been identified, the vulnerability is being actively"
+    " exploited in the wild.",
+    "The attackers have not been identified, but this vulnerability is being actively exploited in the wild.",
+    "The vulnerability has been exploited in the wild, but there has not been widespread exploitation.",
+    "Systems that have not been updated are being actively exploited.",
+    "The vulnerability is being actively exploited in the wild, and affected users have not been informed of the"
+    " attacks.",
+    "This vulnerability has been exploited in the wild, but the scope of the attacks has not been verified.",
+    "The vulnerability has been exploited in the wild, but affected organizations have not been named.",
+    "The flaw has been exploited in the wild, but customers have not been notified that this vulnerability has"
+    " been exploited.",
+    "The vulnerability is being actively exploited in the wild, but the exploitation timeline has not been confirmed.",
+    "The vulnerability is being actively exploited in the wild, but attribution has not been confirmed.",
+    "The vulnerability is being actively exploited in the wild, and the full impact has not been determined.",
+    "The vulnerability has been exploited in the wild, but the attack vector has not been identified.",
+    "The vulnerability has been exploited in the wild, but a link to earlier attacks has not been confirmed.",
+    "The vulnerability has been exploited in the wild, but customer data has not been compromised.",
+    "The vulnerability is being actively exploited in the wild, but a workaround has not been identified.",
+    "The vulnerability is being actively exploited in the wild, but it has not been fixed in version 7.",
+    "The payload delivered during active exploitation has not been identified.",
+    "The vulnerability has been exploited in the wild, but it has not been linked to ransomware attacks.",
+    "The vulnerability has been exploited in the wild, but there have not been any ransomware attacks.",
+    "The vulnerability has been exploited in the wild, but there have not been any successful attacks on patched"
+    " systems.",
+    "The vulnerability has been exploited in the wild, but there have not been any reports of attacks on other"
+    " products.",
+    "The vulnerability has been exploited in the wild, but post-exploitation activity has not been identified.",
+    "The vulnerability is being actively exploited in the wild, but it has not been listed as exploited by CISA.",
+    "The vulnerability is being actively exploited in the wild, but the disclosure of the attacks has not been"
+    " confirmed.",
+    "The vulnerability is being actively exploited in the wild, but the users targeted in the attacks have not"
+    " been identified.",
+    "In the campaign, this vulnerability has been exploited in the wild, but the targets of the attacks have not"
+    " been identified.",
+    "Since May the vulnerability has been exploited in the wild, but the operators running the attacks have not"
+    " been identified.",
+    "Hackers are actively exploiting the flaw, but the first exploitation date has not been established.",
+    "Active exploitation has been observed in the wild, but the attack chain has not been confirmed.",
+    "The vulnerability has been exploited in the wild, but the root cause has not been identified.",
+    "The vulnerability is being actively exploited in the wild; patches have not been released for version 5.",
+    "CISA has confirmed active exploitation, but federal agencies have not been identified as victims.",
+    "The vulnerability has been exploited in the wild, but there have not been any attacks against customers on"
+    " version 8.",
+    "The vulnerability has been exploited in the wild, but there have not been attacks on systems running Linux.",
+    "There have not been any attacks against customers on version 8, but the vulnerability has been exploited in"
+    " the wild.",
+    "While the scope of the exploitation has not been confirmed, this vulnerability is being actively exploited in"
+    " the wild.",
+    "Although it has not been widely exploited, the vulnerability has been exploited in the wild.",
+    "The vulnerability has been exploited in the wild, but customers have not been made aware of the attacks.",
+    "The vulnerability has been exploited in the wild, but malicious activity on patched systems has not been the"
+    " focus of the report.",
+]))
+def test_not_been_variation_is_active(text):
+    assert classify(text)[0] == "active"
+    assert denial(text)[0] is None
+
+
+@pytest.mark.parametrize("text", _spellings([
+    "There has not been a patch for the flaw used in the attacks.",
+    "There have not been any reports of data theft in these attacks.",
+    "The attacks have not been attributed to a known group.",
+    "The malware used in the attacks has not been identified.",
+    "Details concerning the exploitation have not been confirmed.",
+    "The method used to achieve exploitation has not been identified.",
+    "The impact of the exploitation has not been established.",
+    "The number of victims of the attacks has not been confirmed.",
+    "Indicators for the attacks have not been published.",
+    "There have not been any further attacks since May.",
+    "Exploit code has not been published.",
+    "The tool used after exploitation has not been identified.",
+    "There has not been any change to the attack surface.",
+    "The product has not been evaluated for attacks.",
+    "The users affected by the attacks have not been notified.",
+    "In the attacks observed so far, customer data has not been identified as a target.",
+]))
+def test_not_been_variation_is_neither(text):
+    assert classify(text)[0] is None
+    assert denial(text)[0] is None
+
+
 # ---------------- süre: bültenler yüzlerce KB olabilir ----------------
 
 @pytest.mark.parametrize("chunk", [
