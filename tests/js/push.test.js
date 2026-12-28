@@ -47,7 +47,10 @@ async function open({ sub = null, permission = "granted", server = {}, stored = 
         setItem() { throw new Error("QuotaExceededError"); } }
       : storage !== "ok" ? new Proxy({}, { get() { throw new Error("SecurityError"); } })
       : { getItem: k => saved[k] ?? null, setItem: (k, v) => { saved[k] = String(v); }, removeItem: k => { delete saved[k]; } },
-    caches: storage === "yok" ? undefined : { open: async () => ({ match: async k => k in cached ? {} : undefined, put: async (k, r) => { cached[k] = await r.json(); }, delete: async k => delete cached[k] }) },
+    caches: storage === "yok" ? undefined : { open: async () => ({ match: async k => k in cached ? {} : undefined, put: async (k, r) => { cached[k] = await r.json(); }, delete: async k => {
+      if (k === "/push-kapali" && browser.failDelete-- > 0) throw new Error("UnknownError");
+      return delete cached[k];
+    } }) },
     fetch: async (url, opt = {}) => {
       const body = opt.body ? JSON.parse(opt.body) : undefined;
       calls.push([url, body]);
@@ -333,6 +336,21 @@ const status = (known, min_level = null, notify_trending = false) => () => reply
     assert.ok("/push-kapali" in p.cached && !p.state().startsWith("açık"));
     await p.click("pushEnable");
     assert.ok(!("/push-kapali" in p.cached) && p.state().startsWith("açık"));
+  }
+  // Açarken işaret silinemezse: geçici hatada yeniden denenir, kalıcı hatada açma görünür biçimde başarısız olur (yoksa
+  // "açıldı" denir ve sonraki sayfa açılışı bildirimleri sessizce kapatırdı)
+  for (const [failures, shown] of [[1, "Bildirimler açıldı"], [99, "Bildirim açılamadı: önceki kapatma bilgisi silinemedi; sayfayı yenileyip yeniden deneyin"]]) {
+    const browser = fresh(), b = backend({ a: 2 });
+    p = await open({ browser, sub: { endpoint: "a" }, server: b.server });
+    await p.click("pushDisable");
+    browser.failDelete = failures;
+    await p.click("pushEnable");
+    assert.strictEqual(p.toasts.at(-1), shown);
+    const on = shown === "Bildirimler açıldı";
+    assert.deepStrictEqual([!!browser.current, p.state().startsWith("açık")], [on, on]);
+    browser.failDelete = 0;
+    p = await open({ browser, server: b.server });
+    assert.strictEqual(p.state().startsWith("açık"), on);
   }
   // Tarayıcıda abonelik yokken (yarım kalmış yenileme) kapatılınca da işaret yazılır, yenileme işareti silinir
   {

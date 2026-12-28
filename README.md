@@ -538,7 +538,7 @@ değişmişse yeni adres eskisinin yerine geçer (`POST /api/push/renew`), eşik
 gizli bilgi sayılır: yalnızca istek gövdesinde gönderilir, günlüğe yazılmaz.
 İki sekme aynı anda açıksa yenileme, açma ve kapatma sırayla yapılır (`navigator.locks`; yoksa sırasız). **Kapat** kalıcıdır: tarayıcı
 aboneliğin bırakılmasını yenileme diye bildirse de service worker yeniden abone olmaz; araya giren ya da yarıda kesilen bir işlem aboneliği
-bıraktıysa sonraki sayfa açılışı kapatmayı tamamlar.
+bıraktıysa sonraki sayfa açılışı kapatmayı tamamlar. **Aç** da kalıcıdır: önceki kapatmanın bilgisi silinemezse "açıldı" denmez, hata gösterilir.
 
 Web Push yalnızca **HTTPS veya localhost** üzerinde çalışır. Sunucuyu ağda paylaşacaksanız önüne
 TLS sonlandıran bir ters vekil (Caddy, nginx) koyun ve `HEIMDAL_PUBLIC=1` ile çalıştırın. VAPID anahtarı `data/vapid_private.pem`

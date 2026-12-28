@@ -47,6 +47,17 @@ async function newSubscription() {
   return self.registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: Uint8Array.from(raw, c => c.charCodeAt(0)) });
 }
 
+// İşarete bakmak ile aboneliği geri almak arasında sayfada yeniden açılırsa yeni abonelik silinirdi: sayfayla aynı kilit
+// (index.js, pushExclusive) alınır. Kilit yoksa ya da 15 sn içinde alınamazsa kilitsiz yapılır.
+async function exclusive(work) {
+  let started = false;
+  const run = () => { started = true; return work(); };
+  try {
+    if (self.navigator?.locks) return await self.navigator.locks.request("heimdal-push", { signal: AbortSignal.timeout(15000) }, run);
+  } catch (e) { if (started) throw e; }
+  return run();
+}
+
 async function renewSubscription(event) {
   const cache = await self.caches.open(PUSH_CACHE);
   if (await cache.match(PUSH_OFF)) return;
@@ -55,10 +66,11 @@ async function renewSubscription(event) {
   if (!old) return;
   const sub = event.newSubscription || await self.registration.pushManager.getSubscription() || await newSubscription();
   try { await moveSubscription(cache, saved, old, sub); } finally {
-    if (await cache.match(PUSH_OFF)) {
+    await exclusive(async () => {
+      if (!await cache.match(PUSH_OFF)) return;
       await cache.delete(PUSH_SAVED);
       await Promise.allSettled([sub.unsubscribe(), post("/api/push/unsubscribe", { endpoint: sub.endpoint })]);
-    }
+    });
   }
 }
 

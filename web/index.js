@@ -1199,6 +1199,17 @@ async function pushCache(use) {
   try { return await use(await caches.open("heimdal-push")); } catch (e) { console.warn("push bilgisi saklanamadı", e); }
 }
 const turnedOff = async () => !!await pushCache(c => c.match(PUSH_OFF));
+// İşaret silinmeden açılırsa sonraki sayfa açılışı bildirimleri sessizce kapatırdı: silinemezse açma hata verir.
+// Depo hiç açılamıyorsa işaret de okunamaz, engel değildir.
+async function clearTurnedOff() {
+  let failed;
+  for (let i = 0; i < 2; i++) {
+    failed = false;
+    await pushCache(async c => { failed = true; await c.delete(PUSH_OFF); failed = false; });
+    if (!failed) return;
+  }
+  throw new Error("önceki kapatma bilgisi silinemedi; sayfayı yenileyip yeniden deneyin");
+}
 let pushOff = false;   // bu sayfada kapatıldı: worker'ın geri almakta olduğu abonelik panelde görünmesin
 // Yenileme, açma ve kapatma sekmeler arasında sırayla yapılır: hepsi aynı aboneliği ve yenileme işaretini değiştirir.
 // Kilit yoksa ya da LOCK_WAIT içinde alınamazsa (onu tutan sekme donmuş olabilir) kilitsiz sürer.
@@ -1335,8 +1346,8 @@ async function enablePush() {
     if (await Notification.requestPermission() !== "granted") { toast("Bildirim izni verilmedi"); return renderPush(); }
     const wasOn = pushServer?.known === true;
     await pushExclusive(async () => {
+      await clearTurnedOff();
       pushOff = false;
-      await pushCache(c => c.delete(PUSH_OFF));
       savePrefs(prefs);   // abonelikle kayıt arasında kesilirse sonraki sayfa açılışı seçilen eşikle kaydeder
       await registerPush(await matchingSub(prefs, pushServer?.known === false), prefs);
     });

@@ -7,7 +7,9 @@ console.warn = () => {};   // yenileme hatası senaryosunun günlüğü çıktı
 const on = {}, shown = [], opened = [];
 // Abonelik yenileme için sahte tarayıcı ve sunucu; her senaryo ayarlar
 const cache = {}, push_ = { current: null, granted: true, made: 0 }, server = { renew: 200, sent: [] };
+const navigator_ = {};
 new Function("self", src)({
+  navigator: navigator_,
   addEventListener: (name, fn) => { on[name] = fn; },
   skipWaiting() {},
   location: { origin: "https://h" },
@@ -102,6 +104,17 @@ async function push(payload) {
     const sent = await change({ oldSubscription: sub("eski") }, { saved: prefs, renew });
     assert.deepStrictEqual([sent.at(-1), dropped, cache["/push-abonelik"]], [[U, { endpoint: "abone" }], ["abone"], undefined], offAt + renew);
   }
+  // Geri alma sayfanın kilidini bekler: kullanıcı o arada yeniden açtıysa yeni abonelik silinmez
+  Object.assign(server, { offAt: R }); dropped.length = 0;
+  const asked = [];
+  navigator_.locks = { request: async (name, o, fn) => { asked.push(name); delete cache["/push-kapali"]; return fn(); } };
+  assert.deepStrictEqual(await change({ oldSubscription: sub("eski") }, { saved: prefs }), [renewed("eski", "abone")]);
+  assert.deepStrictEqual([asked, dropped], [["heimdal-push"], []]);
+  // Kilit alınamazsa kapatma yine üstündür
+  navigator_.locks = { request: async () => { throw new Error("AbortError"); } };
+  await change({ oldSubscription: sub("eski") }, { saved: prefs });
+  assert.deepStrictEqual(dropped, ["abone"]);
+  delete navigator_.locks;
   server.offAt = null; dropped.length = 0;
   await change({ oldSubscription: sub("eski") }, { saved: prefs });
   assert.deepStrictEqual(dropped, []);
