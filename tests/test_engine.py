@@ -20,7 +20,7 @@ from collectors import cvelist, vulnrichment
 from collectors import poctrust as pt
 from collectors.base import Collector
 from collectors.patchstatus import PatchStatusCollector
-from core import db, heartbeat, http, notifier, scanner as scanner_mod
+from core import db, exploitability, heartbeat, http, notifier, scanner as scanner_mod
 from core.scanner import Scanner
 from tests.test_integrity import CVE, Fine, dbx, level, state  # noqa: F401
 from tests.test_poctrust_queue import OK_RES, _repos
@@ -190,6 +190,38 @@ def test_five_minute_source_runs_in_every_round(dbx, monkeypatch):  # noqa: F811
     assert order == ["x", "x"]
 
 
+@pytest.mark.parametrize("addresses", [1, 2, 4, 8])
+def test_round_of_all_sources_in_a_silent_outage_stays_under_the_watchdog(dbx, monkeypatch, addresses):  # noqa: F811
+    """Paketler düşürülüyor (bağlantı reddedilmez, zaman aşımına uğrar). Bağlantı sınırı sunucunun her adresi için ayrı
+    işler. Gerçek toplayıcılar, sahte saat; 8 işçili kaynakta bekleme işçilere bölünür."""
+    main, clock = threading.get_ident(), [time.time()]
+
+    def advance(seconds):
+        clock[0] += seconds if threading.get_ident() == main else seconds / PatchStatusCollector.workers
+
+    def connect(address, timeout=None, *a, **kw):
+        advance(timeout * addresses)
+        raise socket.timeout("timed out")
+    for token in ("GITHUB_TOKEN", "VULNCHECK_API_TOKEN"):
+        monkeypatch.setenv(token, "t")
+    _repos(dbx, 5)
+    for i in range(60):
+        db.add_evidence(dbx, f"CVE-2026-{5000 + i}", "cisa_kev", "active", "u")
+    exploitability.recompute(dbx, [r[0] for r in dbx.execute("SELECT cve_id FROM vulns")], emit_events=False)
+    dbx.commit()
+    s = Scanner(collectors.ALL)
+    with monkeypatch.context() as m:
+        m.setattr("urllib3.connection.connection.create_connection", connect)
+        m.setattr(time, "time", lambda: clock[0])
+        m.setattr(time, "monotonic", lambda: clock[0])
+        m.setattr(time, "sleep", advance)
+        t0 = clock[0]
+        res = s.scan(force=True)
+        minutes = (clock[0] - t0) / 60
+    assert s.round_failed(res) is True and len(res) == len(collectors.ALL) + 1
+    assert minutes * 60 < scanner_mod.STALL_SECONDS < scanner_mod.WATCHDOG_SECONDS, f"{minutes:.0f} dakika"
+
+
 # ---------------- Sıra ve bildirimler ----------------
 
 def test_dispatch_runs_before_slow_sources(dbx, monkeypatch):  # noqa: F811
@@ -226,6 +258,14 @@ def test_between_slow_sources_only_active_exploitation_is_sent(dbx, monkeypatch,
     res = s.scan(force=True)
     assert len(sent) == expected and sum(sent) == 1
     assert [r for r in res if r["source"] == "push"] == [{"source": "push", "status": "ok", "events": 1}]
+
+
+def test_conflict_does_not_trigger_an_extra_dispatch(dbx, monkeypatch):  # noqa: F811
+    """Çelişki olayı da new_level = 3 taşır ama yeni bir sömürü değildir: turun sonunu bekler."""
+    sent = []
+    monkeypatch.setattr(notifier, "dispatch", lambda c: sent.append(1) or {"status": "ok"})
+    Scanner([source("s1", collect=lambda: _event(dbx, CVE, 3, "conflict") or [], slow=True), source("s2", slow=True)]).scan(force=True)
+    assert len(sent) == 2
 
 
 def test_failed_dispatch_is_reported_and_scan_goes_on(dbx, monkeypatch):  # noqa: F811
@@ -588,6 +628,71 @@ def test_conditional_get_has_the_same_deadline(server, dbx):  # noqa: F811
     c._conn, c._pending = dbx, {}
     with pytest.raises(http.DeadlineExceeded):
         c.fetch(url, deadline=0.5)
+
+
+@pytest.mark.parametrize("given,used", [(60, (10, 60)), (5, (5, 5)), ((10, 30), (10, 30)), ((30, 90), (10, 90)), (None, (10, None))])
+def test_connect_timeout_is_short_and_separate(monkeypatch, given, used):
+    seen = []
+
+    def get(url, **kw):
+        seen.append(kw["timeout"])
+        raise requests.ConnectTimeout("x")
+    monkeypatch.setattr(http._session, "get", get)
+    with pytest.raises(requests.ConnectTimeout):
+        http.get("https://example.org", timeout=given)
+    assert seen == [used]
+
+
+def test_retried_error_with_a_dripping_body_is_cut(server):
+    """5xx yanıtının gövdesi yeniden denemeden önce okunur; o sırada da soket süreye bağlıdır."""
+    url, hits = server(lambda c, _: server.drip(c, b"HTTP/1.1 503 Busy\r\nContent-Length: 1000\r\n\r\n"))
+    _times_out(url)
+    assert len(hits) == 1
+
+
+@pytest.mark.parametrize("first", ["/503", "/redirect", "/finished"])
+def test_deadline_does_not_cut_a_connection_that_went_back_to_the_pool(server, monkeypatch, first):
+    """Yeniden deneme beklenirken, yönlendirilen sunucuya bağlanırken ya da gövde bitince eski bağlantıyı başka bir istek
+    kullanıyor olabilir."""
+    from urllib3.util import connection as uc
+    real = uc.create_connection
+
+    def connect(address, timeout=None, *a, **kw):
+        if address[0] == "localhost":
+            time.sleep(1.5)
+            raise socket.timeout("timed out")
+        return real(address, timeout, *a, **kw)
+    monkeypatch.setattr("urllib3.connection.connection.create_connection", connect)
+    monkeypatch.setattr(http._Retry, "get_backoff_time", lambda self: 2)     # süre, beklemenin ortasında dolsun
+    peers = {}
+
+    def answer(c, path):
+        peers.setdefault(path, c.getpeername())
+        if path == "/503":
+            c.sendall(b"HTTP/1.1 503 Busy\r\nContent-Length: 0\r\n\r\n")
+        elif path == "/redirect":
+            c.sendall(b"HTTP/1.1 302 Found\r\nLocation: http://localhost:9/\r\nContent-Length: 0\r\n\r\n")
+        elif path == "/finished":
+            c.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+        else:
+            c.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n")
+            for _ in range(10):
+                time.sleep(0.12)
+                c.sendall(b"x")
+    url, _ = server(answer)
+    kept = []
+
+    def other():
+        with contextlib.suppress(requests.RequestException):
+            r = http.get(url + first, deadline=0.8, max_bytes=None)
+            r.raw.read()
+            kept.append(r)          # okundu ama kapatılmadı
+    t = threading.Thread(target=other)
+    t.start()
+    time.sleep(0.3)
+    assert http.get(url + "/innocent", deadline=10).text == "x" * 10
+    t.join()
+    assert peers["/innocent"] == peers[first]       # aynı bağlantı kullanıldı
 
 
 def test_error_page_is_read_within_the_deadline(server):

@@ -338,7 +338,9 @@ class Scanner:
 
     @staticmethod
     def _urgent_pending(conn) -> bool:
-        return conn.execute("SELECT 1 FROM events WHERE notified = 0 AND new_level = 3 LIMIT 1").fetchone() is not None
+        """Yeni bir E3 yükselmesi bekliyor mu? Gündem ve çelişki olayları da CVE'nin seviyesini taşır ama yükselme değildir."""
+        return conn.execute("SELECT 1 FROM events WHERE notified = 0 AND kind = 'level' AND new_level = 3"
+                            " LIMIT 1").fetchone() is not None
 
     # -- çalışan kaynağın işareti: feed_items('heimdal', 'running:<kaynak>') --
     def _order(self, conn, due: list) -> tuple[list, set[str]]:

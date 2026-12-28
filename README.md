@@ -99,7 +99,8 @@ veritabanında kalmış eski değerin (ör. yerelden taşınan yedek) önüne ge
   kaynağın hatası turu başarısız yapmaz. Kesinti bitince hatalı kaynaklar bir sonraki turda sıralarını beklemeden denenir.
 - **Takılan kaynak diğerlerini durdurmaz.** Her isteğin toplam süre sınırı vardır; bağlantı, yönlendirmeler, yeniden denemeler ve
   indirme aynı süreyi paylaşır: genelde 300 sn, tek bülten ve GitHub isteği 60, CVE kaydı 40, yama durumu belgesi 180, SSVC arşivi
-  1.200 sn. Yavaş kaynaklar (PoC güven analizi, CVE Program, SSVC arşivi, NVD, yama durumu) kanıt kaynaklarından sonra çalışır,
+  1.200 sn. Bağlantı kurma ayrıca 10 saniyeyle sınırlıdır (sunucunun her adresi için); 40 saniyedir bağlanılamıyorsa istek
+  yeniden denenmez. Yavaş kaynaklar (PoC güven analizi, CVE Program, SSVC arşivi, NVD, yama durumu) kanıt kaynaklarından sonra çalışır,
   onlardan sonra yalnızca EPSS gelir. Bir tarama yine de 90 dakikayı aşarsa süreç kapanır ve Railway yeniden başlatır
   (`restartPolicyType: ALWAYS`); kesilen kaynak sonraki turda bir kez en sona alınır.
 - **Bildirimler yavaş kaynakları beklemez:** bekleyenler ilk yavaş (ya da önceki turda kesilmiş) kaynaktan önce ve tur bitince

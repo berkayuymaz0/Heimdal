@@ -14,10 +14,16 @@ from contextlib import contextmanager
 import requests
 from urllib3.connection import HTTPConnection, HTTPSConnection
 from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
+from urllib3.exceptions import ConnectTimeoutError
 from urllib3.util import Retry
 
 UA = "heimdal-vuln-radar/0.2"
 DEFAULT_DEADLINE = 300          # bir isteğin toplam süresi (sn): 1 MB/s hatta 64 MB'lık en büyük yanıt ~65 sn sürer
+# Bağlantı kurma (sn); çağıranın timeout'u yalnızca okumayı uzatır. Sunucunun her adresi için ayrı işler
+CONNECT_TIMEOUT = 10
+# Bağlantı bu kadar saniyedir kurulamıyorsa yeniden denenmez: paketlerin düşürüldüğü kesintide her kaynak dakikalarca
+# bekler, tur 90 dakikayı aşar ve kesinti başarısız tur sayılamadan süreç yeniden başlardı
+CONNECT_GIVE_UP = 40
 
 
 class DeadlineExceeded(requests.Timeout):
@@ -45,6 +51,10 @@ class _Deadline:
     def passed(self) -> bool:
         return self.left <= 0
 
+    @property
+    def elapsed(self) -> float:
+        return self.seconds - self.left
+
     def error(self) -> DeadlineExceeded:
         return DeadlineExceeded(f"{self.url}: istek {self.seconds:g} sn içinde bitmedi")
 
@@ -53,6 +63,10 @@ class _Deadline:
             self._sock = sock
         if self.passed:         # zamanlayıcı bu soketi görmeden çalışmış olabilir
             self._cut()
+
+    def unwatch(self) -> None:
+        with self._lock:
+            self._sock = None
 
     def _cut(self) -> None:
         with self._lock:
@@ -64,9 +78,8 @@ class _Deadline:
                     pass        # bağlantı zaten kapanmış
 
     def done(self) -> None:
-        """İstek bitti: soket havuza dönmüş olabilir, artık dokunulmaz."""
-        with self._lock:
-            self._sock = None
+        """İstek bitti."""
+        self.unwatch()
         self._timer.cancel()
 
 
@@ -81,8 +94,11 @@ class _Retry(Retry):
     """Yeniden denemeler isteğin kalan süresini aşmaz."""
 
     def increment(self, *args, **kw):
-        if (limit := _limit()) and limit.passed:
-            raise limit.error()
+        if limit := _limit():
+            if limit.passed:
+                raise limit.error()
+            if isinstance(kw.get("error"), ConnectTimeoutError) and limit.elapsed >= CONNECT_GIVE_UP:
+                return Retry.increment(self.new(total=0), *args, **kw)      # hakkı bitmiş gibi: MaxRetryError
         return super().increment(*args, **kw)
 
     def get_backoff_time(self) -> float:
@@ -91,7 +107,9 @@ class _Retry(Retry):
 
 
 class _Watched:
-    """Bağlantının soketini süren isteğin süresine bağlar."""
+    """Bağlantının soketini, havuza dönene kadar süren isteğin süresine bağlar."""
+
+    watcher: _Deadline | None = None
 
     def connect(self):
         if limit := _limit():
@@ -102,6 +120,7 @@ class _Watched:
 
     def getresponse(self):
         if limit := _limit():
+            self.watcher = limit
             limit.watch(self.sock)
         return super().getresponse()
 
@@ -114,11 +133,22 @@ class _WatchedHTTPS(_Watched, HTTPSConnection):
     pass
 
 
-class _HTTPPool(HTTPConnectionPool):
+class _Releasing:
+    """Havuza dönen bağlantıyı başka bir istek kullanabilir: eski isteğin süresi artık onu kesemez. Yönlendirme, 5xx'ten
+    sonraki yeniden deneme ve sonuna kadar okunan gövde de buradan geçer; o ana kadar (ör. 5xx gövdesi okunurken) süre işler."""
+
+    def _put_conn(self, conn):
+        if conn is not None and conn.watcher:
+            conn.watcher.unwatch()
+            conn.watcher = None
+        super()._put_conn(conn)
+
+
+class _HTTPPool(_Releasing, HTTPConnectionPool):
     ConnectionCls = _WatchedHTTP
 
 
-class _HTTPSPool(HTTPSConnectionPool):
+class _HTTPSPool(_Releasing, HTTPSConnectionPool):
     ConnectionCls = _WatchedHTTPS
 
 
@@ -222,7 +252,9 @@ def _translated(limit: _Deadline):
 
 def _open(url: str, headers: dict, deadline: float, kw: dict) -> tuple[requests.Response, _Deadline]:
     """Yanıtın başlıklarını alır; gövde okunmamıştır ve süre işlemeyi sürdürür. Çağıran limit.done() ile bitirir."""
-    kw.setdefault("timeout", 60)
+    timeout = kw.get("timeout", 60)
+    connect, read = timeout if isinstance(timeout, tuple) else (timeout, timeout)
+    kw["timeout"] = min(connect or CONNECT_TIMEOUT, CONNECT_TIMEOUT), read
     limit = _current.deadline = _Deadline(url, deadline)
     try:
         with _translated(limit):
