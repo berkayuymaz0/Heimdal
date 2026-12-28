@@ -42,15 +42,34 @@ def test_public_hides_admin(monkeypatch, tmp_path, env):
 
 
 @pytest.mark.parametrize("railway", [False, True])
-@pytest.mark.parametrize("value,expected", [(None, None), ("", None), ("  ", None), ('""', None), ("0", False), (" 0 ", False), ("1", True)])
-def test_empty_public_setting_counts_as_unset(monkeypatch, tmp_path, value, expected, railway):
-    """Boş HEIMDAL_PUBLIC tanımsız sayılır: Railway'de açık kalır, yönetim uçları dışarıya açılmaz."""
+@pytest.mark.parametrize("value,expected", [
+    (None, None), ("", None), ("  ", None), ('""', None), ('" "', None), ("' '", None),
+    ("0", False), (" 0 ", False), ('"0"', False), ('" 0 "', False), ("1", True), ('" 1 "', True), ("true", True),
+    ("off", None), ("no", None), ("false", None), ("2", None), ("00", None), ("acik", None)])
+def test_public_setting_values(monkeypatch, tmp_path, value, expected, railway):
+    """Railway'de yalnızca 0 kapatır, başka yerde yalnızca 1 (true/yes/on) açar. Boş ya da tanınmayan değer (None) kurulumun
+    varsayılanını değiştirmez: Railway'de bir yazım hatası yönetim uçlarını dışarıya açmaz."""
     env = {} if value is None else {"HEIMDAL_PUBLIC": value}
     m = _load(monkeypatch, tmp_path, **env, **({"RAILWAY_ENVIRONMENT": "production"} if railway else {}))
     public = railway if expected is None else expected
     c = TestClient(m.app)
     assert c.get("/api/config").json()["public"] is public
     assert (c.get("/api/settings").status_code == 404) is public
+
+
+@pytest.mark.parametrize("railway", [False, True])
+def test_unknown_public_value_is_logged_once(monkeypatch, tmp_path, caplog, railway):
+    from core import settings
+    monkeypatch.setattr(settings, "_public_warned", False)
+    monkeypatch.setenv("GITHUB_TOKEN", "ghp_" + "e" * 36)
+    env = {"RAILWAY_ENVIRONMENT": "production"} if railway else {}
+    for value in ("", "0", "1", "true", '" 1 "'):
+        _load(monkeypatch, tmp_path, HEIMDAL_PUBLIC=value, **env)
+    assert "HEIMDAL_PUBLIC" not in caplog.text
+    _load(monkeypatch, tmp_path, HEIMDAL_PUBLIC="kapat-ghp_x", **env)
+    assert settings.public_mode() is railway and settings.public_mode() is railway
+    assert caplog.text.count("HEIMDAL_PUBLIC") == 1 and ("mod açık" if railway else "mod kapalı") in caplog.text
+    assert "ghp_" not in caplog.text and "GITHUB_TOKEN" not in caplog.text       # değer yanlış yapıştırılmış bir token olabilir
 
 
 def test_public_subscription_cap(monkeypatch, tmp_path):

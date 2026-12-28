@@ -129,7 +129,7 @@ Son sütun, ayarın 🔑 panelinden de girilip girilemediğini gösterir. "Yaln�
 | `TELEGRAM_COMMANDS` | Bot komutları (varsayılan 1; `0` kapatır) | yalnızca ortam |
 | `HEIMDAL_PUBLIC_URL` | Telegram mesajlarındaki bağlantıların adresi. Railway'de boşsa Railway alan adı kullanılır, başka yerde boşsa mesajda panel bağlantısı olmaz | evet |
 | `HEIMDAL_VAPID_SUB` | Web Push iletişim adresi (`mailto:...` veya `https://...`) | evet |
-| `HEIMDAL_PUBLIC` | [Herkese açık mod](#herkese-açık-mod): `1` açar, `0` kapatır; tanımsız ya da boşsa Railway'de açık, başka yerde kapalıdır | yalnızca ortam |
+| `HEIMDAL_PUBLIC` | [Herkese açık mod](#herkese-açık-mod): Railway'de açıktır, yalnızca `0` kapatır; başka yerde kapalıdır, yalnızca `1` açar | yalnızca ortam |
 | `HEIMDAL_DATA_DIR` | Veritabanı, yedekler ve VAPID anahtarının klasörü (varsayılan depodaki `data/`) | yalnızca ortam |
 | `HEIMDAL_SCAN_INTERVAL` | Tarama döngüsü, saniye (varsayılan 300) | yalnızca ortam |
 | `HEIMDAL_SCANNER` | `0`: sunucu taramaz; elle tarama, Telegram durum mesajı, günlük özet ve bot komutları da kapanır (varsayılan 1) | yalnızca ortam |
@@ -210,12 +210,13 @@ Son sütun, ayarın 🔑 panelinden de girilip girilemediğini gösterir. "Yaln�
 - CVE Program'da kaydı olmayan ID'ler (👻) varsayılan listede gizlidir ("Diğer → Kaydı olmayan CVE'leri göster"),
   haftada bir yeniden kontrol edilir. 90 günden eski sosyal medya bahsetmeleri silinir.
 - Arayüz sunucuya ulaşamazsa uyarı bandı gösterir ve bağlantı gelince kendiliğinden yenilenir.
-- **Yanıt boyutu sınırı**: Açılmış veri olarak en fazla 64 MB, vendor ve CERT advisory'lerinde, haber sayfalarında ve Red Hat
-  belgelerinde 20 MB indirilir. Aşan yanıt kesilir; bozuk veya sonsuz bir yanıt sunucuda belleği dolduramaz. Sonra:
+- **Yanıt boyutu sınırı**: Bir yanıtın açılmış hâli en fazla 64 MB olabilir. Sınır şu tek belgelerde 20 MB'tır: Fortinet, Cisco,
+  Palo Alto, Ivanti, JPCERT, CERT-FR ve CISA ICS bildirimleri, haber yazıları, Linux yama durumu belgeleri (Red Hat, Ubuntu, Debian).
+  Aşan yanıt kesilir; bozuk veya sonsuz bir yanıt sunucuda belleği dolduramaz. Sonra:
   - Toplu listede o kaynağın turu hata sayılır. CIRCL bildirimlerinde ise aynı sayfa önce daha küçük parçalarla yeniden okunur.
-  - Tek belgede yalnızca o belge atlanır. Advisory ve bültende (CISA ICS dahil) kaynak "warn" durumuna geçer ve belge sonraki turlarda
-    yeniden denenir; haber yazısı özetiyle işlenir; CVE kaydı yeniden deneme kuyruğunda kalır; Red Hat belgesi 7 gün sonra yeniden
-    sorulur; bir dosyası okunamayan PoC deposu güvenilir sayılmaz.
+  - Tek belgede yalnızca o belge atlanır. Bülten ve bildirimde (Apple, Android, MSRC dahil) kaynak "warn" durumuna geçer ve belge sonraki turlarda
+    yeniden denenir; haber yazısı özetiyle işlenir; CVE kaydı yeniden deneme kuyruğunda kalır; yama durumu belgesi 7 gün sonra
+    yeniden sorulur; bir dosyası okunamayan PoC deposu güvenilir sayılmaz.
   - SSVC arşivi (Vulnrichment) belleğe alınmadan akış hâlinde okunur, sınırı sıkıştırılmış 600 MB'tır. Aşarsa tur hata sayılır, o ana
     kadar okunan kararlar kalır.
 - **Güvenlik başlıkları**: Sayfalar `Content-Security-Policy` ile sunulur. Yalnızca kendi kaynaklarımıza izin verilir;
@@ -462,8 +463,8 @@ Vulnrichment arşivinden okunan SSVC `active`/`poc` kararı ise kanıttır. Bu �
   paket/sürümlerde), yama bekliyor, düzeltilmeyecek, inceleniyor, etkilenmiyor, kayıt yok (404 ya da geri çekilmiş kayıt).
   Çekirdekte ana `linux` paketi belirler; bulut ve donanım türevlerine (`linux-aws`, `linux-hwe` …) yalnızca ana paket kayıtta
   yoksa bakılır. Yalnız Ubuntu Pro abonelerine açık düzeltme, olağan desteği süren sürümde "kısmen" sayılır. Emin olunamayan
-  durumda "düzeltildi" yazılmaz. Okunamayan yanıt önceki durumu değiştirmez ve sonraki turlarda yeniden denenir; 20 MB'ı aşan Red Hat
-  belgesi okunmaz, 7 gün sonra yeniden sorulur. Art arda 16 CVE'de yanıt vermeyen dağıtıma o tur bir daha sorulmaz, diğerleri sürer.
+  durumda "düzeltildi" yazılmaz. Okunamayan yanıt önceki durumu değiştirmez ve sonraki turlarda yeniden denenir; 20 MB'ı aşan
+  belge (hangi dağıtımın olursa olsun) okunmaz, 7 gün sonra yeniden sorulur. Art arda 16 CVE'de yanıt vermeyen dağıtıma o tur bir daha sorulmaz, diğerleri sürer.
   Filtre: *Diğer → Linux dağıtımında yaması bekleyen E3* (yalnızca "yama bekliyor" ve "kısmen düzeltildi").
 
 ## Gündem (sosyal medya sinyali)
@@ -622,8 +623,9 @@ Geri çekilmiş (REJECTED) CVE'ler listede, sayılarda, istatistiklerde ve bildi
 
 ## Herkese açık mod
 
-`HEIMDAL_PUBLIC=1` ile açılır, `0` ile kapanır. Değişken tanımsız ya da boşsa Railway'de (`RAILWAY_ENVIRONMENT` tanımlıyken) açık, başka
-yerde kapalıdır. Açıkken:
+Railway'de (`RAILWAY_ENVIRONMENT` tanımlıyken) açıktır, yalnızca `HEIMDAL_PUBLIC=0` kapatır. Başka yerde kapalıdır, yalnızca
+`HEIMDAL_PUBLIC=1` (ya da `true`, `yes`, `on`) açar. Boş veya tanınmayan değer bunu değiştirmez; tanınmayan değer için günlüğe bir uyarı
+yazılır. Açıkken:
 
 - API anahtarı yönetimi uç noktaları (`/api/settings…`) hiç tanımlanmaz, arayüzde 🔑 butonu görünmez. Anahtarlar ortam değişkeniyle verilir ve veritabanındaki değerin önüne geçer.
 - Elle tarama (`POST /api/scan`) ve "⟳ Şimdi tara" butonu kapalıdır. Otomatik tarama 5 dakikada bir sürer.

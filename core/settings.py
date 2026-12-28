@@ -98,15 +98,22 @@ SPECS = {
 
 _cache: dict[str, str | None] = {}
 _overridden: set[str] = set()     # ortam değişkeninin ezdiği, günlüğe yazılmış ayarlar
+_PUBLIC_ON = ("1", "true", "yes", "on")
+_public_warned = False            # tanınmayan HEIMDAL_PUBLIC günlüğe yazıldı
 _lock = threading.Lock()
 
 
 def public_mode() -> bool:
-    """Herkese açık mod: HEIMDAL_PUBLIC; tanımsız ya da boşsa Railway'de açık, başka yerde kapalı. Boş değer yönetim
-    uçlarını dışarıya açmasın diye tanımsız sayılır."""
-    if v := _env("HEIMDAL_PUBLIC"):
-        return v.lower() in ("1", "true", "yes", "on")
-    return bool(os.environ.get("RAILWAY_ENVIRONMENT") or os.environ.get("RAILWAY_ENVIRONMENT_NAME"))
+    """Herkese açık mod (HEIMDAL_PUBLIC). Railway'de açıktır, yalnızca 0 kapatır; başka yerde kapalıdır, yalnızca 1 açar.
+    Boş ya da tanınmayan değer bunu değiştirmez: Railway'de bir yazım hatası yönetim uçlarını dışarıya açmasın."""
+    global _public_warned
+    railway = bool(os.environ.get("RAILWAY_ENVIRONMENT") or os.environ.get("RAILWAY_ENVIRONMENT_NAME"))
+    v = re.sub(r"""^[\s"']+|[\s"']+$""", "", os.environ.get("HEIMDAL_PUBLIC") or "").lower()
+    public = v != "0" if railway else v in _PUBLIC_ON
+    if v not in ("", "0", *_PUBLIC_ON) and not _public_warned:
+        _public_warned = True           # değer yazılmaz: yanlış yere yapıştırılmış bir anahtar olabilir
+        log.warning("HEIMDAL_PUBLIC değeri tanınmadı (1 ya da 0 olmalı): herkese açık mod %s", "açık" if public else "kapalı")
+    return public
 
 
 def _load() -> dict[str, str]:
