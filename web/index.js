@@ -447,7 +447,7 @@ function renderDetail(dr, v) {
       if (e.kind === "conflict") return [`⚖ Çelişki: resmî kaynak sömürüyü reddetti veya düzeltti${by}`, e.at, "down"];
       if (e.kind === "drop") return [`Seviye düştü: E${e.old_level} → E${e.new_level}${by} (kanıt kaldırıldı veya güveni düşürüldü)`, e.at, "down"];
       if (e.kind === "late") return [`Seviye E${e.old_level} → E${e.new_level}${by} (tetikleyen kanıt 30 günden eski tarihli; yeni bir gelişme olmadığı için bildirilmedi)`, e.at, "up"];
-      if (e.kind === "restore") return [`Seviye geri yükseldi: E${e.old_level} → E${e.new_level}${by} (son 14 günde zaten bildirildiği için tekrar bildirilmedi)`, e.at, "up"];
+      if (e.kind === "restore") return [`Seviye geri yükseldi: E${e.old_level} → E${e.new_level}${by} (son 14 günde zaten bu seviyede olduğu için bildirilmedi)`, e.at, "up"];
       return [`Seviye E${e.old_level} → E${e.new_level}${by}`, e.at, "up"];
     }),
   ].filter(Boolean).sort((a, b) => timeKey(a[1]).localeCompare(timeKey(b[1])));

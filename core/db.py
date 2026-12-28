@@ -550,9 +550,12 @@ def add_evidence(conn, cve_id: str, source: str, kind: str, url: str = "", detai
         return True
     # Aynı kayıt daha yüksek bir türle yeniden geldi (ör. vendor advisory'si "PoC var"dan "sömürülüyor"a güncellendi,
     # URL aynı): tür yükseltilir ve değişiklik yeni kanıt sayılır; tarih eski türün değil yükselmenin tarihidir. Düşürme yapılmaz; yalnızca yüksek güvenli tür yükseltir.
-    old = conn.execute("SELECT kind FROM evidence WHERE cve_id = ? AND source = ? AND url = ?",
+    # Düşük güvenli "active" yüksek güvenle yeniden gelirse de yükselir (Rapid7 aktardığı yazıya kendi gözlemini ekledi).
+    # PoC'ta güven yükseltilmez: düşük güven depo analizinin kararıdır, liste her turda geri almamalı.
+    old = conn.execute("SELECT kind, confidence FROM evidence WHERE cve_id = ? AND source = ? AND url = ?",
                        (cve_id, source, url or "")).fetchone()
-    if old and confidence == "high" and _KIND_RANK.get(kind, 0) > _KIND_RANK.get(old[0], 0):
+    if old and confidence == "high" and (_KIND_RANK.get(kind, 0) > _KIND_RANK.get(old[0], 0)
+                                         or (kind == old[0] == "active" and old[1] == "low")):
         conn.execute("UPDATE evidence SET kind = ?, detail = ?, confidence = 'high', first_seen = ?,"
                      " source_date = ? WHERE cve_id = ? AND source = ? AND url = ?",
                      (kind, detail, ts, sd or (ts[:10] if seen_is_date else None), cve_id, source, url or ""))

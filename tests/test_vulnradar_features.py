@@ -159,7 +159,9 @@ def test_groups():
     assert groups([("vulncheck_kev", "VulnCheck KEV (2026-10-19)")]) == ["VulnCheck"]          # yalnız toplayıcı
     assert groups([("vulncheck_kev", ""), ("cisa_kev", "")]) == ["CISA"]                       # toplayıcı sayılmaz
     assert groups([("circl", "KEV kataloğu: ENISA (CIRCL)"), ("euvd", "")]) == ["ENISA"]
-    assert groups([("fortinet", "Fortinet: added to CISA's Known Exploited Vulnerabilities")]) == ["CISA"]
+    # CISA'yı anan üretici bülteni üreticinin kendi beyanıdır; aktaran CERT'inki CISA'ya dayanır
+    assert groups([("fortinet", "Fortinet: added to CISA's Known Exploited Vulnerabilities")]) == ["Fortinet"]
+    assert groups([("certcc", "added to CISA's Known Exploited Vulnerabilities")]) == ["CISA"]
 
 
 def test_e3_groups_and_single_source_filter(conn):

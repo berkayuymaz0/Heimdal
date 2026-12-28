@@ -1,0 +1,175 @@
+"""Seviye motoru kuralları: güven yükselmesi, titreşim, aynı turda düşüş, çelişki ve kurum grupları."""
+import pytest
+
+from core import db
+from core.exploitability import already_reached, conflict_events, in_conflict, recompute
+from core.provenance import group_of
+from tests.test_integrity import CVE, dbx  # noqa: F401
+
+
+def lvl(c):
+    return c.execute("SELECT e_level FROM vulns WHERE cve_id=?", (CVE,)).fetchone()[0]
+
+
+def kinds(c):
+    return [r[0] for r in c.execute("SELECT kind FROM events WHERE cve_id=? ORDER BY id", (CVE,))]
+
+
+def last_change(c):
+    return c.execute("SELECT last_change FROM vulns WHERE cve_id=?", (CVE,)).fetchone()[0]
+
+
+def pending(c):
+    return [tuple(r) for r in c.execute("SELECT kind, new_level FROM events WHERE notified=0 ORDER BY id")]
+
+
+def add_drop(c, source, old=2, new=1, at=None):
+    db.ensure_vuln(c, CVE)
+    c.execute("INSERT INTO events(cve_id, old_level, new_level, at, kind, source, notified)"
+              " VALUES (?,?,?,?,'drop',?,1)", (CVE, old, new, at or db.now(), source))
+
+
+# ---------------- Güven yükselmesi ----------------
+
+def test_active_low_to_high_same_url_raises(dbx):
+    db.add_evidence(dbx, CVE, "rapid7", "active", "u", "aktarma", confidence="low", source_date="2026-01-05")
+    assert db.add_evidence(dbx, CVE, "rapid7", "active", "u", "MDR gözlemi", confidence="high", seen_is_date=True)
+    row = dbx.execute("SELECT detail, confidence, source_date FROM evidence").fetchall()
+    assert [tuple(r) for r in row] == [("MDR gözlemi", "high", db.now()[:10])]   # tarih yükselmenin tarihi
+    recompute(dbx, {CVE})
+    assert lvl(dbx) == 3
+    # Aynı kayıt yeniden okununca değişiklik sayılmaz, düşük güvenle gelince de geri düşmez
+    assert not db.add_evidence(dbx, CVE, "rapid7", "active", "u", "MDR gözlemi", confidence="high")
+    assert not db.add_evidence(dbx, CVE, "rapid7", "active", "u", "aktarma", confidence="low")
+    recompute(dbx, {CVE})
+    assert lvl(dbx) == 3
+
+
+def test_suspicious_poc_not_repromoted_by_list(dbx):
+    db.add_evidence(dbx, CVE, "poc_github", "poc", "u", confidence="low")
+    assert not db.add_evidence(dbx, CVE, "poc_github", "poc", "u", confidence="high")
+    recompute(dbx, {CVE})
+    assert lvl(dbx) == 0
+
+
+# ---------------- Titreşim ----------------
+
+def test_bootstrap_evidence_flap_not_notified(dbx):
+    db.add_evidence(dbx, CVE, "metasploit", "weaponized", "u")
+    recompute(dbx, {CVE}, emit_events=False)
+    dbx.execute("DELETE FROM evidence")
+    recompute(dbx, {CVE})
+    db.add_evidence(dbx, CVE, "metasploit", "weaponized", "u", seen_is_date=True)
+    recompute(dbx, {CVE})
+    assert kinds(dbx) == ["drop", "restore"]
+
+
+@pytest.mark.parametrize("source", ["exploitdb", "onarım"])
+def test_corrective_drop_does_not_mute_real_rise(dbx, source):
+    """Tür çevirme ve onarım yanlış bir seviyeyi kaldırır; sonraki gerçek yükselme bildirilir."""
+    add_drop(dbx, source)
+    assert not already_reached(dbx, CVE, 2, db.now())
+
+
+def test_drop_without_source_counts_as_reached(dbx):
+    add_drop(dbx, None)
+    assert already_reached(dbx, CVE, 2, db.now())
+    assert not already_reached(dbx, CVE, 3, db.now())             # daha yüksek seviye yeni gelişmedir
+
+
+def test_drop_older_than_flap_window_is_ignored(dbx):
+    add_drop(dbx, "metasploit", at="2026-12-01T00:00:00Z")
+    assert already_reached(dbx, CVE, 2, "2026-12-15T00:00:00Z")
+    assert not already_reached(dbx, CVE, 2, "2026-12-16T00:00:00Z")
+
+
+# ---------------- Aynı turda düşüş ----------------
+
+@pytest.mark.parametrize("emit", [True, False])
+def test_drop_cancels_pending_notification_and_last_change(dbx, emit):
+    db.add_evidence(dbx, CVE, "poc_github", "poc", "u", seen_is_date=True)
+    recompute(dbx, {CVE})
+    assert pending(dbx) == [("level", 1)]
+    dbx.execute("UPDATE evidence SET confidence='low'")
+    recompute(dbx, {CVE}, emit_events=emit)
+    assert pending(dbx) == []
+    assert last_change(dbx) is None
+    assert kinds(dbx) == (["level", "drop"] if emit else ["level"])
+
+
+def test_drop_keeps_pending_event_at_or_below_new_level(dbx):
+    """Aynı turda 0→1, 1→3, 3→1: E3 bildirimi iptal, hâlâ geçerli E1 bildirimi durur."""
+    db.add_evidence(dbx, CVE, "poc_github", "poc", "p", seen_is_date=True)
+    recompute(dbx, {CVE})
+    dbx.execute("UPDATE events SET at = '2026-12-20T00:00:00Z'")
+    db.add_evidence(dbx, CVE, "cisa_kev", "active", "k", seen_is_date=True)
+    recompute(dbx, {CVE})
+    dbx.execute("DELETE FROM evidence WHERE source='cisa_kev'")
+    recompute(dbx, {CVE})
+    assert lvl(dbx) == 1 and pending(dbx) == [("level", 1)]
+    assert last_change(dbx) == "2026-12-20T00:00:00Z"
+
+
+def test_drop_leaves_other_cves_and_kinds_pending(dbx):
+    other = "CVE-2026-1001"
+    for cve in (CVE, other):
+        db.add_evidence(dbx, cve, "cisa_kev", "active", "k", seen_is_date=True)
+    recompute(dbx, {CVE, other})
+    dbx.execute("INSERT INTO events(cve_id, old_level, new_level, at, kind) VALUES (?,3,3,?,'trend')", (CVE, db.now()))
+    dbx.execute("DELETE FROM evidence WHERE cve_id=?", (CVE,))
+    recompute(dbx, {CVE})
+    assert sorted(tuple(r) for r in dbx.execute("SELECT cve_id, kind FROM events WHERE notified=0")) == [
+        (CVE, "trend"), (other, "level")]
+
+
+# ---------------- Çelişki ----------------
+
+def test_correction_needs_high_confidence_active(dbx):
+    db.add_evidence(dbx, CVE, "thehackernews", "active", "u", confidence="low")
+    db.add_context(dbx, CVE, "certcc", "correction", "x", "c", "2026-12-01")
+    assert not in_conflict(dbx, CVE)
+
+
+def _denied_then_active(c):
+    db.set_source_state(c, "cisa_kev", "ok")
+    db.add_context(c, CVE, "certcc", "denial", "x", "c", "2026-12-10")
+    db.add_evidence(c, CVE, "cisa_kev", "active", "u", source_date="2026-12-01")
+
+
+def test_conflict_event_when_evidence_arrives_after_denial(dbx):
+    _denied_then_active(dbx)
+    recompute(dbx, {CVE}, source="cisa_kev")
+    assert kinds(dbx).count("conflict") == 1
+    assert conflict_events(dbx, {CVE}, "certcc") == 0             # CVE başına bir kez
+
+
+def test_silent_rise_writes_no_conflict_event(dbx):
+    _denied_then_active(dbx)
+    recompute(dbx, {CVE}, emit_events=False)
+    assert lvl(dbx) == 3 and kinds(dbx) == []
+
+
+def test_denial_before_first_exploitation_is_not_conflict(dbx):
+    """İlk sömürü tarihi olaydan önce güncellenir: yalanlama sömürüden eskiyse çelişki olayı yazılmaz."""
+    db.add_context(dbx, CVE, "certcc", "denial", "x", "c", "2026-12-10")
+    db.add_evidence(dbx, CVE, "cisa_kev", "active", "u", source_date="2026-12-20")
+    recompute(dbx, {CVE}, source="cisa_kev")
+    assert "conflict" not in kinds(dbx)
+    assert dbx.execute("SELECT first_active_at FROM vulns").fetchone()[0] == "2026-12-20"
+
+
+def test_recompute_does_not_commit(dbx):
+    _denied_then_active(dbx)
+    dbx.commit()
+    recompute(dbx, {CVE}, source="cisa_kev")
+    dbx.rollback()
+    assert lvl(dbx) == 0 and kinds(dbx) == []
+
+
+# ---------------- Kurum grupları ----------------
+
+def test_groups_own_observation_and_vendor_citing_cisa():
+    assert group_of("rapid7", "x — “Rapid7 MDR has observed exploitation; Cisco has confirmed it.”") == "Rapid7"
+    assert group_of("rapid7", "x — “Rapid7 observed exploitation; it was added to CISA KEV.”") == "Rapid7"
+    assert group_of("fortinet", "x — “exploited in the wild, see CISA KEV”") == "Fortinet"
+    assert group_of("certcc", "x — “added to CISA's KEV”") == "CISA"        # aktaran CERT'te kural aynı

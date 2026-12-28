@@ -95,13 +95,15 @@ def test_flap_drop_restore(conn, monkeypatch):
     db.ensure_vuln(conn, cve)
     db.add_evidence(conn, cve, "cisa_kev", "active", "u1")
     recompute(conn, {cve}, source="cisa_kev")                                   # E0 -> E3: bildirilir
+    assert _events(conn) == [("level", 0, 3, 0)]
+    conn.execute("UPDATE events SET notified = 1")                              # tur sonunda gönderildi
     conn.execute("DELETE FROM evidence WHERE cve_id=?", (cve,))
     t[0] += timedelta(days=1)
     recompute(conn, {cve}, source="cisa_kev")                                   # E3 -> E0: iz, bildirim yok
     db.add_evidence(conn, cve, "cisa_kev", "active", "u1")
     t[0] += timedelta(days=1)
     recompute(conn, {cve}, source="cisa_kev")                                   # 14 gün içinde geri: bildirim yok
-    assert _events(conn) == [("level", 0, 3, 0), ("drop", 3, 0, 1), ("restore", 0, 3, 1)]
+    assert _events(conn) == [("level", 0, 3, 1), ("drop", 3, 0, 1), ("restore", 0, 3, 1)]
     # 15 gün sonra yeniden yükselme normal olay
     conn.execute("DELETE FROM evidence WHERE cve_id=?", (cve,))
     t[0] += timedelta(days=1)

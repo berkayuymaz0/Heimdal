@@ -80,6 +80,9 @@ Arayüzden girilen değer aynı adlı ortam değişkeninin önüne geçer.
   (ör. uzun kesinti veya yedekten geri yükleme sonrası) bildirilmez.
 - Seviye yükselmesi olayı yalnızca kanıt gerçekten yeni olduğunda üretilir: bir kaynağın ilk taraması ve CVE Program'ın
   birikmiş kayıtlarının ilk okunuşu seviyeyi sessizce günceller. Her olay onu tetikleyen kaynağı saklar (`/api/events`).
+- Son 14 günde aynı veya daha yüksek bir seviyeye yükselmiş ya da o seviyeden düşmüş bir CVE'nin geri yükselmesi
+  bildirilmez; yanlış seviyeyi kaldıran onarım düşüşleri buna sayılmaz. Seviye, yükselme bildirimi gönderilmeden
+  düşerse bildirim iptal edilir ve "son yükselme" tarihi hâlâ geçerli olan önceki yükselmeye döner.
 - CVE Program'da kaydı olmayan ID'ler (👻) varsayılan listede gizlidir ("Diğer → Kaydı olmayan CVE'leri göster"),
   haftada bir yeniden kontrol edilir. 90 günden eski sosyal medya bahsetmeleri silinir.
 - Arayüz sunucuya ulaşamazsa uyarı bandı gösterir ve bağlantı gelince kendiliğinden yenilenir.
@@ -187,15 +190,17 @@ Bu bölümdeki özellikler örnek VulnRadar projesinden uyarlandı. **Hiçbiri s
   "sömürü raporları yanlıştı" cümleleri `context` tablosuna kaydedilir. Aşağıdaki iki durumda CVE çelişkili sayılır:
   - CVE E3'tür ve yalanlama ilk aktif sömürü kanıtından **sonra** tarihlidir. Sömürü başlamadan önceki "henüz sömürü yok"
     beyanı yalnızca detayda görünür.
-  - Resmî bir düzeltme yayımlanmıştır.
+  - CVE E3'tür ve resmî bir düzeltme yayımlanmıştır (tarihine bakılmaz).
 
   Vendor PSIRT'leri yalnızca kendi ürünleri için konuşur: başka üreticinin CVE'si hakkındaki etki bülteni yalanlama sayılmaz.
   Haber kaynakları, MSRC `Exploited:No` (varsayılan değer) ve CISA ICS'in her bildirimde tekrarlanan kalıp cümlesi
-  çelişki üretmez. Liste ve detayda rozet, *Diğer → Çelişkili kanıt* filtresi ve istatistik kartı vardır. Daha önce E3
-  olarak bildirilmiş bir CVE çelişkiye düşerse Telegram'a "⚖ Çelişkili kanıt" mesajı gider; Web Push'a gitmez.
+  çelişki üretmez. Liste ve detayda rozet, *Diğer → Çelişkili kanıt* filtresi ve istatistik kartı vardır. Bir E3
+  çelişkiye düşerse (yalanlama sonradan gelir ya da yalanlaması olan CVE sonradan E3'e çıkarsa) Telegram'a CVE başına
+  bir kez "⚖ Çelişkili kanıt" mesajı gider; Web Push'a gitmez.
 - **Bağımsız kaynak grupları**: Aynı kurumun kayıtları tek grup sayılır. Örneğin CISA KEV, CISA SSVC, CISA ICS ve CIRCL'deki
   CISA KEV kopyası tek bir "CISA" grubudur. CVE kaydındaki CNA beyanı üreticinin kendi PSIRT'idir (Cisco bülteniyle aynı
-  grup). ENISA, CISA KEV verisini EUVD'ye aktardığı için CISA varken ayrı sayılmaz. CERT'lerin üretici beyanı aktarması
+  grup). Üretici bülteni ve Rapid7'nin kendi gözlemi, metinde CISA veya başka bir üretici anılsa da kendi grubundadır.
+  ENISA, CISA KEV verisini EUVD'ye aktardığı için CISA varken ayrı sayılmaz. CERT'lerin üretici beyanı aktarması
   ("Cisco indique que…", "According to Microsoft…") üreticinin grubundadır. VulnCheck KEV, CIRCL kataloğu ve Project Zero listesi derlemedir; yalnızca
   başka grup yoksa sayılırlar. Detayda "N bağımsız kaynak grubu (CISA, Microsoft)" yazar. Filtre: *Diğer → Tek kaynağa dayanan E3*.
   Yalnızca derleyiciye dayanan E3'ler (`vulns.e3_basis`) listede "yalnız VulnCheck" rozetiyle işaretlenir ve 🚨 Acil

@@ -20,7 +20,7 @@ AGGREGATORS = {"VulnCheck", "CIRCL", "Google Project Zero"}
 # CIRCL kanıt açıklaması: "KEV kataloğu: CISA (CIRCL)"
 _CIRCL_CATALOG = re.compile(r"KEV kataloğu:\s*([^()]+?)\s*\(CIRCL\)", re.I)
 _CIRCL_NAMES = {"cisa": "CISA", "enisa": "ENISA", "shadowserver": "Shadowserver", "circl": "CIRCL"}
-# Kanıt metni CISA'nın kataloğuna dayanıyorsa ("added to CISA's KEV") kanıt CISA grubundadır
+# Aktaran kaynağın kanıt metni CISA'nın kataloğuna dayanıyorsa ("added to CISA's KEV") kanıt CISA grubundadır
 _CITES_CISA = re.compile(r"\bCISA\b|Known Exploited Vulnerabilities", re.I)
 # Üretici adları -> grup (vendor kaynaklarının grup adlarıyla aynı yazım)
 VENDOR_GROUPS = [
@@ -64,9 +64,13 @@ def group_of(source: str, detail: str | None, vendor: str | None = None) -> str:
         # "cisco beyanı — …": CNA, üreticinin kendi PSIRT'idir (Cisco bülteniyle aynı kurum)
         cna = (detail or "").split(" beyanı", 1)[0]
         return vendor_group(cna) or vendor_group(vendor) or SOURCE_GROUP[source]
+    if source in VENDOR_SOURCES or source == "rapid7":
+        # Kurumun kendi beyanı/gözlemi: metinde CISA'nın veya başka bir üreticinin anılması onu aktarma yapmaz
+        # (Rapid7'nin yalnızca aktardığı bilgi düşük güvenlidir, gruplara hiç girmez)
+        return SOURCE_GROUP[source]
     if source not in AGGREGATOR_SOURCES and _CITES_CISA.search(detail or ""):
         return "CISA"
-    if source not in VENDOR_SOURCES and _RELAY.search(_quote(detail)):
+    if _RELAY.search(_quote(detail)):
         quoted = _quote(detail)
         g = vendor_group(quoted) or (vendor_group(vendor) if _EDITOR.search(quoted) else None)
         if g:
