@@ -1,10 +1,12 @@
 """CIRCL'in yayımladığı KEV katalogları (CISA, ENISA, Shadowserver, CIRCL ve ticari/topluluk listeleri) -> E3.
 
 Katalogların tamamı her turda okunur: geri çekilen kayıt (`exploited: false`) listede görünür ya da listeden çıkar, kanıtı
-silinir. Kanıt kayıt başınadır (uuid): bir katalog CVE'yi çıkarınca diğerinin kaydı durur. Kaydı hangi kurumun yaptığı
-`gcve.origin_uuid`'den okunur; CIRCL yalnızca aktarır (core/provenance.py).
+silinir. Her katalogda CVE başına tek kanıt tutulur: bir katalog CVE'yi çıkarınca diğerinin kaydı durur, katalog uuid'lerini
+yenileyince kanıtın yalnızca adresi değişir. Kaydı hangi kurumun yaptığı `gcve.origin_uuid`'den okunur; CIRCL yalnızca
+aktarır (core/provenance.py).
 """
 import re
+from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 
 from core import db, http
@@ -28,6 +30,11 @@ KEV_CATALOGS = {
 SUSPECTED = " · şüpheli"
 # Bu kaynaktan önce KEV katalogları CIRCL sighting'lerinden okunuyordu: o kanıtlar ilk eksiksiz turda silinir
 OLD_EVIDENCE = "source = 'circl' AND kind = 'active' AND detail LIKE 'KEV kataloğu:%'"
+# Bir katalog bir turda kayıtlarının bundan fazlasını kaybederse kanıtı korunur. Alt sınır küçük katalogların (SiberKapan ~20,
+# CIRCL ~30 kayıt) birkaç kaydını silmesine izin verir ama tümünün birden kaybolmasını engeller
+CATALOG_MAX_LOSS_ABS = 10
+CATALOG_MAX_LOSS_RATIO = 0.20
+_CATALOG = re.compile(r"KEV kataloğu: (.+?) \(CIRCL\)")
 _UUID = re.compile(r"[\w-]{1,64}", re.A)
 
 
@@ -56,13 +63,36 @@ def asserted_date(entry) -> str | None:
 
 
 def is_readable(entry) -> bool:
-    """Kaydın beklenen alanları yerinde mi? Geri çekilmiş kayıtta yalnızca kimliğe ve duruma bakılır."""
+    """Kaydın beklenen alanları yerinde mi? Geri çekilmiş kayıtta yalnızca kimliğe ve duruma bakılır. Bildirim tarihi hiç
+    olmayabilir (SiberKapan'ın bütün kayıtları); varsa geçerli olmalıdır."""
     exploited = _field(entry, "status", "exploited")
     if entry_uuid(entry) is None or not isinstance(exploited, bool):
         return False
     return not exploited or (isinstance(_field(entry, "vulnerability", "vulnId"), str)
                              and isinstance(_field(entry, "gcve", "origin_uuid"), str)
-                             and asserted_date(entry) is not None)
+                             and isinstance(entry.get("timestamps"), dict)
+                             and (_field(entry, "timestamps", "asserted_at") is None or asserted_date(entry) is not None))
+
+
+def is_withdrawn(entry) -> bool:
+    return _field(entry, "status", "exploited") is False or _field(entry, "status", "status_reason") == "withdrawn"
+
+
+def catalog_of(entry) -> tuple[str, str]:
+    """(katalog adı, güveni)"""
+    origin = _field(entry, "gcve", "origin_uuid")
+    return KEV_CATALOGS.get(origin.strip().lower() if isinstance(origin, str) else "", ("bilinmeyen", "low"))
+
+
+def _key(cve: str, detail: str | None) -> tuple[str, str]:
+    """Kanıtın kimliği: (CVE, katalog adı)."""
+    m = _CATALOG.match(detail or "")
+    return cve, m[1] if m else ""
+
+
+def _strength(r: dict) -> tuple:
+    """Bir katalog aynı CVE'yi iki kez veriyorsa en küçüğü tutulur: yüksek güvenli, doğrulanmış, en eski tarihli."""
+    return r["confidence"] != "high", r["detail"].endswith(SUSPECTED), r["source_date"] or "9999", r["url"]
 
 
 def parse_entry(entry) -> dict | None:
@@ -70,13 +100,13 @@ def parse_entry(entry) -> dict | None:
     atlanır (None). Yüksek güven için her şey tam olmalıdır: tanınan kurumsal katalog, "confirmed" durumu ve geçerli
     tarih; biri eksikse kayıt düşük güvenlidir."""
     uuid, cve = entry_uuid(entry), _field(entry, "vulnerability", "vulnId")
-    if uuid is None or _field(entry, "status", "exploited") is not True or not isinstance(cve, str):
+    if uuid is None or _field(entry, "status", "exploited") is not True or is_withdrawn(entry) or not isinstance(cve, str):
         return None
     cve = norm_cve(cve)
     if not CVE_RE.fullmatch(cve) or not db.valid_cve(cve):
         return None
-    origin, reason = _field(entry, "gcve", "origin_uuid"), _field(entry, "status", "status_reason")
-    name, confidence = KEV_CATALOGS.get(origin.strip().lower() if isinstance(origin, str) else "", ("bilinmeyen", "low"))
+    reason = _field(entry, "status", "status_reason")
+    name, confidence = catalog_of(entry)
     day = asserted_date(entry)
     if reason != "confirmed" or day is None:
         confidence = "low"
@@ -89,7 +119,9 @@ class CirclKevCollector(Collector):
     name = "circl_kev"
     label = "CIRCL KEV katalogları"
     interval_minutes = 60
-    min_records = 5000   # mevcut kayıt sayısının ~yarısı; altı liste/biçim bozukluğu sayılır
+    # Liste ~7.200 kayıt (2026-12-28); en büyük katalog (Previdian ~3.500) ayrılsa da bunun üstünde kalır
+    min_records = 2000
+    snapshot = False     # tam listedir ama silmeyi uuid'ye göre değil katalog başına _sync yapar
 
     def _read_all(self) -> list:
         """Bütün sayfalar. Kayıt sayısı okurken değişirse, bir kayıt iki kez gelirse ya da toplam bildirilen sayıyı
@@ -125,33 +157,98 @@ class CirclKevCollector(Collector):
                 if attempt == READ_ATTEMPTS:
                     raise RuntimeError(f"CIRCL KEV eksik alındı: {e}") from e
         unreadable = sum(not is_readable(e) for e in entries)
-        if not deletion_allowed(unreadable, len(entries)):
-            raise RuntimeError(f"CIRCL KEV kayıtlarının biçimi değişmiş: {unreadable}/{len(entries)} kayıt okunamadı")
+        # Tek tük kayıtta tarih olmaması olağandır; alan listenin genelinden kaybolduysa biçim değişmiştir
+        incomplete = sum(not is_readable(e) or not (is_withdrawn(e) or asserted_date(e)) for e in entries)
+        if not deletion_allowed(incomplete, len(entries)):
+            raise RuntimeError(f"CIRCL KEV kayıtlarının biçimi değişmiş: {incomplete}/{len(entries)} kayıt eksik")
         if unreadable:
             self._warnings["KEV kaydı eksik ya da beklenmeyen biçimde"] += unreadable
+        # Açıkça geri çekilen kayıtlar: hem adresleri hem (CVE, katalog) kimlikleriyle
+        self._withdrawn = set()
+        for e in filter(is_withdrawn, entries):
+            cve = norm_cve(str(_field(e, "vulnerability", "vulnId") or ""))
+            self._withdrawn |= {(cve, catalog_of(e)[0]), (cve, API + (entry_uuid(e) or ""))}
         return [r for r in map(parse_entry, entries) if r]
 
     def _store(self, conn, records, first_run) -> dict:
-        self._check_loss(conn, records)
         old = conn.execute(f"SELECT MAX(substr(first_seen, 1, 10)) FROM evidence WHERE {OLD_EVIDENCE}").fetchone()[0]
         if old:
             # Sürüm geçişi: eski kaynağın okuduğu günlerden kalan kayıtlar yeni gelişme değildir, sessizce yazılır.
             # Onun son okumasından sonra (bir gün pay) bildirilenler her zamanki gibi olay üretir.
+            self._check_loss(conn, records)
             first_run = False
             since = str(date.fromisoformat(old) - timedelta(days=1))
             for r in records:
                 r["silent"] = (r["source_date"] or "") < since
+        records = self._sync(conn, records)
         return super()._store(conn, records, first_run)
 
     def _check_loss(self, conn, records) -> None:
-        """Alanlar okunabilir ama değerleri değişmişse (yeni durum adı, yeni kurum kimliği) kayıtlar silinmez, güveni
-        düşer. Yüksek güvenli CVE'lerin çoğu bir turda kaybolacaksa liste geçerli sayılmaz ve hiçbir şey yazılmaz."""
+        """Sürüm geçişinde eski ve yeni kayıtlar katalog katalog karşılaştırılamaz (eskilerde kurum adı yanlış olabilir):
+        yüksek güvenli CVE'lerin çoğu kaybolacaksa liste geçerli sayılmaz ve hiçbir şey yazılmaz."""
         had = {r[0] for r in conn.execute("SELECT cve_id FROM evidence WHERE confidence = 'high'"
                                           f" AND (source = ? OR ({OLD_EVIDENCE}))", (self.name,))}
         lost = had - {r["cve"] for r in records if r["confidence"] == "high"}
         if not deletion_allowed(len(lost), len(had)):
             raise RuntimeError(f"CIRCL KEV: {len(lost)}/{len(had)} CVE yüksek güvenli kaydını bir turda kaybediyor, liste"
                                " eksik ya da biçimi değişmiş olabilir: hiçbir şey değiştirilmedi")
+
+    def _sync(self, conn, records) -> list[dict]:
+        """Kayıtlı kanıtları listeyle (CVE, katalog) üzerinden eşler; yazılacak kayıtları döner.
+
+        Uuid'si yenilenen kaydın adresi güncellenir, listeden çıkanın kanıtı silinir. Bir katalog bir turda sınırdan fazla
+        kayıt kaybederse (silinen ya da güveni düşen) ya da liste kısa geldiyse o katalogdakiler olduğu gibi kalır;
+        diğerleri etkilenmez. Açıkça geri çekilen kaydın kanıtı her durumda silinir."""
+        best: dict[tuple, dict] = {}
+        for r in sorted(records, key=_strength):
+            best.setdefault(_key(r["cve"], r["detail"]), r)
+        winner = {(r["cve"], r["url"]): best[_key(r["cve"], r["detail"])] for r in records}
+        rows = conn.execute("SELECT rowid, cve_id, url, detail, confidence FROM evidence WHERE source = ?",
+                            (self.name,)).fetchall()
+        # Önce adresi zaten doğru olan satırlar: aynı katalogdan fazladan satır varsa o tutulur
+        rows.sort(key=lambda x: (x["cve_id"], x["url"]) not in winner)
+        match, taken = {}, set()
+        for by_catalog in (True, False):       # sonra aynı uuid: kaydın kurumu düzeltilmiştir
+            for x in rows:
+                r = (best.get(_key(x["cve_id"], x["detail"])) if by_catalog else winner.get((x["cve_id"], x["url"])))
+                if x["rowid"] not in match and r is not None and id(r) not in taken:
+                    match[x["rowid"]] = r
+                    taken.add(id(r))
+
+        total, lost, delete = Counter(), {}, []
+        for x in rows:
+            key = _key(x["cve_id"], x["detail"])
+            total[key[1]] += 1
+            r = match.get(x["rowid"])
+            # Eşi olmayan satırın yerini aynı kataloğun ya da aynı uuid'nin başka bir satırı almış olabilir
+            now = r or best.get(key) or winner.get((x["cve_id"], x["url"]))
+            if now is None and self._withdrawn & {key, (x["cve_id"], x["url"])}:
+                delete.append(x)
+            elif now is None or (x["confidence"] == "high" and now["confidence"] != "high"):
+                lost.setdefault(key[1], []).append(x)
+            elif r is None:
+                delete.append(x)
+        kept, short = [], len(records) < self.min_records
+        for catalog, xs in lost.items():
+            if short or len(xs) > max(CATALOG_MAX_LOSS_ABS, total[catalog] * CATALOG_MAX_LOSS_RATIO):
+                kept += xs
+                if not short:                  # kısa listenin uyarısını temel sınıf yazar
+                    self._warnings[f"kayıt {catalog} kataloğundan kayboldu, silinmedi"] = len(xs)
+            else:
+                delete += [x for x in xs if x["rowid"] not in match]
+
+        fixed = {x["rowid"] for x in kept}
+        occupied = {(x["cve_id"], x["url"]) for x in kept}
+        skip = {id(match[i]) for i in fixed & match.keys()} | {
+            id(r) for r in best.values() if (r["cve"], r["url"]) in occupied}
+        conn.executemany("DELETE FROM evidence WHERE rowid = ?", [(x["rowid"],) for x in delete])
+        moves = [(r["url"], x["rowid"]) for x in rows if (r := match.get(x["rowid"])) and id(r) not in skip
+                 and r["url"] != x["url"]]
+        # Uuid'ler satırlar arasında yer değiştirmiş olabilir: önce hepsi boşa çıkarılır
+        conn.executemany("UPDATE evidence SET url = 'tasima:' || rowid WHERE rowid = ?", [(i,) for _, i in moves])
+        conn.executemany("UPDATE evidence SET url = ? WHERE rowid = ?", moves)
+        self._removed = {x["cve_id"] for x in delete}
+        return [r for r in best.values() if id(r) not in skip]
 
     def _add(self, conn, r: dict, first_run: bool) -> bool:
         """Kayıt sonradan değişebilir: katalog doğrulamayı geri alır (güven düşer) ya da kurum düzeltilir. Şüpheli iken
@@ -171,14 +268,13 @@ class CirclKevCollector(Collector):
         return True
 
     def after_sync(self, conn, records) -> set[str]:
-        """İlk eksiksiz turda eski `circl` KEV kanıtlarını siler. Yeni kanıtlar önce yazılır ve hepsi aynı işlemdedir:
-        seviye arada düşmez. Liste kısa geldiyse ya da silme atlandıysa eskiler durur ve sayılmaya devam eder."""
+        """Kanıtı silinen CVE'leri döner; ilk eksiksiz turda eski `circl` KEV kanıtlarını da siler. Yeni kanıtlar önce
+        yazılır ve hepsi aynı işlemdedir: seviye arada düşmez. Liste kısa geldiyse eskiler durur ve sayılmaya devam eder."""
         old = {r[0] for r in conn.execute(f"SELECT cve_id FROM evidence WHERE {OLD_EVIDENCE}")}
-        keep = {(r["cve"], r["url"]) for r in records}
-        if not old or len(records) < self.min_records or db.missing_evidence(conn, self.name, keep)[0]:
-            return set()
+        if not old or len(records) < self.min_records:
+            return self._removed
         added = {r["cve"] for r in records if r["silent"] and self._add(conn, r, False)}
         # Aynı CVE'ye gelen gerçekten yeni kaydın bildirimi susturulmaz; onun seviyesini çağıran hesaplar
         recompute(conn, added - {r["cve"] for r in records if not r["silent"]}, emit_events=False, source=self.name)
         conn.execute(f"DELETE FROM evidence WHERE {OLD_EVIDENCE}")
-        return old | added
+        return self._removed | old | added

@@ -86,6 +86,7 @@ def test_origin_and_confidence():
 
 def test_withdrawn_and_non_cve_skipped():
     assert parse_entry(entry(exploited=False, reason="withdrawn")) is None
+    assert parse_entry(entry(reason="withdrawn")) is None
     assert parse_entry(entry(cve="GHSA-xxxx")) is None
 
 
@@ -105,8 +106,7 @@ def test_unreadable_entry_is_skipped(change):
 
 
 @pytest.mark.parametrize("change", [
-    {"status": {"exploited": True}}, {"status": {"exploited": True, "status_reason": None}},
-    {"status": {"exploited": True, "status_reason": "withdrawn"}}, {"gcve": None}, {"gcve": {}}, {"gcve": {"origin_uuid": 7}},
+    {"status": {"exploited": True}}, {"status": {"exploited": True, "status_reason": None}}, {"gcve": None}, {"gcve": {}}, {"gcve": {"origin_uuid": 7}},
     {"timestamps": None}, {"timestamps": {}}, {"timestamps": {"asserted_at": "dün"}}, {"timestamps": {"asserted_at": 1765324800}},
     {"timestamps": {"asserted_at": "2026-99-10"}}, {"timestamps": {"asserted_at": "0001-01-01T00:00:00Z"}},
     {"timestamps": {"asserted_at": "2098-01-01T00:00:00Z"}}])
@@ -261,23 +261,177 @@ def test_renamed_entry_field_is_an_error(dbx, col, monkeypatch, rename):
     _unchanged_after(dbx, col, "biçim")
 
 
-@pytest.mark.parametrize("change", [{"reason": "verified"}, {"origin": "yeni-kimlik"}, {"exploited": False}])
-def test_mass_loss_of_high_evidence_is_an_error(dbx, col, monkeypatch, change):
-    """Alanlar okunabilir ama değerler değişmiş: yüksek güvenli CVE'lerin çoğu birden kaybolursa hiçbir şey yazılmaz."""
-    ids = [f"CVE-2026-{10000 + i}" for i in range(60)]
-    feed(monkeypatch, *(entry(cve=c, uuid=c) for c in ids))
-    col.run(dbx)
-    feed(monkeypatch, *(entry(cve=c, uuid=c, **change) for c in ids))
-    _unchanged_after(dbx, col, "yüksek güven")
-    assert level(dbx, ids[0]) == 3
+def test_field_missing_everywhere_is_an_error(dbx, col, monkeypatch):
+    legacy(dbx, CVE)
+    feed(monkeypatch, *({**entry(cve=f"CVE-2026-{10000 + i}", uuid=f"u{i}"), "timestamps": {"first_seen_at": OLD}}
+                        for i in range(60)))
+    _unchanged_after(dbx, col, "biçim")
+
+
+SIBERKAPAN = "fc16d4f5-594d-5807-9bf1-71af4407c589"
+
+
+def test_entries_without_asserted_date_are_normal(dbx, col, monkeypatch):
+    """SiberKapan kayıtlarında ve birkaç CIRCL kaydında asserted_at hiç yoktur: tarihsiz ve düşük güvenli, uyarısız."""
+    e = {"uuid": "643938d1-8199-4137-8d21-18b0137272a1", "vulnerability": {"vulnId": CVE, "altId": []},
+         "gcve": {"origin_uuid": SIBERKAPAN, "gna": 1, "object_uuid": "643938d1-8199-4137-8d21-18b0137272a1"},
+         "status": {"exploited": True, "status_reason": "confirmed", "status_updated_at": "2026-12-26T18:07:04+00:00"},
+         "timestamps": {"recorded_at": "2026-12-27T01:00:01+00:00", "last_seen_at": "2026-12-23T17:52:32+00:00",
+                        "first_seen_at": "2026-12-16T13:59:57+00:00"}, "scope": {"notes": "x"}, "evidence": []}
+    ran(dbx)
+    feed(monkeypatch, e, e | {"uuid": "c1", "vulnerability": {"vulnId": CVE2}, "gcve": {"origin_uuid": CIRCL}})
+    assert col.run(dbx)["status"] == "ok"
+    got = dbx.execute("SELECT cve_id, confidence, source_date FROM evidence ORDER BY cve_id").fetchall()
+    assert [tuple(r) for r in got] == [(CVE, "low", None), (CVE2, "low", None)] and level(dbx) == level(dbx, CVE2) == 0
 
 
 def test_few_unreadable_entries_warn(dbx, col, monkeypatch):
-    feed(monkeypatch, entry(cve=CVE), entry(cve=CVE2, uuid="u2", at=None))
+    feed(monkeypatch, entry(cve=CVE), entry(cve=CVE2, uuid="u2", at="dün"))
     r = col.run(dbx)
     msg = dbx.execute("SELECT message FROM source_state WHERE source='circl_kev'").fetchone()[0]
     assert r["status"] == "warn" and "1 KEV kaydı" in msg
     assert level(dbx) == 3 and level(dbx, CVE2) == 0
+
+
+# ---------------- Katalog başına: yenilenen uuid, ayrılan katalog, açık geri çekme ----------------
+
+SHADOW = "c8fb6bf1-f81f-4cb8-95b1-eadbb3b54ee8"
+
+
+def many(origin, n=60, tag="a", **kw):
+    """Kataloğun n kaydı; CVE'ler kataloğa özgü, tag değişince uuid'ler yenilenir."""
+    base = {CISA: 10000, PREVIDIAN: 20000, SHADOW: 30000, SIBERKAPAN: 40000}[origin]
+    return [entry(cve=f"CVE-2026-{base + i}", uuid=f"{tag}{base + i}", origin=origin, **kw) for i in range(n)]
+
+
+def catalogues(c):
+    out = {}
+    for r in c.execute("SELECT detail FROM evidence WHERE source = 'circl_kev'"):
+        name = r[0].split(": ")[1].split(" (")[0]
+        out[name] = out.get(name, 0) + 1
+    return out
+
+
+def message(c):
+    return c.execute("SELECT message FROM source_state WHERE source='circl_kev'").fetchone()[0]
+
+
+@pytest.mark.parametrize("origin", [PREVIDIAN, CISA])
+@pytest.mark.parametrize("same_round", [True, False])
+def test_reissued_uuids_replace_rows_and_do_not_block_withdrawal(dbx, col, monkeypatch, origin, same_round):
+    first = {CISA: many(CISA), PREVIDIAN: many(PREVIDIAN)}
+    feed(monkeypatch, *first[CISA], *first[PREVIDIAN])
+    col.run(dbx)
+    dbx.execute("UPDATE evidence SET first_seen = '2026-02-02T00:00:00Z'")
+    dbx.commit()
+    lists = first | {origin: many(origin, tag="b")}
+    if not same_round:
+        feed(monkeypatch, *lists[CISA], *lists[PREVIDIAN])
+        assert col.run(dbx)["status"] == "ok" and events(dbx) == []
+    feed(monkeypatch, *lists[CISA][1:], *lists[PREVIDIAN])            # CISA bir kaydı listeden çıkardı
+    assert col.run(dbx)["status"] == "ok"
+    gone = "CVE-2026-10000"
+    assert level(dbx, gone) == 0 and events(dbx) == [(gone, "drop", 0, 1)]
+    assert catalogues(dbx) == {"CISA": 59, "Previdian": 60}
+    got = dbx.execute("SELECT url, first_seen FROM evidence WHERE source='circl_kev'").fetchall()
+    assert {r[1] for r in got} == {"2026-02-02T00:00:00Z"}
+    assert {r[0].rsplit("/", 1)[1] for r in got} == {e["uuid"] for e in lists[CISA][1:] + lists[PREVIDIAN]}
+
+
+@pytest.mark.parametrize("origin, name", [(SHADOW, "Shadowserver"), (PREVIDIAN, "Previdian")])
+def test_catalogue_that_leaves_keeps_evidence_and_does_not_block_others(dbx, col, monkeypatch, origin, name):
+    feed(monkeypatch, *many(CISA), *many(origin))
+    col.run(dbx)
+    new = entry(cve=CVE, uuid="n1", at=today())
+    feed(monkeypatch, *many(CISA)[1:], new)
+    for _ in range(2):
+        assert col.run(dbx)["status"] == "warn"
+        assert f"60 kayıt {name} kataloğundan" in message(dbx)
+        assert catalogues(dbx) == {"CISA": 60, name: 60}
+    assert level(dbx, "CVE-2026-10000") == 0 and level(dbx) == 3
+    assert sorted(events(dbx)) == [(CVE, "level", 3, 0), ("CVE-2026-10000", "drop", 0, 1)]
+    # Katalog yeni uuid'lerle ve bir kaydı eksik geri gelir: uyarı kalkar, olağan silme işler
+    feed(monkeypatch, *many(CISA)[1:], new, *many(origin, tag="b")[1:])
+    assert col.run(dbx)["status"] == "ok"
+    assert catalogues(dbx) == {"CISA": 60, name: 59}
+    assert len(events(dbx)) == (3 if origin == SHADOW else 2)
+
+
+def test_explicit_withdrawal_ignores_the_limit(dbx, col, monkeypatch):
+    feed(monkeypatch, *many(CISA))
+    col.run(dbx)
+    left = many(CISA, 5) + [{**e, "status": {"exploited": True, "status_reason": "withdrawn"}} for e in many(CISA, 6)[5:]]
+    feed(monkeypatch, {**left[0], "status": {"exploited": False}}, *left[1:])
+    assert col.run(dbx)["status"] == "warn" and "54 kayıt CISA" in message(dbx)
+    assert [level(dbx, f"CVE-2026-{10000 + i}") for i in (0, 1, 5, 40)] == [0, 3, 0, 3]
+    assert catalogues(dbx) == {"CISA": 58}
+
+
+def test_withdrawal_in_short_list_is_applied(dbx, monkeypatch):
+    legacy_free = CirclKevCollector()
+    feed(monkeypatch, entry(cve=CVE), entry(cve=CVE2, uuid="u2"))
+    legacy_free.run(dbx)
+    feed(monkeypatch, entry(cve=CVE, exploited=False))
+    assert legacy_free.run(dbx)["status"] == "warn"
+    assert level(dbx) == 0 and level(dbx, CVE2) == 3
+
+
+def test_mass_explicit_withdrawal_is_applied(dbx, col, monkeypatch):
+    feed(monkeypatch, *many(CISA))
+    col.run(dbx)
+    feed(monkeypatch, *many(CISA, exploited=False))
+    col.run(dbx)
+    assert catalogues(dbx) == {} and level(dbx, "CVE-2026-10000") == 0
+
+
+@pytest.mark.parametrize("change", [{"reason": "verified"}, {"origin": "yeni-kimlik"}, {"reason": "suspected"}])
+def test_mass_downgrade_keeps_catalogue(dbx, col, monkeypatch, change):
+    """Alanlar okunabilir ama değerler değişmiş (yeni durum adı, yeni kurum kimliği): kataloğun kanıtı olduğu gibi kalır."""
+    feed(monkeypatch, *many(CISA))
+    col.run(dbx)
+    before = rows(dbx)
+    feed(monkeypatch, *({**e, **{k: v for k, v in entry(**change).items() if k in ("status", "gcve")}} for e in many(CISA)))
+    assert col.run(dbx)["status"] == "warn" and "60 kayıt CISA" in message(dbx)
+    assert rows(dbx) == before and level(dbx, "CVE-2026-10000") == 3 and events(dbx) == []
+
+
+@pytest.mark.parametrize("lost, status, left", [(10, "ok", 11), (11, "warn", 21)])
+def test_small_catalogue_limit(dbx, col, monkeypatch, lost, status, left):
+    feed(monkeypatch, *many(SIBERKAPAN, 21))
+    col.run(dbx)
+    feed(monkeypatch, *many(SIBERKAPAN, 21)[lost:])
+    assert col.run(dbx)["status"] == status and catalogues(dbx) == {"SiberKapan": left}
+
+
+def test_strongest_entry_is_kept_when_catalogue_lists_cve_twice(dbx, col, monkeypatch):
+    ran(dbx)
+    pair = [entry(cve=CVE, uuid="s", reason="suspected", at=today()), entry(cve=CVE, uuid="c", at=today())]
+    for order in (pair, pair[::-1], pair):
+        feed(monkeypatch, *order)
+        assert col.run(dbx)["status"] == "ok"
+        assert rows(dbx) == [(CVE, "high", "KEV kataloğu: CISA (CIRCL)")]
+    assert events(dbx) == [(CVE, "level", 3, 0)]
+    feed(monkeypatch, pair[0], entry(cve=CVE, uuid="c", exploited=False))
+    col.run(dbx)
+    assert [r[1] for r in rows(dbx)] == ["low"] and level(dbx) == 0
+
+
+def test_uuids_swapped_between_catalogues(dbx, col, monkeypatch):
+    """Aynı CVE'de kurumlar yer değiştirir ya da bir kayıt var olan kuruma geçer: tekil anahtar çakışmaz."""
+    feed(monkeypatch, entry(cve=CVE, uuid="a"), entry(cve=CVE, uuid="b", origin=CIRCL))
+    col.run(dbx)
+    feed(monkeypatch, entry(cve=CVE, uuid="b"), entry(cve=CVE, uuid="a", origin=CIRCL))
+    assert col.run(dbx)["status"] == "ok" and catalogues(dbx) == {"CISA": 1, "CIRCL": 1}
+    feed(monkeypatch, entry(cve=CVE, uuid="a"))
+    assert col.run(dbx)["status"] == "ok" and catalogues(dbx) == {"CISA": 1}
+    assert level(dbx) == 3 and events(dbx) == []
+
+
+def test_switch_keeps_overall_loss_check(dbx, col, monkeypatch):
+    for i in range(60):
+        legacy(dbx, f"CVE-2026-{10000 + i}", uuid=f"o{i}")
+    feed(monkeypatch, *many(CISA, 5))
+    _unchanged_after(dbx, col, "yüksek güven")
 
 
 # ---------------- Eski circl kanıtından geçiş ----------------
@@ -382,13 +536,23 @@ def test_groups_name_the_institution_behind_the_copy():
 
 @pytest.mark.parametrize("copy, other, more", [
     ("CISA", "cisa_kev", 0), ("ENISA", "cisa_kev", 0), ("ENISA", "euvd", 0), ("Shadowserver", "cisa_kev", 1),
-    ("CISA", "msrc", 1)])
+    ("CISA", "msrc", 1), ("CIRCL", "cisa_kev", 1)])
 def test_copy_is_not_counted_as_confirmation(dbx, copy, other, more):
     """Bildirimdeki "➕ N kaynak daha doğruluyor": kurumun CIRCL'deki kopyası o kurumu doğrulamaz."""
     db.add_evidence(dbx, CVE, other, "active", "a", "x")
     db.add_evidence(dbx, CVE, "circl_kev", "active", "b", f"KEV kataloğu: {copy} (CIRCL)")
     for trigger in (other, "circl_kev"):
         assert notifier.reason_parts(dbx, CVE, 3, trigger=trigger)["more"] == more
+
+
+@pytest.mark.parametrize("copies, more", [
+    (("CISA", "Shadowserver"), 1), (("CISA", "ENISA"), 0), (("CISA", "CIRCL"), 0), (("ENISA", "Shadowserver"), 1)])
+def test_institutions_seen_only_through_circl_are_counted(dbx, copies, more):
+    for name in copies:
+        db.add_evidence(dbx, CVE, "circl_kev", "active", name, f"KEV kataloğu: {name} (CIRCL)")
+    assert notifier.reason_parts(dbx, CVE, 3)["more"] == more
+    db.add_evidence(dbx, CVE, "cisa_kev", "active", "k", "KEV")
+    assert notifier.reason_parts(dbx, CVE, 3)["more"] == ("Shadowserver" in copies or "CIRCL" in copies)
 
 
 def test_kev_lead_ignores_cisa_copy(dbx):
@@ -404,7 +568,7 @@ def test_registered_and_named_everywhere():
     from api import filters
     from collectors import ALL, BY_NAME
     c = BY_NAME["circl_kev"]
-    assert (c.label, c.interval_minutes, c.snapshot, c.min_records) == ("CIRCL KEV katalogları", 60, True, 5000)
+    assert (c.label, c.interval_minutes, c.snapshot, c.min_records) == ("CIRCL KEV katalogları", 60, False, 2000)
     assert [x.name for x in ALL].index("circl_kev") < [x.name for x in ALL].index("epss")
     assert filters.parse({"sources": "circl,circl_kev"}).sources == ("circl", "circl_kev")
     web = pathlib.Path(__file__).resolve().parent.parent / "web"

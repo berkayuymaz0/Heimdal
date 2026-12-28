@@ -97,8 +97,11 @@ Arayüzden girilen değer aynı adlı ortam değişkeninin önüne geçer.
   CIRCL KEV sayfalaması eksik kalırsa tur hata sayılır.
 - **CIRCL KEV katalogları** (`circl_kev`, saatte bir): CISA, ENISA, Shadowserver, CIRCL, Previdian ve SiberKapan kataloglarının
   tam listesi okunur; geri çekilen kayıt silinir, kurumun adı kaydın kendisinden gelir, bir katalog kaydını çekince diğerininki
-  kalır. Liste okunurken değişirse (sayı farkı, iki kez gelen kayıt) baştan, en çok üç kez okunur; yine tutmazsa, yanıtın biçimi
-  değişmişse ya da yüksek güvenli CVE'lerin %20'si (en az 50) birden kaybolacaksa tur hata sayılır ve hiçbir şey değişmez.
+  kalır, uuid'si yenilenen kayıt aynı kanıt sayılır. KEV katalogları artık `circl`'den ayrı bir kaynaktır: `circl` seçili kayıtlı
+  bir filtreye bu kanıtlar için `circl_kev` de eklenmelidir. Liste okunurken değişirse (sayı farkı, iki kez gelen kayıt) baştan, en çok üç kez okunur; yine tutmazsa ya da
+  yanıtın biçimi değişmişse tur hata sayılır ve hiçbir şey değişmez. Silme sınırı katalog başınadır: bir katalog bir turda
+  kayıtlarının %20'sinden (en az 10) fazlasını kaybederse onun kanıtı korunur ve kaynak "uyarı"da katalogun adını yazar; diğerleri
+  olağan işlenir. Açıkça geri çekilen kayıt sınıra bakılmadan silinir.
   Eski sürümün `circl` adıyla yazdığı KEV kanıtları ilk eksiksiz turda, aynı işlemde silinir; o tura kadar geçerlidir.
 - Olayın "gönderildi" işareti ve Telegram mesajı aynı veritabanı işleminde yazılır, gönderim ondan sonra başlar: süreç
   arada ölürse Telegram mesajı kuyrukta kalır ve sonraki turda gider. Süreç tam gönderim ile kayıt arasında ölürse ya da

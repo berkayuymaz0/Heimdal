@@ -95,14 +95,15 @@ def groups(rows, vendor: str | None = None) -> list[str]:
 
 
 def source_count(rows) -> int:
-    """(source, detail) çiftlerindeki farklı kaynak sayısı. CIRCL'in aktardığı KEV kaydı, kurumun kendisi (ENISA için
-    CISA da) zaten sayılıyorsa ayrı bir kaynak değildir."""
+    """(source, detail) çiftlerindeki farklı kaynak sayısı. CIRCL'in aktardığı KEV kayıtlarında kurumlar sayılır: kurumun
+    kendisi zaten varsa kopyası, CISA varken ENISA ve başka kurum varken CIRCL'in kendi kataloğu ayrı kaynak değildir."""
+    own = {s for s, _ in rows if s != "circl_kev"}
+    known = {group_of(s, d) for s, d in rows if s != "circl_kev"}
     copies = {group_of(s, d) for s, d in rows if s == "circl_kev"}
-    own = {(s, group_of(s, d)) for s, d in rows if s != "circl_kev"}
-    known = {g for _, g in own}
-    if "CISA" in known:
+    if "CISA" in known | copies:
         known.add("ENISA")
-    return len({s for s, _ in own}) + bool(copies - known)
+    copies -= known
+    return len(own) + len(copies - AGGREGATORS or copies)
 
 
 def cve_groups(conn, cve: str) -> list[str]:
