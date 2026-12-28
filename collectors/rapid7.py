@@ -25,6 +25,20 @@ def own_observation(sentence: str) -> tuple[str | None, str | None]:
     return ("active", _around(sentence, m)) if kind == "active" else (None, None)
 
 
+# Yazılardaki kalıp cümle: "CVE-… was added to the U.S. Cybersecurity and Infrastructure Security Agency's (CISA) list of
+# known exploited vulnerabilities (KEV), based on evidence of active exploitation."
+KEV_NOTE = re.compile(r"\bknown exploited vulnerabilities\b(?: \(KEV\))?(?: (?:catalog|list))?\s*,? based on evidence of active"
+                      r" exploitation\b", re.I)
+
+
+def relayed_claim(sentence: str) -> tuple[str | None, str | None]:
+    """Başkasının bulgusunu aktaran cümle. KEV kalıbı CVE adı anmıyorsa sayılmaz ("U.S." noktası adı önceki parçada
+    bırakır): sayfanın KEV'de olmayan CVE'lerine de yazılırdı. KEV'deki CVE'nin kanıtı zaten CISA kaydıdır."""
+    if KEV_NOTE.search(sentence) and not CVE_RE.search(sentence):
+        return None, None
+    return news_claim(sentence)
+
+
 class Rapid7Collector(FeedCollector):
     name = "rapid7"
     label = "Rapid7 Labs"
@@ -39,7 +53,7 @@ class Rapid7Collector(FeedCollector):
             self._skipped = True      # yalnızca bağlantı adresinde geçen CVE ("ilgili yazılar") yazının konusu değildir
             return set(), None, None, item.get("link", "")
         own = classify_per_cve(text, cves, fn=own_observation)
-        other = classify_per_cve(text, cves, fn=news_claim)
+        other = classify_per_cve(text, cves, fn=relayed_claim)
         per = {}
         for c in cves:
             if own[c][0]:

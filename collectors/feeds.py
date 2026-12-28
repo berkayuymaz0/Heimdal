@@ -691,7 +691,9 @@ _NOT_EXPLOITED = re.compile(
     rf"|aucune? {_DETAIL} (?:(?:publi(?:c|que)s?|officielle?s?|fiables?|{_YET}) ){{0,2}}ne (?:confirme|signale|rapporte|mentionne|indique)"
     rf"(?: {_YET})?(?:{_END}| (?:l['’]|cette |{_ANY})?exploitations?\b)"
     rf"|(?:(?:elle|(?:la|cette|les|ces) (?:vulnérabilités?|failles?)) )?(?:n['’](?:a|est|ont)|ne sont) (?:pas|jamais) "
-    rf"(?:encore |été |activement ){{0,3}}{_SEEN}(?!.*\bavant\b))", re.I)
+    rf"(?:encore |été |activement ){{0,3}}{_SEEN}(?!.*\bavant\b)"
+    # Açıklamalı "Non": noktalama ya da karşıtlık izler ("Non, mais …", "Non (…)"); "Non datée", "Non-datée" değil
+    r"|non(?=[*_]{0,3}(?:\s{0,3}[,;:.(]|\s{1,3}(?:[–—-]|(?:mais|toutefois|cependant|néanmoins)\b)))(?:[*_]{0,3}, pas\b)?)", re.I)
 
 # Yadsıma yalnızca kapsamı daraltıyor ("N'a pas été exploitée massivement, mais une exploitation ciblée a été constatée").
 # Kapalı liste: yadsıma ile karşıtlık arasında yalnızca kapsam ve zaman sözleri (_SCOPE), karşıtlıktan hücre sonuna kadar

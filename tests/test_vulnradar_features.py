@@ -236,6 +236,26 @@ def test_rapid7_own_observation_high_others_low():
     assert "CVE-2026-0503" not in c.process(hedged)[1]
 
 
+KEV_NOTE = ("was added to the U.S. Cybersecurity and Infrastructure Security Agency's (CISA) list of known exploited"
+            " vulnerabilities (KEV){} based on evidence of active exploitation.")
+
+
+@pytest.mark.parametrize("comma", [",", " ,", ""])
+def test_rapid7_kev_boilerplate_is_not_a_claim_about_the_page(comma):
+    """Sayfanın yalnızca bir CVE'si KEV'dedir; "U.S." noktası cümleyi CVE'nin adından ayırıyor, kalanı hepsine yazılıyordu."""
+    cves = ("CVE-2026-0500", "CVE-2026-0501")
+    text = f"The bypass is tracked as {cves[1]}. On October 21, {cves[0]} {KEV_NOTE.format(comma)} "
+    _, per, _, _ = Rapid7Collector().process({"title": " and ".join(cves), "link": "l", "description": text})
+    assert per == {}
+    _, per, _, _ = Rapid7Collector().process({"title": cves[0], "link": "l", "description":
+                                              text + f"Rapid7 observed active exploitation of {cves[0]}."})
+    assert {c: r[2] for c, r in per.items()} == {cves[0]: "high"}
+    _, per, _, _ = Rapid7Collector().process({"title": cves[0], "link": "l", "description":
+                                              f"{cves[0]} is on CISA's list of known exploited vulnerabilities (KEV),"
+                                              f" based on evidence of active exploitation. {cves[1]} is not."})
+    assert {c: r[2] for c, r in per.items()} == {cves[0]: "low"}      # CVE'nin adını veren cümle bir aktarımdır
+
+
 def test_rapid7_confidence_reaches_db(conn, monkeypatch):
     c = Rapid7Collector()
     monkeypatch.setattr(c, "fetch", lambda url, **kw: type("R", (), {"content":

@@ -333,8 +333,14 @@ def _repair_certfr_headers(conn) -> None:
         return
     if conn.execute("SELECT 1 FROM feed_items WHERE source='heimdal' AND item_key='certfr-header:1'").fetchone():
         return
-    from core.exploitability import recompute, refresh_speed
     from core.provenance import refresh_groups
+    _settle_repair(conn, _recheck_certfr_rows(conn))
+    refresh_groups(conn)
+    conn.execute("INSERT INTO feed_items(source, item_key, seen_at) VALUES ('heimdal', 'certfr-header:1', ?)", (now(),))
+
+
+def _recheck_certfr_rows(conn) -> set[str]:
+    """CERT-FR'nin tablo satırından doğmuş "aktif" kanıtlarını bugünkü kuralla yeniden okur; kanıtı değişen CVE'ler."""
     touched = set()
     for cve, url, detail in conn.execute("SELECT cve_id, url, detail FROM evidence WHERE source = 'certfr'"
                                          " AND kind = 'active'").fetchall():
@@ -347,17 +353,39 @@ def _repair_certfr_headers(conn) -> None:
             touched.add(cve)
             conn.execute("INSERT OR IGNORE INTO feed_items(source, item_key, seen_at) VALUES ('certfr', ?, ?)",
                          (f"recheck:{url}", now()))
-            log.info("onarım: %s CERT-FR tablo başlığı kanıtı -> %s", cve, v)
-    if touched:
-        # E3'teki CVE yalnızca düşebilir (iz kalır). Seviyesi kanıtından geride kalmış CVE yükselebilir: sessizce
-        # (vulns satırı olmayan kanıt da olabilir: hata bütün göçü geri alırdı)
-        at_top = {c for c in touched
-                  if conn.execute("SELECT 1 FROM vulns WHERE cve_id = ? AND e_level = 3", (c,)).fetchone()}
-        recompute(conn, at_top, emit_events=True, source="onarım")
-        recompute(conn, touched - at_top, emit_events=False, source="onarım")
-        refresh_speed(conn, touched)
-    refresh_groups(conn)
-    conn.execute("INSERT INTO feed_items(source, item_key, seen_at) VALUES ('heimdal', 'certfr-header:1', ?)", (now(),))
+            log.info("onarım: %s CERT-FR tablo satırı kanıtı -> %s", cve, v)
+    return touched
+
+
+def _settle_repair(conn, touched: set[str]) -> None:
+    """Kanıtı onarımla değişen CVE'lerin seviyesi. E3'teki CVE yalnızca düşebilir (iz kalır). Seviyesi kanıtından geride
+    kalmış CVE yükselebilir: sessizce (vulns satırı olmayan kanıt da olabilir: hata bütün göçü geri alırdı)."""
+    from core.exploitability import recompute, refresh_speed
+    if not touched:
+        return
+    at_top = {c for c in touched if conn.execute("SELECT 1 FROM vulns WHERE cve_id = ? AND e_level = 3", (c,)).fetchone()}
+    recompute(conn, at_top, emit_events=True, source="onarım")
+    recompute(conn, touched - at_top, emit_events=False, source="onarım")
+    refresh_speed(conn, touched)
+
+
+def _repair_text_claims(conn) -> None:
+    """Tek seferlik onarım: CERT-FR'nin "Non, mais …" hücresi aktif sömürü sayılıyordu; Rapid7'nin KEV'i anan kalıp cümlesi
+    sayfadaki bütün CVE'lere düşük güvenli sömürü kanıtı yazıyordu. Bu kaynaklar okunmuş öğeyi yeniden okumadığından saklanan
+    cümleler yeniden değerlendirilir. Düşüşler iz bırakır, bildirim gitmez."""
+    if conn.execute("SELECT 1 FROM feed_items WHERE source='heimdal' AND item_key='text-claims:1'").fetchone():
+        return
+    from collectors.rapid7 import relayed_claim
+    touched = _recheck_certfr_rows(conn)
+    for cve, url, detail in conn.execute("SELECT cve_id, url, detail FROM evidence WHERE source = 'rapid7' AND kind = 'active'"
+                                         " AND confidence = 'low' AND detail LIKE '%based on evidence of active%'").fetchall():
+        if relayed_claim(detail.rsplit(" — “", 1)[-1].rstrip("”"))[0] is None:
+            conn.execute("DELETE FROM evidence WHERE cve_id = ? AND source = 'rapid7' AND url = ?", (cve, url))
+            touched.add(cve)
+    _settle_repair(conn, touched)
+    conn.execute("INSERT INTO feed_items(source, item_key, seen_at) VALUES ('heimdal', 'text-claims:1', ?)", (now(),))
+
+
 
 
 def _repair_last_change(conn) -> None:
@@ -721,6 +749,7 @@ def _apply_migrations(conn: sqlite3.Connection) -> None:
     _clear_vendor_placeholders(conn)
     _recheck_patchstatus(conn)
     _repair_cna_denial_dates(conn)
+    _repair_text_claims(conn)
     # Kaldırılan toplayıcıların son durumu Telegram'daki kaynak sayımında asılı kalmasın (kanıtları durur)
     conn.execute("DELETE FROM source_state WHERE source IN ('therecord', 'helpnetsecurity')")
     # Depo kararını (poc_repos) o depoya dayanan kanıtlarla eşler; onarımdan sonra kurulur, satırlar tek tek taşınmasın

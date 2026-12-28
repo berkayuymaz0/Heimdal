@@ -138,9 +138,20 @@ STATED_ROWS += [f"Exploitation | {c} | CERT-FR | Validé" for c in (
     "Aucune exploitation massive n'a été constatée à ce jour, mais une exploitation ciblée a été signalée",
     "Aucune, mais une exploitation ciblée a été constatée")]
 
+# "Non" ile başlayan hücre: ardından gelen söz aynı kapalı listelerle sömürü bildirmedikçe olumsuzdur
+NEGATED_ROWS += [f"Exploitation | {c} | CERT-FR | Validé" for c in (
+    "Non, mais une autre vulnérabilité est exploitée", "Non, mais une exploitation ciblée a été constatée en laboratoire",
+    "Non mais une exploitation est possible", "Non, aucune exploitation connue", "Non : preuve de concept uniquement",
+    "**Non**, mais un code d'exploitation a été observé", "Non (preuve de concept uniquement)",
+    "Non – exploitation jugée probable", "Non. Une exploitation reste possible")]
+STATED_ROWS += [f"Exploitation | {c} | CERT-FR | Validé" for c in (
+    "Non, mais une exploitation ciblée a été constatée", "Non mais la vulnérabilité est activement exploitée",
+    "Non, pas massivement, mais des attaques ciblées ont été observées", "Non précisée", "Non communiquée", "Non-datée",
+    "Novembre 2026")]
+
 
 @pytest.mark.parametrize("cell", [
-    "Aucune exploitation" + " connue" * 30000 + ", mais une exploitation ciblée a été constatée", "Aucune" + " massive, à ce jour" * 10000,
+    "Non" + ", non" * 30000 + ", mais x", "Non" + " " * 100000 + "mais", "Aucune exploitation" + " connue" * 30000 + ", mais une exploitation ciblée a été constatée", "Aucune" + " massive, à ce jour" * 10000,
     "Aucune exploitation" + " " * 100000 + "mais", "Aucune" + ", mais" * 30000, "Aucune exploitation n'a " + "été " * 40000 + ", mais x"])
 def test_certfr_hostile_cell_is_read_in_linear_time(cell):
     started = time.perf_counter()
@@ -1432,3 +1443,24 @@ def test_removed_news_sources():
     root = pathlib.Path(__file__).parent.parent / "web"
     for name in ("index.js", "nasil.js", "istatistik.js"):       # eski kanıtları görünmeye devam eder
         assert "therecord:" in (root / name).read_text() and "helpnetsecurity:" in (root / name).read_text()
+
+
+def test_stored_text_claims_are_corrected_once(conn):
+    """"Non, mais …" hücresi ve Rapid7'nin KEV kalıbı: yükseltmede silinir, gerçek beyanlar kalır, bildirim gitmez."""
+    kev = "Agency's (CISA) list of known exploited vulnerabilities (KEV) , based on evidence of active exploitation."
+    _seed(conn, C, "Exploitation | Non, mais une autre vulnérabilité est exploitée | CERT-FR")
+    _seed(conn, "CVE-2026-0002", "Exploitation | 12 mai 2026 | CERT-FR")
+    for cve, snippet, conf in (("CVE-2026-0003", kev, "low"), ("CVE-2026-0004", f"CVE-2026-0004 is on CISA {kev}", "low"),
+                               ("CVE-2026-0005", "Rapid7 MDR detected exploitation of it.", "high"),
+                               ("CVE-2026-0006", "Per Ivanti, it is actively exploited.", "low")):
+        db.add_evidence(conn, cve, "rapid7", "active", "u", f"Başlık — “{snippet}”", confidence=conf)
+    cves = {r[0] for r in conn.execute("SELECT cve_id FROM vulns")}
+    recompute(conn, cves)
+    conn.execute("DELETE FROM feed_items WHERE item_key = 'text-claims:1'")
+    pending = "SELECT cve_id FROM events WHERE notified = 0"
+    assert {r[0] for r in conn.execute(pending)} == {C, "CVE-2026-0002", "CVE-2026-0005"}
+    for _ in range(2):                                    # yinelenmesi bir şey değiştirmez
+        db._repair_text_claims(conn)
+        assert {r[0] for r in conn.execute("SELECT cve_id FROM evidence")} == cves - {C, "CVE-2026-0003"}
+        assert {r[0] for r in conn.execute(pending)} == {"CVE-2026-0002", "CVE-2026-0005"}
+        assert [tuple(r) for r in conn.execute("SELECT cve_id, old_level, new_level FROM events WHERE kind = 'drop'")] == [(C, 3, 0)]
