@@ -11,11 +11,11 @@ import requests
 
 from core import db, http, poctrust, settings
 from core.exploitability import recompute, refresh_speed
+from core.poctrust import POC_SOURCES
 from .base import Collector
 
 log = logging.getLogger("heimdal")
 API = "https://api.github.com"
-POC_SOURCES = ("poc_github", "trickest", "circl")
 REANALYZE_DAYS = 30
 MIN_REMAINING = 15
 

@@ -277,6 +277,33 @@ def test_remaining_rise_matches_collector_of_cve_record_evidence(dbx):
     assert lvl(dbx) == 1 and pending(dbx) == []
 
 
+@pytest.mark.parametrize("newest", ["metasploit", "nuclei"])
+def test_remaining_rise_names_new_supporter_beside_flapped_one(dbx, newest):
+    """E2'yi iki kaynak veriyor: biri yalnızca titreşti, diğeri gerçekten yeni. Yeni olan duyurulur."""
+    _swap(dbx, "metasploit", "weaponized", emit=False)
+    _swap(dbx, "metasploit")
+    _swap(dbx, "vulncheck_kev", "active")
+    _swap(dbx, "nuclei", "weaponized")
+    _swap(dbx, "metasploit", "weaponized")
+    dbx.execute("UPDATE evidence SET first_seen = '2099-01-01T00:00:00Z' WHERE source = ?", (newest,))
+    _swap(dbx, "vulncheck_kev")
+    assert [tuple(r) for r in dbx.execute("SELECT new_level, source FROM events WHERE notified = 0")] == [(2, "nuclei")]
+
+
+@pytest.mark.parametrize("source", ["poc_github", "trickest", "circl"])
+def test_remaining_rise_is_silent_when_poc_trust_restored_it(dbx, source):
+    """Bildirimsiz E1'i depo güven analizi (poc_trust) düşürüp geri verdi; kanıtın kaynağı listeyi veren kaynaktır."""
+    def trust(confidence):
+        dbx.execute("UPDATE evidence SET confidence = ? WHERE source = ?", (confidence, source))
+        recompute(dbx, {CVE}, source="poc_trust")
+    _swap(dbx, source, "poc", emit=False)
+    trust("low")
+    _swap(dbx, "vulncheck_kev", "active")
+    trust("high")
+    _swap(dbx, "vulncheck_kev")
+    assert lvl(dbx) == 1 and pending(dbx) == []
+
+
 @pytest.mark.parametrize("kw", [{"emit": False}, {"source": "onarım"}, {"source": "exploitdb"}, {"date": "2020-01-01"}])
 def test_no_remaining_rise_in_silent_corrective_or_old(dbx, kw):
     """Sessiz tur, onarım/göç ve eski tarihli kanıt bildirim üretmez."""

@@ -9,6 +9,9 @@ from datetime import datetime, timezone
 
 GUVENILIR, BELIRSIZ, SUPHELI, KALDIRILMIS = "guvenilir", "belirsiz", "supheli", "kaldirilmis"
 
+# PoC depolarının listesini veren kaynaklar: güven analizi (poc_trust) bunların kanıtının güvenini değiştirir
+POC_SOURCES = ("poc_github", "trickest", "circl")
+
 BINARY_EXT = (".exe", ".dll", ".so", ".scr", ".msi", ".jar", ".pyc", ".bin", ".zip", ".rar", ".7z")
 CODE_EXT = (".py", ".sh", ".ps1", ".js", ".go", ".c", ".rb", ".php", ".bat")
 MAX_FILE_BYTES = 200_000
