@@ -20,7 +20,7 @@ from requests.adapters import HTTPAdapter
 from urllib3.util import parse_url
 
 from core import db, exposure, settings, telegram
-from core.exploitability import LEVEL_LABEL
+from core.exploitability import _CONTRADICTS, _SPEAKS_FOR, LEVEL_LABEL
 
 log = logging.getLogger("heimdal")
 KEY_PATH = db.DATA_DIR / "vapid_private.pem"
@@ -263,12 +263,9 @@ def reason_parts(conn, cve: str, level: int, trigger: str | None = None, at: str
     return {"label": source_label(top["source"]), "detail": detail, "more": len({r["source"] for r in rows}) - 1}
 
 
-def dispatch(conn, now: datetime | None = None) -> dict:
-    """Bildirilmemiş olayları abonelere gönderir ve olayları bildirildi olarak işaretler.
-
-    kind='level': seviye yükselmesi, abonenin eşiğine göre.
-    kind='trend': sosyal medyada ani artış, yalnızca notify_trending=1 abonelere.
-    """
+def _take_events(conn, now: datetime | None) -> tuple[list[dict], int]:
+    """Bekleyen olayları bildirildi olarak işaretler ve Telegram mesajlarını kuyruğa yazar; commit etmez.
+    (taze olaylar, bildirilmeyecek kadar eski olay sayısı)"""
     events = conn.execute(
         "SELECT ev.id, ev.cve_id, ev.old_level, ev.new_level, ev.kind, ev.at, ev.source, v.title, v.vendor, v.product,"
         " v.seen_24h, v.cvss, v.epss, v.kev_date, v.cvss_vector, v.ssvc_automatable, v.record_status,"
@@ -291,20 +288,62 @@ def dispatch(conn, now: datetime | None = None) -> dict:
                 e["why"] = e["why_parts"] = None
         elif e["kind"] == "conflict":
             # Yalnız Telegram'a gider; push aboneleri seviye/gündem olayı alır
-            row = conn.execute("SELECT source, kind, value FROM context WHERE cve_id = ? AND kind IN"
-                               " ('denial', 'correction') ORDER BY kind = 'correction' DESC,"
-                               " COALESCE(source_date, seen_at) DESC LIMIT 1", (e["cve_id"],)).fetchone()
+            # Önce çelişkiyi doğuran beyanlar, aralarında olayı tetikleyen kaynağınki
+            row = conn.execute("SELECT c.source, c.kind, c.value FROM context c JOIN vulns v USING (cve_id)"
+                               f" WHERE v.cve_id = ? AND c.kind IN ('denial', 'correction') AND {_SPEAKS_FOR}"
+                               f" ORDER BY {_CONTRADICTS} DESC, c.source = ? DESC, c.kind = 'correction' DESC,"
+                               " COALESCE(c.source_date, c.seen_at) DESC LIMIT 1",
+                               (e["cve_id"], e["source"] or "")).fetchone()
             e["denial"] = dict(row) | {"label": source_label(row["source"])} if row else None
             try:
                 e["why"] = reason(conn, e["cve_id"], 3)
             except Exception:
                 e["why"] = None
-    subs = conn.execute("SELECT * FROM push_subscriptions").fetchall()
-    # Önce "bildirildi" işaretlenir: gönderim yarıda kesilirse aynı bildirim ikinci kez gitmez (en fazla bir kez)
     if events:
         conn.execute(f"UPDATE events SET notified = 1 WHERE id IN ({','.join('?' * len(events))})",
                      [e["id"] for e in events])
+        telegram.queue_events(fresh, conn)
+    return fresh, len(stale)
+
+
+def dispatch(conn, now: datetime | None = None) -> dict:
+    """Bekleyen olayları (notified=0) Telegram'a ve push abonelerine gönderir. Bir tur içinde birden çok kez çağrılabilir.
+
+    kind='level': seviye yükselmesi, abonenin eşiğine göre.
+    kind='trend': sosyal medyada ani artış, yalnızca notify_trending=1 abonelere.
+
+    "Bildirildi" işareti ve Telegram kuyruğu tek işlemde yazılır, gönderim commit'ten sonradır: süreç arada ölürse
+    Telegram mesajı kuyrukta kalır. Push'un kuyruğu yoktur: en fazla bir kez gider, o anda ölünürse kaybolur.
+    """
     conn.commit()
+    try:
+        conn.execute("BEGIN IMMEDIATE")     # okuma ile işaretleme arasında başka bir yazar olayı iptal edemesin
+        fresh, stale = _take_events(conn, now)
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
+    tg = 0
+    try:
+        # Yeni olay yoksa da kuyrukta bekleyenler yeniden denenir
+        tg = telegram.flush(conn)
+    except Exception as e:
+        log.warning("telegram: %s", type(e).__name__)
+    out = {"status": "ok", "events": len(fresh), "stale": stale, "subscribers": 0, "sent": 0, "telegram": tg}
+    try:
+        out["subscribers"], out["sent"] = _push_events(conn, fresh)
+    except Exception as e:      # Telegram mesajları kuyrukta ya da gitti; push hatası onları etkilemez
+        conn.rollback()
+        log.exception("push gönderimi başarısız")
+        out.update(status="error", error=type(e).__name__)
+    if stale:
+        log.info("push: %d eski olay (%d saatten eski) bildirilmedi", stale, STALE_HOURS)
+    return out
+
+
+def _push_events(conn, fresh: list[dict]) -> tuple[int, int]:
+    """Taze olayları push abonelerine gönderir: (abone sayısı, gönderilen bildirim sayısı)."""
+    subs = conn.execute("SELECT * FROM push_subscriptions").fetchall()
     jobs = []
     if fresh and subs:
         _vapid()
@@ -329,12 +368,4 @@ def dispatch(conn, now: datetime | None = None) -> dict:
             _record(conn, s["endpoint"], ok, status)
             sent += ok
         conn.commit()
-    tg = 0
-    try:
-        # Aynı taze olaylar (push aboneliği olmasa da); yeni olay yoksa da kuyrukta bekleyenler yeniden denenir
-        tg = telegram.notify(fresh, conn) if fresh else telegram.flush(conn)
-    except Exception as e:
-        log.warning("telegram: %s", type(e).__name__)
-    if stale:
-        log.info("push: %d eski olay (%d saatten eski) bildirilmedi", len(stale), STALE_HOURS)
-    return {"status": "ok", "events": len(fresh), "stale": len(stale), "subscribers": len(subs), "sent": sent, "telegram": tg}
+    return len(subs), sent

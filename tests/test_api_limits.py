@@ -212,14 +212,20 @@ def test_repo_analysis_error_reaches_log(conn, monkeypatch, caplog):  # noqa: F8
     assert "gizli ayrıntı" in caplog.text
 
 
-def test_telegram_error_logged_once(monkeypatch, caplog):
+def test_telegram_error_logged_once(tmp_path, monkeypatch, caplog):
+    """Kuyruk aynı hatayı her denemede günlüğe yinelemez."""
+    from datetime import datetime, timedelta, timezone
     from types import SimpleNamespace
 
-    from core import telegram
-    reply = SimpleNamespace(status_code=400, ok=False, headers={"content-type": "application/json"},
+    from core import settings, telegram
+    reply = SimpleNamespace(status_code=403, ok=False, headers={"content-type": "application/json"},
                             json=lambda: {"ok": False, "description": "gizli ayrıntı"})
     monkeypatch.setattr(telegram.requests, "post", lambda *a, **kw: reply)
     monkeypatch.setattr(telegram, "last_error", None)
-    for _ in range(3):
-        assert telegram.send_text("x", token="t", chat_id="1")[0] is False
+    monkeypatch.setattr(settings, "get", lambda k: {"TELEGRAM_BOT_TOKEN": "t", "TELEGRAM_CHAT_ID": "1"}.get(k))
+    conn = db.connect(tmp_path / "t.db")
+    telegram.enqueue(conn, "x")
+    for i in range(3):
+        assert telegram.flush(conn, datetime.now(timezone.utc) + timedelta(minutes=10 * i)) == 0
+    assert conn.execute("SELECT attempts FROM telegram_outbox").fetchone()[0] == 3
     assert caplog.text.count("gizli ayrıntı") == 1

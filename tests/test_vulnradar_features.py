@@ -144,7 +144,7 @@ def test_conflict_telegram_only(conn, monkeypatch):
     vals = {"TELEGRAM_BOT_TOKEN": "123456789:" + "A" * 35, "TELEGRAM_CHAT_ID": "-1001"}
     monkeypatch.setattr(settings, "get", lambda k: vals.get(k))
     sent = []
-    monkeypatch.setattr(telegram, "send_text", lambda text, **kw: (sent.append(text), (True, "ok"))[1])
+    monkeypatch.setattr(telegram, "send_text", lambda text, **kw: (sent.append(text), telegram.SendResult(True, "ok", 200, None))[1])
     db.set_source_state(conn, "fortinet", "ok")
     _active(conn, "CVE-2026-0100", "2026-03-01")
     _vendor_feed([("a", "2026-04-01", "Fortinet is not aware of any exploitation of <this> issue.")]).run(conn)

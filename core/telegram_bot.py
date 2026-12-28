@@ -273,7 +273,7 @@ def maybe_send_digest(conn, now: datetime | None = None) -> bool:
     try:
         conn.execute("DELETE FROM feed_items WHERE source = 'telegram' AND item_key LIKE 'digest:%'")
         conn.execute("INSERT INTO feed_items(source, item_key, seen_at) VALUES ('telegram', ?, ?)", (f"digest:{day}", ts))
-        conn.execute("INSERT INTO telegram_outbox(text, silent, created, next_at) VALUES (?, 0, ?, ?)", (text, ts, ts))
+        telegram.enqueue(conn, text)
         conn.commit()
     except sqlite3.OperationalError as e:
         conn.rollback()
@@ -312,10 +312,10 @@ def handle(conn, update: dict, health_fn) -> bool:
         text = HELP
     else:
         return False                     # bilinmeyen komut: grup sohbetini kirletmemek için sessiz
-    ok, why = telegram.send_text(text, reply_to=msg.get("message_id"))
-    if not ok:
-        log.warning("telegram komut cevabı gönderilemedi: %s", why)
-    return ok
+    res = telegram.send_text(text, reply_to=msg.get("message_id"))
+    if not res.ok:
+        log.warning("telegram komut cevabı gönderilemedi: %s", res.reason)
+    return res.ok
 
 
 def _api(method: str, http_timeout: float, /, **params) -> dict:

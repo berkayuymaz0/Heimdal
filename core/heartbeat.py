@@ -85,8 +85,8 @@ def loop(health_fn, stop: threading.Event, first_wait: float = 60) -> None:
             state = health_fn()
             text, silent, prev = compose(state, source_counts(), prev)
             if text:
-                ok, why = telegram.send_text(text, silent=silent)
-                if not ok:
-                    log.warning("telegram durum mesajı gönderilemedi: %s", why)
+                res = telegram.send_text(text, silent=silent)
+                if not res.ok:
+                    log.warning("telegram durum mesajı gönderilemedi: %s", res.reason)
         except Exception:
             log.exception("durum kontrolü başarısız")

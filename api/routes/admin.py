@@ -125,8 +125,8 @@ def settings_test(key: str, request: Request, value: str | None = Body(None, emb
             settings.validate(key, val)
             if not settings.get("TELEGRAM_BOT_TOKEN"):
                 return {"ok": False, "message": "Önce Telegram bot token'ını kaydet"}
-            ok, why = telegram.send_text("✅ Heimdal bağlantı denemesi: bildirimler bu sohbete gelecek.", chat_id=val)
-            return {"ok": ok, "message": "Deneme mesajı gönderildi" if ok else f"Gönderilemedi: {why}"}
+            res = telegram.send_text("✅ Heimdal bağlantı denemesi: bildirimler bu sohbete gelecek.", chat_id=val)
+            return {"ok": res.ok, "message": "Deneme mesajı gönderildi" if res.ok else f"Gönderilemedi: {res.reason}"}
         settings.validate(key, val)
         return {"ok": True, "message": "Biçim geçerli"}
     except ValueError as e:

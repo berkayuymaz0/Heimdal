@@ -92,8 +92,11 @@ Arayüzden girilen değer aynı adlı ortam değişkeninin önüne geçer.
 - Tam liste kaynaklarında bir turda kayıtların %20'sinden (en az 50) fazlası kaybolursa silme atlanır ve kaynak
   "uyarı" durumuna geçer; yarım gelen bir dosya seviyeleri düşürüp sahte bildirim üretemez. EUVD ve VulnCheck
   sayfalaması eksik kalırsa tur hata sayılır.
-- Push bildirimleri önce "gönderildi" işaretlenir (tekrar gitmez), paralel gönderilir; 5 kez üst üste başarısız
-  veya iptal edilmiş abonelikler silinir.
+- Olayın "gönderildi" işareti ve Telegram mesajı aynı veritabanı işleminde yazılır, gönderim ondan sonra başlar: süreç
+  arada ölürse Telegram mesajı kuyrukta kalır ve sonraki turda gider. Süreç tam gönderim ile kayıt arasında ölürse ya da
+  Telegram'ın cevabı yolda kaybolursa o tek mesaj ikinci kez gidebilir.
+- Push bildirimlerinin kuyruğu yoktur: en fazla bir kez gönderilir, süreç o anda ölürse kaybolur; push hatası Telegram'ı
+  etkilemez. Paralel gönderilir; 5 kez üst üste başarısız veya iptal edilmiş abonelikler silinir.
   Bildirim olayın gerçekleştiği zamanı taşır (gecikmeli teslimde varış anını değil); 24 saatten eski olaylar
   (ör. uzun kesinti veya yedekten geri yükleme sonrası) bildirilmez.
 - Seviye yükselmesi olayı yalnızca kanıt gerçekten yeni olduğunda üretilir: bir kaynağın ilk taraması, CVE Program'ın
@@ -363,7 +366,7 @@ Dışarıdaki bir IP'nin internete açık yüzeylere (web, VPN, mail gateway, AP
 
 ### Telegram grubu
 
-Seviye yükselmeleri (varsayılan E2 ve üstü) ve gündem olayları bir Telegram grubuna da gönderilebilir. Mesajlarda etkilenen üretici/ürün seviye başlığının hemen altında kalın yazılır (🏢, birden fazla ürün etkileniyorsa "+N ürün"); özet satırları ürünle başlar. Gündemden yalnızca en az PoC'u olan (E1+) veya 🌐 internetten sömürülebilir zafiyetler gider; aynı turda hem yükselen hem gündeme giren CVE tek mesaj alır (🔥 satırıyla). Düşüşler, geri yükselmeler ve eski tarihli kanıtla yükselmeler gönderilmez; 5'ten fazla olay tek özet mesaj olur. Telegram o anda yanıt vermezse mesajlar kuyrukta bekler ve 6 saate kadar yeniden denenir (429'da Telegram'ın istediği süre beklenir).
+Seviye yükselmeleri (varsayılan E2 ve üstü) ve gündem olayları bir Telegram grubuna da gönderilebilir. Mesajlarda etkilenen üretici/ürün seviye başlığının hemen altında kalın yazılır (🏢, birden fazla ürün etkileniyorsa "+N ürün"); özet satırları ürünle başlar. Gündemden yalnızca en az PoC'u olan (E1+) veya 🌐 internetten sömürülebilir zafiyetler gider; aynı turda hem yükselen hem gündeme giren CVE tek mesaj alır (🔥 satırıyla). Düşüşler, geri yükselmeler ve eski tarihli kanıtla yükselmeler gönderilmez; 5'ten fazla olay tek özet mesaj olur. Telegram o anda yanıt vermezse mesajlar kuyrukta bekler ve 6 saate kadar yeniden denenir; bu sırada bütün kuyruk bekler (429'da Telegram'ın istediği süre kadar). Telegram bir mesajın biçimini reddederse mesaj düz metin olarak bir kez daha denenir, yine reddedilirse silinir ve arkasındakileri bekletmez. Grup kimliği veya izin sorununda mesajlar silinmez, aynı 6 saat içinde ayarın düzeltilmesini bekler; grup süper gruba taşındıysa yeni kimlik sağlık uyarısında yazar.
 
 **Durum mesajı:** Sistem 15 dakikada bir kendini kontrol eder ve gruba sessiz bir "✅ Heimdal aktif" mesajı yazar (telefon titremez). Tarama motoru arızası veya bayat kaynak gibi bir sorun çıkınca ve düzelince sesli mesaj gelir; her açılışta "🔄 başlatıldı" yazılır. Durum mesajları kesilirse sunucu durmuş demektir. Aralık `TELEGRAM_HEARTBEAT_MINUTES` ile değişir (0 = kapalı).
 
