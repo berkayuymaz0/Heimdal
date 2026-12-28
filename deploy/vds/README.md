@@ -1,7 +1,15 @@
 # Heimdal'ı kendi sunucuna (VDS) kurma
 
-Ubuntu 26.04 LTS, Python 3.14, `systemd` servisi ve HTTPS için Caddy. Sıfırdan kurulum içindir.
-Örneklerdeki `SUNUCU_IP` ve `heimdal.example.com` yerine kendi değerlerini yaz.
+Ubuntu 26.04 LTS, Python 3.14, `systemd` servisi ve HTTPS için Caddy. İlk kurulum, güncelleme, yedek ve geri yükleme.
+Örneklerdeki `SUNUCU_IP` ve `heimdal.example.com` yerine kendi değerlerini yaz. Betikler sunucudaki depodan (`/opt/heimdal`) çalışır
+ve tekrar çalıştırılabilir: anahtarlar, veritabanı ve alan adı korunur.
+
+SSH portun 22 değilse bilgisayarındaki `~/.ssh/config` dosyasına yaz; aşağıdaki komutlar öylece çalışır:
+
+```
+Host SUNUCU_IP
+    Port 2222
+```
 
 ## 1. SSH anahtarı ve güvenlik
 
@@ -9,34 +17,54 @@ Ubuntu 26.04 LTS, Python 3.14, `systemd` servisi ve HTTPS için Caddy. Sıfırda
 ssh-copy-id -i ~/.ssh/heimdal_vds.pub root@SUNUCU_IP
 ```
 
-```bash
-scp -i ~/.ssh/heimdal_vds -r deploy/vds root@SUNUCU_IP:/root/heimdal-deploy
-```
+**Zorunlu adım:** anahtarla girebildiğini, şifreyi kapatmadan önce dene. Şifre sormadan `anahtar calisiyor` yazmalı; yazmıyorsa devam etme.
 
 ```bash
-ssh -i ~/.ssh/heimdal_vds root@SUNUCU_IP 'bash /root/heimdal-deploy/harden.sh'
+ssh -i ~/.ssh/heimdal_vds -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no root@SUNUCU_IP 'echo anahtar calisiyor'
 ```
 
-`harden.sh` şifreyle SSH girişini kapatır, yalnızca 22/80/443 portlarını açık bırakır, otomatik güvenlik
-güncellemelerini açar ve 2 GB swap ekler. Anahtarı kaybedersen sağlayıcının konsolundan girmen gerekir.
-
-## 2. Kurulum
-
-Alan adının **A kaydı** sunucuyu göstermeli. Alan adı yoksa `1-2-3-4.sslip.io` (IP'nin tireli hali) geçici olarak çalışır.
+Kodu indir ve güvenlik betiğini çalıştır:
 
 ```bash
 ssh -i ~/.ssh/heimdal_vds root@SUNUCU_IP 'git clone https://github.com/berkayuymaz0/Heimdal.git /opt/heimdal'
 ```
 
 ```bash
-ssh -i ~/.ssh/heimdal_vds root@SUNUCU_IP 'bash /root/heimdal-deploy/setup.sh heimdal.example.com'
+ssh -i ~/.ssh/heimdal_vds root@SUNUCU_IP 'bash /opt/heimdal/deploy/vds/harden.sh'
+```
+
+`harden.sh` şifreyle SSH girişini kapatır, yalnızca SSH, 80 ve 443 portlarını açık bırakır, otomatik güvenlik güncellemelerini açar ve
+2 GB swap ekler. SSH portunu kendisi bulur (`sshd` ayarı, dinlenen port ve o anki bağlantının portu) ve güvenlik duvarını açmadan önce
+izin verir. Port bulunamazsa ya da giriş yapan kullanıcının kullanılabilir anahtarı yoksa hiçbir şeyi değiştirmeden durur.
+
+Bittiğinde bu pencereyi kapatmadan yeni bir pencerede yukarıdaki deneme komutunu yinele. Anahtarı kaybedersen
+sağlayıcının konsolundan girmen gerekir.
+
+## 2. Kurulum
+
+Alan adının **A kaydı** sunucuyu göstermeli. Alan adı yoksa `1-2-3-4.sslip.io` (IP'nin tireli hali) geçici olarak çalışır.
+
+```bash
+ssh -i ~/.ssh/heimdal_vds root@SUNUCU_IP 'bash /opt/heimdal/deploy/vds/setup.sh heimdal.example.com'
 ```
 
 Alan adını değiştirmek için aynı komutu yeni adla çalıştır. Push abonelikleri alan adına bağlıdır; ad değişince yeniden abone olunur.
 
+- **Herkese açık mod:** `heimdal.service`, `HEIMDAL_PUBLIC=1` ile çalışır. Ters vekil (Caddy) arkasında bu şarttır: yoksa anahtar yönetimi
+  ve elle tarama uçları dışarıya açılabilirdi. `heimdal.env`'e `HEIMDAL_PUBLIC` yazma, servisteki değeri ezer; `setup.sh` bunu denetler ve durur.
+- **Caddy ayarı** her çalıştırmada yeniden yazılır. Farklıysa eskisi `/etc/caddy/Caddyfile.onceki` olur; yeni ayar geçersizse eskisi yerinde kalır.
+- Bir adım başarısız olursa betik durur ve önceden çalışan Heimdal çalışmayı sürdürür.
+
 ## 3. Anahtarlar
 
-`GITHUB_TOKEN`, `VULNCHECK_API_TOKEN`, `TELEGRAM_*` vb. `/etc/heimdal/heimdal.env` içindedir (izin 600):
+`GITHUB_TOKEN`, `VULNCHECK_API_TOKEN`, `NVD_API_KEY`, `TELEGRAM_BOT_TOKEN` ve `TELEGRAM_CHAT_ID` değerlerini sorar. Yazdığın ekranda görünmez,
+boş bıraktığın değer değişmez, sonunda Heimdal yeniden başlar (`-t` şart):
+
+```bash
+ssh -t -i ~/.ssh/heimdal_vds root@SUNUCU_IP 'bash /opt/heimdal/deploy/vds/set-keys.sh'
+```
+
+Değerler `/etc/heimdal/heimdal.env` içindedir (izin 600). Bir değeri silmek veya başka bir ayarı değiştirmek için:
 
 ```bash
 ssh -t -i ~/.ssh/heimdal_vds root@SUNUCU_IP 'nano /etc/heimdal/heimdal.env && systemctl restart heimdal'
@@ -44,26 +72,104 @@ ssh -t -i ~/.ssh/heimdal_vds root@SUNUCU_IP 'nano /etc/heimdal/heimdal.env && sy
 
 Aynı Telegram botunu iki kopya kullanamaz; önce diğer kopyayı durdur.
 
-## 4. Bakım
+## 4. Yedek
 
-Güncelleme:
+Heimdal günde bir yedek alır, ama yedekler sunucunun kendi diskindedir; sunucu giderse onlar da gider. Ara sıra ve **her güncellemeden önce**
+bilgisayarına indir. Önce yeni bir yedek al (sunucu çalışırken olur):
 
 ```bash
-ssh -i ~/.ssh/heimdal_vds root@SUNUCU_IP 'git -C /opt/heimdal pull --ff-only && bash /root/heimdal-deploy/setup.sh'
+ssh -i ~/.ssh/heimdal_vds root@SUNUCU_IP 'cd /opt/heimdal && sudo -u heimdal env HEIMDAL_DATA_DIR=/var/lib/heimdal .venv/bin/python scheduler.py --backup-now'
 ```
 
-Günlükler:
+Son yedeği ve yanındaki Web Push anahtarını `~/heimdal-yedek/` klasörüne indir:
+
+```bash
+(umask 077 && mkdir -p ~/heimdal-yedek && ssh -i ~/.ssh/heimdal_vds root@SUNUCU_IP 'cd /var/lib/heimdal/backups && f=$(ls heimdal-*.db.gz | tail -n 1) && tar -cf - "${f%.db.gz}".*' | tar -xvf - -C ~/heimdal-yedek)
+```
+
+```bash
+for f in ~/heimdal-yedek/*.db.gz; do gzip -t "$f" && echo "saglam: $f"; done
+```
+
+İnen iki dosya: `heimdal-YYYYMMDD.db.gz` (veritabanı) ve `heimdal-YYYYMMDD.vapid.pem` (Web Push anahtarı; push hiç kullanılmadıysa yoktur).
+**İkisi de gizlidir:** `.vapid.pem` ile abonelere senin adına bildirim gönderilebilir, veritabanı da API anahtarı içerebilir. Paylaşma, depoya koyma.
+
+Aralık 2026'dan eski sürüm anahtarı yedeğe koymaz: yalnızca `.db.gz` indiyse anahtarı bir kez elle al (adındaki tarih `.db.gz` ile aynı olsun):
+
+```bash
+(umask 077 && ssh -i ~/.ssh/heimdal_vds root@SUNUCU_IP 'cat /var/lib/heimdal/vapid_private.pem' > ~/heimdal-yedek/heimdal-20261228.vapid.pem)
+```
+
+## 5. Güncelleme
+
+Önce 4. adımdaki gibi yedek al ve indir. Sonra yeni kodu al ve **depodaki** `setup.sh`'yi çalıştır:
+
+```bash
+ssh -i ~/.ssh/heimdal_vds root@SUNUCU_IP 'git -C /opt/heimdal pull --ff-only && bash /opt/heimdal/deploy/vds/setup.sh'
+```
+
+Alan adını yazmana gerek yok, `/etc/heimdal/domain`'den okunur. İlk kurulumda `/root/heimdal-deploy` klasörüne kopyalanmış betikler eskidir;
+onları kullanma, klasörü silebilirsin.
+
+Yeni sürüm açılmazsa önce günlüğe bak (7. adım). Eski sürüme dönmek için sunucuda (`ORIG_HEAD`, son `git pull`'dan önceki sürümdür; veritabanı
+yeni sürüme göçmüş olabileceği için güncellemeden önceki yedek de geri yüklenir):
+
+```bash
+systemctl stop heimdal
+git -C /opt/heimdal reset --hard ORIG_HEAD
+```
+
+ve 6. adımın geri yükleme komutundan devam et.
+
+## 6. Geri yükleme
+
+Sunucuya gir (`ssh -i ~/.ssh/heimdal_vds root@SUNUCU_IP`) ve sırayla çalıştır. Önce servisi **mutlaka** durdur: yeni sürüm açık bir
+Heimdal'ı fark edip geri yüklemeyi reddeder, ama eski sürüm bu kilidi bilmez ve veritabanı bozulabilir.
+
+```bash
+systemctl stop heimdal
+ls -l /var/lib/heimdal/backups
+```
+
+`heimdal` kullanıcısıyla geri yükle (root ile yazılan dosyayı servis açamaz; tarihi değiştir):
+
+```bash
+cd /opt/heimdal && sudo -u heimdal env HEIMDAL_DATA_DIR=/var/lib/heimdal .venv/bin/python scheduler.py --restore /var/lib/heimdal/backups/heimdal-20261228.db.gz
+```
+
+Başlat ve sağlık adresini denetle (`"ok":true` yazmalı):
+
+```bash
+systemctl start heimdal
+curl -fsS --retry 60 --retry-delay 2 --retry-all-errors http://127.0.0.1:8000/api/health
+```
+
+Komut hata verirse veritabanı değişmemiştir; servisi yine başlat. Önceki veritabanı `/var/lib/heimdal/heimdal.db.before-restore-<zaman>` olarak
+saklanır. Geri yüklemeden sonraki ilk tur bildirim göndermez.
+
+**İndirdiğin yedeği yüklemek (ör. yeni sunucu):** önce 1-3. adımlarla kur, sonra sunucuda servisi durdurup klasörü hazırla:
+
+```bash
+systemctl stop heimdal
+install -d -m 700 -o heimdal -g heimdal /var/lib/heimdal/backups
+```
+
+Bilgisayarından iki dosyayı birlikte gönder:
+
+```bash
+scp -i ~/.ssh/heimdal_vds ~/heimdal-yedek/heimdal-20261228.* root@SUNUCU_IP:/var/lib/heimdal/backups/
+```
+
+Sunucuda dosyaları `heimdal` kullanıcısına ver, sonra yukarıdaki `--restore` komutundan devam et. Yedekteki Web Push anahtarı yalnızca yerinde anahtar
+yoksa konur; yeni sunucunun kendi ürettiği anahtarı bu yüzden kenara al (eski abonelikler ancak yedekteki anahtarla ve aynı alan adıyla çalışır):
+
+```bash
+chown heimdal:heimdal /var/lib/heimdal/backups/heimdal-* && chmod 600 /var/lib/heimdal/backups/heimdal-*
+[ ! -e /var/lib/heimdal/vapid_private.pem ] || mv /var/lib/heimdal/vapid_private.pem /var/lib/heimdal/vapid_private.pem.yeni-sunucu
+```
+
+## 7. Günlükler
 
 ```bash
 ssh -i ~/.ssh/heimdal_vds root@SUNUCU_IP 'journalctl -u heimdal -n 100 --no-pager'
-```
-
-Son günlük yedeği bilgisayarına indir (yedekler sunucunun kendi diskindedir; sunucu giderse onlar da gider):
-
-```bash
-ssh -i ~/.ssh/heimdal_vds root@SUNUCU_IP 'cat $(ls /var/lib/heimdal/backups/heimdal-*.db.gz | tail -n 1)' > heimdal-son.db.gz
-```
-
-```bash
-gzip -t heimdal-son.db.gz && echo saglam
 ```

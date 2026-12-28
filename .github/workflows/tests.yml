@@ -20,7 +20,9 @@ jobs:
       - name: Bağımlılıklar
         # httpx2: FastAPI TestClient ve herkese açık mod testleri için
         run: pip install -r requirements.txt httpx2
-      - name: Python testleri
+      - name: Arayüz dosyalarının sözdizimi
+        # node --check yalnızca ilk dosyaya bakar: tek tek
+        run: for f in web/*.js; do node --check "$f" || exit 1; done
+      - name: Testler
+        # JS testlerini de koşar (tests/test_ui_state.py)
         run: python -m pytest -q
-      - name: Arayüz (JS) testleri
-        run: node tests/js/ui_state.test.js

@@ -5,6 +5,9 @@ data/
 *.pem
 *.db
 *.db-*
+*.db.*
+heimdal-yedek/
 *.log
 .env
+*.env
 .DS_Store

@@ -452,7 +452,9 @@ Aynı nedenle gönderimde yönlendirme izlenmez (başarısız sayılır); anahta
 
 ## Kendi sunucuna (VDS) kurulum
 
-Sıfırdan kurulum (Ubuntu 26.04 + systemd + Caddy): [deploy/vds/README.md](deploy/vds/README.md).
+Ubuntu 26.04 + systemd + Caddy ile kurulum, güncelleme, yedek indirme ve geri yükleme: [deploy/vds/README.md](deploy/vds/README.md).
+Güncelleme her zaman depodaki `deploy/vds/setup.sh` ile yapılır; anahtarlar `deploy/vds/set-keys.sh` ile girilir. Heimdal orada
+`HEIMDAL_PUBLIC=1` ile, yalnızca `127.0.0.1`'i dinleyerek çalışır.
 
 ## Railway'e kurulum
 

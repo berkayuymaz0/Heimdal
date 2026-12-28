@@ -1,41 +1,108 @@
 #!/usr/bin/env bash
-# Heimdal'i Ubuntu 26.04 (Python 3.14) sunucusuna kurar. Tekrar calistirmak guvenlidir.
-#   setup.sh heimdal.example.com   ilk kurulum veya alan adi degisikligi
-#   setup.sh                       guncelleme (alan adi korunur)
+# Heimdal'i Ubuntu 26.04 (Python 3.14) sunucusuna kurar ve gunceller. Tekrar calistirmak guvenlidir: anahtarlar, veritabani ve
+# alan adi korunur. Bir adim basarisiz olursa durur; onceden calisan Heimdal calismayi surdurur.
+#   bash /opt/heimdal/deploy/vds/setup.sh heimdal.example.com   ilk kurulum veya alan adi degisikligi
+#   bash /opt/heimdal/deploy/vds/setup.sh                       guncelleme (once git pull)
 set -euo pipefail
+export LC_ALL=C
+umask 022
 
 APP=/opt/heimdal
-HERE="$(cd "$(dirname "$0")" && pwd)"
-DOMAIN="${1:-}"
+SRC="$APP/deploy/vds"
+DOMAIN_FILE=/etc/heimdal/domain
+ENV_FILE=/etc/heimdal/heimdal.env
+CADDYFILE=/etc/caddy/Caddyfile
+UNIT=/etc/systemd/system/heimdal.service
 
-[ "$(id -u)" = 0 ] || { echo "root ile calistir" >&2; exit 1; }
-[ -f "$APP/api/app.py" ] || { echo "Depo $APP altinda olmali" >&2; exit 1; }
-if [ -z "$DOMAIN" ] && [ ! -f /etc/heimdal/domain ]; then
-  echo "Ilk kurulumda alan adi gerekli: setup.sh heimdal.example.com" >&2; exit 1
+die() { echo "HATA: $*" >&2; exit 1; }
+
+valid_domain() {
+  [ "${#1}" -le 253 ] && [[ "$1" =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])$ ]]
+}
+
+[ "$(id -u)" = 0 ] || die "root ile calistir"
+[ -f "$APP/api/app.py" ] || die "Depo $APP altinda olmali"
+[ $# -le 1 ] || die "Tek alan adi ver: setup.sh heimdal.example.com"
+
+GIVEN="${1:-}"
+if [ -n "$GIVEN" ]; then
+  DOMAIN="$(printf '%s' "$GIVEN" | tr 'A-Z' 'a-z')"
+  valid_domain "$DOMAIN" || die "Gecersiz alan adi (https:// ve port olmadan yaz): $GIVEN"
+else
+  [ -s "$DOMAIN_FILE" ] || die "Ilk kurulumda alan adi gerekli: setup.sh heimdal.example.com"
+  DOMAIN="$(tr 'A-Z' 'a-z' < "$DOMAIN_FILE")"
+  valid_domain "$DOMAIN" || die "$DOMAIN_FILE bozuk; alan adini ver: setup.sh heimdal.example.com"
 fi
-if [ -n "$DOMAIN" ] && ! [[ "$DOMAIN" =~ ^[A-Za-z0-9.-]+\.[A-Za-z]+$ ]]; then
-  echo "Gecersiz alan adi (https:// olmadan yaz): $DOMAIN" >&2; exit 1
+
+# EnvironmentFile, heimdal.service'teki degeri ezer. Vekil arkasinda yerel mod yonetim uclarini disariya acardi.
+if [ -f "$ENV_FILE" ] && grep -E '^[[:space:]]*HEIMDAL_(PUBLIC|DATA_DIR)[[:space:]]*=' "$ENV_FILE" |
+    grep -qvxE 'HEIMDAL_PUBLIC=1|HEIMDAL_DATA_DIR=/var/lib/heimdal'; then
+  die "$ENV_FILE icinden HEIMDAL_PUBLIC ve HEIMDAL_DATA_DIR satirlarini sil; bunlari heimdal.service belirler"
 fi
 
-export DEBIAN_FRONTEND=noninteractive
-apt-get update -q
-apt-get install -y -q python3-venv caddy curl
+TMP="$(mktemp -d)"
+WAS_ACTIVE=""
+UNIT_CHANGING=""
+! systemctl is-active --quiet heimdal || WAS_ACTIVE=1
 
-id heimdal >/dev/null 2>&1 || useradd --system --home-dir /var/lib/heimdal --shell /usr/sbin/nologin heimdal
-install -d -m 700 -o heimdal -g heimdal /var/lib/heimdal
-install -d -m 700 /etc/heimdal
-[ -f /etc/heimdal/heimdal.env ] || install -m 600 "$HERE/heimdal.env.example" /etc/heimdal/heimdal.env
+finish() {
+  local code=$?
+  trap - EXIT
+  if [ "$code" != 0 ]; then
+    if [ -n "$UNIT_CHANGING" ] && [ -f "$TMP/unit" ]; then
+      install -m 644 "$TMP/unit" "$UNIT"
+      systemctl daemon-reload || true
+    fi
+    if [ -n "$WAS_ACTIVE" ] && ! systemctl is-active --quiet heimdal; then
+      systemctl start heimdal || true
+    fi
+    echo "Kurulum tamamlanmadi (yukaridaki hataya bak)." >&2
+  fi
+  rm -rf "$TMP"
+  exit "$code"
+}
+trap finish EXIT
+trap 'exit 130' INT TERM HUP
 
-[ -x "$APP/.venv/bin/python" ] || python3 -m venv "$APP/.venv"
-"$APP/.venv/bin/pip" install -q -r "$APP/requirements.txt"
-# umask ne olursa olsun heimdal kullanicisi kodu okuyabilsin (yazamaz)
-chmod -R a+rX "$APP"
+apt_get() {   # paketin yeni ayar dosyasi bizimkinin yerine gecmesin; baska bir apt calisiyorsa bekle
+  DEBIAN_FRONTEND=noninteractive apt-get -q -o DPkg::Lock::Timeout=300 -o Dpkg::Options::=--force-confdef \
+    -o Dpkg::Options::=--force-confold "$@"
+}
 
-if [ -n "$DOMAIN" ]; then
-  echo "$DOMAIN" > /etc/heimdal/domain
-  sed -i "s|^HEIMDAL_PUBLIC_URL=.*|HEIMDAL_PUBLIC_URL=https://$DOMAIN|" /etc/heimdal/heimdal.env
+# Ayni klasorde hazirlanip tek adimda yerine konur: yarida kesilirse eski dosya kalir
+replace_file() {   # replace_file HEDEF IZIN < icerik
+  local new="$1.yeni"
+  rm -f "$new"
+  (umask 077; cat > "$new")
+  chmod "$2" "$new"
+  mv -f "$new" "$1"
+}
+
+set_public_url() {
+  awk -v line="HEIMDAL_PUBLIC_URL=https://$DOMAIN" '
+    /^HEIMDAL_PUBLIC_URL=/ { if (!done) print line; done = 1; next }
+    { print }
+    END { if (!done) print line }' "$ENV_FILE" > "$TMP/env"
+  replace_file "$ENV_FILE" 600 < "$TMP/env"
+}
+
+# www kaydi da bu sunucuyu gosteriyorsa ana adrese yonlendirilir. DNS yanit vermezse eldeki karar korunur.
+www_redirect() {
+  local apex_ip www_ip
+  [[ "$DOMAIN" != *.sslip.io ]] || return 1
+  apex_ip="$(getent ahostsv4 "$DOMAIN" | awk 'NR==1{print $1}' || true)"
+  www_ip="$(getent ahostsv4 "www.$DOMAIN" | awk 'NR==1{print $1}' || true)"
+  if [ -n "$apex_ip" ] && [ -n "$www_ip" ]; then
+    [ "$apex_ip" = "$www_ip" ]
+  else
+    [ -f "$CADDYFILE" ] && grep -qxF "www.$DOMAIN {" "$CADDYFILE"
+  fi
+}
+
+write_caddyfile() {
   # X-Real-IP istemciden geleni EZER: hiz siniri (api/guard.py) bu basliga guvenir
-  cat > /etc/caddy/Caddyfile <<CADDY
+  cat <<CADDY
+# setup.sh her calistirmada yeniden yazar; elle yapilan degisiklik Caddyfile.onceki'ne tasinir
 $DOMAIN {
 	encode zstd gzip
 	request_body {
@@ -46,27 +113,63 @@ $DOMAIN {
 	}
 }
 CADDY
-  # www kaydi da bu sunucuyu gosteriyorsa ana adrese yonlendir
-  apex_ip="$(getent ahostsv4 "$DOMAIN" | awk 'NR==1{print $1}' || true)"
-  www_ip="$(getent ahostsv4 "www.$DOMAIN" | awk 'NR==1{print $1}' || true)"
-  if [[ "$DOMAIN" != *.sslip.io ]] && [ -n "$www_ip" ] && [ "$www_ip" = "$apex_ip" ]; then
-    printf '\nwww.%s {\n\tredir https://%s{uri} permanent\n}\n' "$DOMAIN" "$DOMAIN" >> /etc/caddy/Caddyfile
+  if www_redirect; then
+    printf '\nwww.%s {\n\tredir https://%s{uri} permanent\n}\n' "$DOMAIN" "$DOMAIN"
   fi
-  caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
-  systemctl enable caddy
-  systemctl restart caddy
-fi
+}
 
-install -m 644 "$HERE/heimdal.service" /etc/systemd/system/heimdal.service
+update_caddy() {
+  write_caddyfile > "$TMP/Caddyfile"
+  caddy validate --config "$TMP/Caddyfile" --adapter caddyfile || die "Yeni Caddyfile gecersiz; eskisi yerinde kaldi"
+  if [ -f "$CADDYFILE" ]; then
+    cp "$CADDYFILE" "$TMP/Caddyfile.eski"
+    cmp -s "$TMP/Caddyfile" "$CADDYFILE" || replace_file "$CADDYFILE.onceki" 644 < "$CADDYFILE"
+  fi
+  replace_file "$CADDYFILE" 644 < "$TMP/Caddyfile"
+  systemctl enable caddy
+  # reload: yeni ayar yuklenemezse Caddy eskisiyle calismayi surdurur
+  systemctl reload-or-restart caddy && return
+  if [ -f "$TMP/Caddyfile.eski" ]; then
+    replace_file "$CADDYFILE" 644 < "$TMP/Caddyfile.eski"
+    systemctl reload-or-restart caddy || true
+  fi
+  die "Caddy yeni ayarla baslamadi; eskisi geri kondu. Bak: journalctl -u caddy -n 50"
+}
+
+apt_get update
+apt_get install -y python3-venv caddy curl
+
+id heimdal >/dev/null 2>&1 || useradd --system --home-dir /var/lib/heimdal --shell /usr/sbin/nologin heimdal
+install -d -m 700 -o heimdal -g heimdal /var/lib/heimdal
+install -d -m 700 /etc/heimdal
+[ -f "$ENV_FILE" ] || replace_file "$ENV_FILE" 600 < "$SRC/heimdal.env.example"
+
+# pip'i calismayan ortam yarida kalmis bir kurulumdandir: tamamlanir
+"$APP/.venv/bin/python" -m pip --version >/dev/null 2>&1 || python3 -m venv "$APP/.venv"
+"$APP/.venv/bin/python" -m pip install -q -r "$APP/requirements.txt"
+# umask ne olursa olsun heimdal kullanicisi kodu okuyabilsin (yazamaz)
+chmod -R a+rX "$APP"
+
+update_caddy
+echo "$DOMAIN" | replace_file "$DOMAIN_FILE" 644
+[ -z "$GIVEN" ] || set_public_url
+
+[ ! -f "$UNIT" ] || cp "$UNIT" "$TMP/unit"
+UNIT_CHANGING=1
+replace_file "$UNIT" 644 < "$SRC/heimdal.service"
 systemctl daemon-reload
 systemctl enable heimdal
 systemctl restart heimdal
+UNIT_CHANGING=""    # bundan sonra systemd yeni surumu kendisi yeniden dener
 
-for _ in $(seq 30); do
+# Guncellemeden sonraki ilk acilis veritabani gocu yuzunden uzun surebilir
+for _ in $(seq 90); do
   if curl -fsS http://127.0.0.1:8000/api/health >/dev/null 2>&1; then
-    echo "Heimdal calisiyor: https://$(cat /etc/heimdal/domain)"; exit 0
+    curl -fsS http://127.0.0.1:8000/api/config | grep -q '"public":true' ||
+      die "Heimdal herkese acik modda degil (HEIMDAL_PUBLIC=1 olmali): systemctl show heimdal -p Environment"
+    echo "Heimdal calisiyor: https://$DOMAIN"
+    exit 0
   fi
   sleep 2
 done
-echo "Heimdal 60 sn icinde saglikli olmadi. Bak: journalctl -u heimdal -n 50" >&2
-exit 1
+die "Heimdal 3 dakikada saglikli olmadi. Bak: journalctl -u heimdal -n 50 ve curl http://127.0.0.1:8000/api/health"
