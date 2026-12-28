@@ -54,7 +54,7 @@ def cwe_type(cwe: str | None) -> str | None:
     n = int(cwe[4:])
     return next((k for k, (_, ids) in CWE_TYPES.items() if n in ids), None)
 
-# Son seviye yükselmesi: recompute olay yazarken vulns.last_change kolonunu günceller (indeksli)
+# Son seviye yükselmesi: recompute her seviye değişiminde vulns.last_change kolonunu olaylardan yeniden hesaplar (indeksli)
 LAST_CHANGE = "v.last_change"
 SORTS = {
     "level": f"v.e_level DESC, {LAST_CHANGE} DESC NULLS LAST, COALESCE(v.epss, 0) DESC",

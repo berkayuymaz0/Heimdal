@@ -239,6 +239,44 @@ def test_no_remaining_rise_when_already_announced(dbx):
     assert pending(dbx) == [] and lvl(dbx) == 2
 
 
+def _swap(c, source, kind=None, emit=True, by=None):
+    """source'un kanıtını siler, kind verilirse yenisini ekler. by: taramayı yapan toplayıcı (varsayılan source)."""
+    c.execute("DELETE FROM evidence WHERE source = ?", (source,))
+    if kind:
+        db.add_evidence(c, CVE, source, kind, source, seen_is_date=True)
+    recompute(c, {CVE}, emit_events=emit, source=by or source)
+
+
+def test_remaining_rise_is_silent_when_supporter_only_flapped(dbx):
+    """Bildirimsiz E2'yi veren kaynak kanıtını silip geri ekledi; aradaki başka kaynağın E3'ü bunu yeni yapmaz."""
+    _swap(dbx, "metasploit", "weaponized", emit=False)
+    _swap(dbx, "metasploit")
+    _swap(dbx, "vulncheck_kev", "active")
+    _swap(dbx, "metasploit", "weaponized")
+    _swap(dbx, "vulncheck_kev")
+    assert lvl(dbx) == 2 and pending(dbx) == []
+
+
+def test_remaining_rise_from_new_supporter_is_announced(dbx):
+    """İptal edilen E3'ün kaynağı daha önce bildirimsiz bir E2 düşürmüştü; şimdiki E2 başka bir kaynağın yeni kanıtı."""
+    _swap(dbx, "vulncheck_kev", "weaponized", emit=False)
+    _swap(dbx, "vulncheck_kev")
+    _swap(dbx, "vulncheck_kev", "active")
+    _swap(dbx, "metasploit", "weaponized")
+    _swap(dbx, "vulncheck_kev")
+    assert lvl(dbx) == 2 and pending(dbx) == [("level", 2)]
+    assert dbx.execute("SELECT source FROM events WHERE notified = 0").fetchone()[0] == "metasploit"
+
+
+def test_remaining_rise_matches_collector_of_cve_record_evidence(dbx):
+    """SSVC kanıtını cvelist yazar, olayların kaynağı da odur: poc -> yok -> active -> poc titreşimi bildirilmez."""
+    _swap(dbx, "cisa_ssvc", "poc", emit=False, by="cvelist")
+    _swap(dbx, "cisa_ssvc", by="cvelist")
+    _swap(dbx, "cisa_ssvc", "active", by="cvelist")
+    _swap(dbx, "cisa_ssvc", "poc", by="cvelist")
+    assert lvl(dbx) == 1 and pending(dbx) == []
+
+
 @pytest.mark.parametrize("kw", [{"emit": False}, {"source": "onarım"}, {"source": "exploitdb"}, {"date": "2020-01-01"}])
 def test_no_remaining_rise_in_silent_corrective_or_old(dbx, kw):
     """Sessiz tur, onarım/göç ve eski tarihli kanıt bildirim üretmez."""
