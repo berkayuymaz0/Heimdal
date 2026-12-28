@@ -6,17 +6,20 @@ Komutlar (yalnızca TELEGRAM_CHAT_ID grubundan; bot herkese açık olsa da başk
   /ozet               günlük özetin şu anki hâli
   /help               komut listesi (/yardim da çalışır)
 Komutlar getUpdates uzun yoklamasıyla alınır (webhook/ek ayar gerekmez); TELEGRAM_COMMANDS=0 kapatır.
+Cevapsız kalanlar: 10 dakikadan eski komut, başka bota yazılmış komut (/help@BaskaBot), dakikada altıdan sonrakiler.
 
 Günlük özet: her gün TELEGRAM_DIGEST_HOUR (Türkiye saati, varsayılan 9) ile iki saat sonrası arasında bir kez
-gönderilir; gün işareti veritabanında tutulur, yeniden başlatma ikinci özet üretmez. "off" kapatır.
+gönderilir (23'te pencere gece yarısını aşar, özet başladığı günündür); gün işareti veritabanında tutulur, yeniden başlatma ikinci özet üretmez. "off" kapatır.
 """
+import contextlib
 import html
 import json
 import logging
 import re
 import sqlite3
 import threading
-from collections import Counter
+import time
+from collections import Counter, deque
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
 
@@ -29,6 +32,10 @@ log = logging.getLogger("heimdal")
 TR = heartbeat.TR
 POLL_TIMEOUT = 50          # getUpdates uzun yoklama (sn)
 DIGEST_WINDOW_HOURS = 2    # saatinde açık değilse bu kadar geç gönderilebilir; sonrası o gün atlanır
+DIGEST_RETRY = 300         # özet hata verirse yeniden deneme arası (sn): sürekli hata günlüğü doldurmasın
+COMMAND_MAX_AGE = 600      # bundan eski komuta cevap verilmez (sn): bot kapalıyken birikenler
+COMMANDS_PER_MINUTE = 6    # sohbet başına, kayan 60 saniyede cevaplanan komut
+BOT_NAME_RETRY = 60        # getMe başarısızsa yeniden sorma arası (sn)
 CVE_RE = re.compile(r"CVE-(?:1999|20\d\d)-\d{4,}", re.I)
 COMMANDS = [("cve", "CVE sorgula: /cve CVE-2024-3400"), ("vendor", "Üretici/ürün: /vendor fortinet"),
             ("durum", "Sistem durumu ve son 24 saat"),
@@ -40,6 +47,7 @@ HELP = ("🤖 <b>Heimdal komutları</b>\n"
         "/ozet — günlük özetin şu anki hâli\n"
         "/help — bu liste")
 _esc = telegram._esc
+_clock = time.monotonic    # süre ölçümü (sistem saati değişse de geri gitmez)
 
 
 def commands_enabled() -> bool:
@@ -76,10 +84,11 @@ def _set_state(conn, prefix: str, value: str) -> None:
 
 # ---------------- Komutlar ----------------
 
-def parse_command(text: str | None) -> tuple[str, str] | None:
-    """"/cve@HeimdalBot cve-2024-3400" -> ("cve", "cve-2024-3400"). Komut değilse None."""
-    m = re.match(r"^/([a-zA-Z_]+)(?:@\w+)?(?:\s+(.*))?$", (text or "").strip(), re.S)
-    return (m.group(1).lower(), (m.group(2) or "").strip()) if m else None
+def parse_command(text: str | None) -> tuple[str, str, str | None] | None:
+    """"/cve@HeimdalBot cve-2024-3400" -> ("cve", "cve-2024-3400", "HeimdalBot"); bot adı yazılmamışsa üçüncüsü None.
+    Komut değilse None."""
+    m = re.match(r"^/([a-zA-Z_]+)(?:@(\w+))?(?:\s+(.*))?$", (text or "").strip(), re.S)
+    return (m.group(1).lower(), (m.group(3) or "").strip(), m.group(2)) if m else None
 
 
 def cve_reply(conn, arg: str, base: str | None) -> str:
@@ -216,8 +225,10 @@ def _fmt(n: int) -> str:
     return f"{n:,}".replace(",", ".")
 
 
-def compose_digest(conn, now: datetime | None = None, base: str | None = None) -> str:
+def compose_digest(conn, now: datetime | None = None, base: str | None = None, day: str | None = None) -> str:
+    """day: özetin günü (YYYY-MM-DD, TR); verilmezse şimdiki gün."""
     now = now or datetime.now(timezone.utc)
+    day = day or now.astimezone(TR).strftime("%Y-%m-%d")
     since = (now - timedelta(hours=24)).strftime("%Y-%m-%dT%H:%M:%SZ")
     raised = raised_since(conn, since)
     rows = _rows(conn, "v.cve_id IN (SELECT value FROM json_each(?))", (json.dumps(list(raised)),))
@@ -229,7 +240,7 @@ def compose_digest(conn, now: datetime | None = None, base: str | None = None) -
         tag = f" {exposure.SHORT[r['exposure']]}" if r["exposure"] else ""
         return f"• {telegram._lead(r, 40)}{telegram._cve_link(r['cve_id'], base)} {telegram.LEVEL_ICON[r['lvl']]}{tag}"
 
-    out = [f"📋 <b>Günlük özet</b> · {now.astimezone(TR).strftime('%d.%m.%Y')}",
+    out = [f"📋 <b>Günlük özet</b> · {datetime.strptime(day, '%Y-%m-%d').strftime('%d.%m.%Y')}",
            f"Son 24 saat: {_counts_line(Counter(raised.values()))}"]
     for head, items, cap in (("🌐 <b>İnternetten sömürülebilir</b> (E2+)", internet, 8), ("<b>Diğer E2+</b>", other, 5)):
         if items:
@@ -255,15 +266,19 @@ def compose_digest(conn, now: datetime | None = None, base: str | None = None) -
 
 
 def digest_due(conn, now: datetime) -> str | None:
-    """Özet gönderilecekse günün tarihi (TR), değilse None."""
+    """Özet gönderilecekse günü (TR), değilse None. Gün, pencerenin başladığı gündür: saat 23 ise 00:30'da dün."""
     h = digest_hour()
     if h is None:
         return None
     local = now.astimezone(TR)
-    if not (h <= local.hour < h + DIGEST_WINDOW_HOURS):
+    start = local.replace(hour=h, minute=0, second=0, microsecond=0)
+    if start > local:
+        start -= timedelta(days=1)
+    if local - start >= timedelta(hours=DIGEST_WINDOW_HOURS):
         return None
-    day = local.strftime("%Y-%m-%d")
-    return None if _state(conn, "digest") == day else day
+    day = start.strftime("%Y-%m-%d")
+    # Bugünün işareti de yeter: özet saati gece yarısından sonra değiştirildiyse dünün özeti ayrıca gitmez
+    return None if _state(conn, "digest") in (day, local.strftime("%Y-%m-%d")) else day
 
 
 def maybe_send_digest(conn, now: datetime | None = None) -> bool:
@@ -273,7 +288,7 @@ def maybe_send_digest(conn, now: datetime | None = None) -> bool:
     day = digest_due(conn, now)
     if not day:
         return False
-    text, ts = compose_digest(conn, now, telegram.site_url()), db.now()
+    text, ts = compose_digest(conn, now, telegram.site_url(), day), db.now()
     try:
         conn.execute("DELETE FROM feed_items WHERE source = 'telegram' AND item_key LIKE 'digest:%'")
         conn.execute("INSERT INTO feed_items(source, item_key, seen_at) VALUES ('telegram', ?, ?)", (f"digest:{day}", ts))
@@ -293,8 +308,64 @@ def maybe_send_digest(conn, now: datetime | None = None) -> bool:
 
 # ---------------- Yoklama ----------------
 
-def handle(conn, update: dict, health_fn) -> bool:
-    """Tek güncellemeyi işler; cevap verildiyse True."""
+# Cevaplanan komutlar; /urun, /yardim ve /start menüde yoktur ama çalışır
+ANSWERS = {
+    "cve": lambda conn, arg, health_fn: cve_reply(conn, arg, telegram.site_url()),
+    "vendor": lambda conn, arg, health_fn: vendor_reply(conn, arg, telegram.site_url()),
+    "durum": lambda conn, arg, health_fn: status_reply(conn, health_fn),
+    "ozet": lambda conn, arg, health_fn: compose_digest(conn, base=telegram.site_url()),
+    "help": lambda conn, arg, health_fn: HELP,
+}
+ANSWERS |= {"urun": ANSWERS["vendor"], "yardim": ANSWERS["help"], "start": ANSWERS["help"]}
+
+
+def _too_old(date, now: datetime) -> bool:
+    """Mesaj COMMAND_MAX_AGE'den eski mi? Tarihi olmayan, bozuk veya (saat farkıyla) ileride olan mesaj günceldir."""
+    if isinstance(date, bool) or not isinstance(date, (int, float)) or date <= 0:
+        return False
+    return int(now.timestamp()) - date > COMMAND_MAX_AGE
+
+
+def _bot_name(cur: dict) -> str | None:
+    """Botun kullanıcı adı. Token başına bir kez sorulur; öğrenilemezse None döner ve en erken BOT_NAME_RETRY sonra,
+    yine adla yazılmış bir komut gelince yeniden sorulur."""
+    token, me = settings.get("TELEGRAM_BOT_TOKEN"), cur.get("me")
+    if me and me["token"] == token and (me["name"] or _clock() < me["retry_at"]):
+        return me["name"]
+    name = None
+    try:
+        name = (_api("getMe", 5).get("result") or {}).get("username")
+    except (TelegramError, requests.RequestException) as e:
+        log.warning("telegram komutları: bot adı alınamadı (%s)", type(e).__name__)   # hata metni token'lı adresi içerebilir
+    cur["me"] = {"token": token, "name": name, "retry_at": _clock() + BOT_NAME_RETRY}
+    return name
+
+
+def _for_us(target: str | None, chat: str, cur: dict) -> bool:
+    """Komut bu bota mı yazılmış? Ad henüz bilinmiyorsa grupta (kimliği eksi ile başlar) adla yazılan komut başka botun
+    olabilir, cevaplanmaz; birebir sohbette başka bot yoktur, cevaplanır."""
+    if not target:
+        return True
+    name = _bot_name(cur)
+    return target.lower() == name.lower() if name else not chat.startswith("-")
+
+
+def _within_limit(chat: str, cur: dict) -> bool:
+    """Sohbet son 60 saniyedeki sınırını doldurmadıysa komutu sayar. Cevapsız bırakılanlar sayılmaz."""
+    recent, t = cur.setdefault("answered", {}).setdefault(chat, deque()), _clock()
+    while recent and t - recent[0] >= 60:
+        recent.popleft()
+    if len(recent) >= COMMANDS_PER_MINUTE:
+        return False
+    recent.append(t)
+    return True
+
+
+def handle(conn, update: dict, health_fn, cur: dict | None = None, now: datetime | None = None) -> bool:
+    """Tek güncellemeyi işler; cevap verildiyse True. cur: döngünün belleği (bot adı, son cevapların zamanı).
+
+    Bütün denetimler komut çalışmadan önce yapılır: yok sayılan komut hiçbir iş yapmaz, hiçbir cevap almaz."""
+    cur = {} if cur is None else cur
     msg = update.get("message") or update.get("edited_message") or {}
     chat = str((msg.get("chat") or {}).get("id", ""))
     if not chat or chat != (settings.get("TELEGRAM_CHAT_ID") or ""):
@@ -302,21 +373,14 @@ def handle(conn, update: dict, health_fn) -> bool:
     cmd = parse_command(msg.get("text"))
     if not cmd:
         return False
-    name, arg = cmd
-    base = telegram.site_url()
-    if name == "cve":
-        text = cve_reply(conn, arg, base)
-    elif name in ("vendor", "urun"):
-        text = vendor_reply(conn, arg, base)
-    elif name == "durum":
-        text = status_reply(conn, health_fn)
-    elif name == "ozet":
-        text = compose_digest(conn, base=base)
-    elif name in ("help", "yardim", "start"):     # /yardim eski ad, çalışmaya devam eder
-        text = HELP
-    else:
+    name, arg, target = cmd
+    if name not in ANSWERS:
         return False                     # bilinmeyen komut: grup sohbetini kirletmemek için sessiz
-    res = telegram.send_text(text, reply_to=msg.get("message_id"))
+    if _too_old(msg.get("date"), now or datetime.now(timezone.utc)):
+        return False
+    if not _for_us(target, chat, cur) or not _within_limit(chat, cur):
+        return False
+    res = telegram.send_text(ANSWERS[name](conn, arg, health_fn), reply_to=msg.get("message_id"))
     if not res.ok:
         log.warning("telegram komut cevabı gönderilemedi: %s", res.reason)
     return res.ok
@@ -360,7 +424,7 @@ def poll_once(conn, health_fn, cur: dict, timeout: int = POLL_TIMEOUT) -> int:
     for u in res:
         cur["offset"] = u["update_id"] + 1    # önce ilerlet: hatalı mesaj döngüye sokmasın
         try:
-            handle(conn, u, health_fn)
+            handle(conn, u, health_fn, cur)
         except Exception:
             log.exception("telegram komutu işlenemedi")
     return len(res)
@@ -373,17 +437,22 @@ def start(health_fn, stop: threading.Event) -> threading.Thread:
 
 
 def loop(health_fn, stop: threading.Event) -> None:
-    registered, backoff, warned_conflict, cur = False, 5, False, {}
+    """Hiçbir hata (okunamayan veritabanı dahil) döngüyü bitirmez: beklenip yeniden denenir."""
+    registered, backoff, warned_conflict, cur, digest_at = False, 5, False, {}, 0.0
     while not stop.is_set():
-        if not telegram.configured():
-            stop.wait(60)
-            continue
-        conn = db.connect()
+        conn = None
         try:
-            try:
-                maybe_send_digest(conn)
-            except Exception:
-                log.exception("günlük özet gönderilemedi")
+            if not telegram.configured():
+                stop.wait(60)
+                continue
+            conn = db.connect()
+            if _clock() >= digest_at:
+                try:
+                    maybe_send_digest(conn)
+                except Exception:
+                    log.exception("günlük özet gönderilemedi; %d dk sonra yeniden denenecek", DIGEST_RETRY // 60)
+                    digest_at = _clock() + DIGEST_RETRY
+                    conn.rollback()     # yarım kalan yazma, yoklama boyunca veritabanını kilitli tutmasın
             if not commands_enabled():
                 stop.wait(60)
                 continue
@@ -412,4 +481,6 @@ def loop(health_fn, stop: threading.Event) -> None:
             stop.wait(backoff)
             backoff = min(backoff * 2, 300)
         finally:
-            conn.close()
+            if conn is not None:
+                with contextlib.suppress(sqlite3.Error):
+                    conn.close()

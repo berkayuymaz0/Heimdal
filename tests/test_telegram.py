@@ -306,8 +306,8 @@ def _seed(tmp_path, monkeypatch):
 
 
 def test_parse_command():
-    assert telegram_bot.parse_command("/cve@HeimdalBot cve-2024-3400") == ("cve", "cve-2024-3400")
-    assert telegram_bot.parse_command("/durum") == ("durum", "")
+    assert telegram_bot.parse_command("/cve@HeimdalBot cve-2024-3400") == ("cve", "cve-2024-3400", "HeimdalBot")
+    assert telegram_bot.parse_command("/durum") == ("durum", "", None)
     assert telegram_bot.parse_command("merhaba /cve") is None
 
 
@@ -505,3 +505,306 @@ def test_summary_common_source_in_header():
 def test_help_command_name():
     names = [c for c, _ in telegram_bot.COMMANDS]
     assert "help" in names and "yardim" not in names and "/help" in telegram_bot.HELP
+
+
+# ---------------- Komut hijyeni ----------------
+
+class FakeBot:
+    """getMe ve sendMessage'ın yerine geçer; saat elle ilerletilir."""
+
+    def __init__(self, monkeypatch, vals):
+        self.vals, self.sent, self.asked, self.names, self.t, self.cur = vals, [], [], {}, 1000.0, {}
+        monkeypatch.setattr(telegram, "send_text", lambda text, **kw: (self.sent.append(text), OK)[1])
+        monkeypatch.setattr(telegram_bot, "_api", self._api)
+        monkeypatch.setattr(telegram_bot, "_clock", lambda: self.t)
+
+    def _api(self, method, http_timeout, /, **params):
+        assert method == "getMe" and http_timeout <= 10
+        self.asked.append(self.vals["TELEGRAM_BOT_TOKEN"])
+        name = self.names.get(self.vals["TELEGRAM_BOT_TOKEN"])
+        if isinstance(name, Exception):
+            raise name
+        return {"ok": True, "result": {"username": name}}
+
+    def say(self, text, chat=None, now=NOW, **msg):
+        chat = int(self.vals["TELEGRAM_CHAT_ID"]) if chat is None else chat
+        update = {"update_id": 1, "message": {"message_id": 5, "chat": {"id": chat}, "text": text, **msg}}
+        return telegram_bot.handle(None, update, dict, self.cur, now)
+
+
+@pytest.fixture
+def bot(tg, monkeypatch):
+    b = FakeBot(monkeypatch, tg[0])
+    b.names[tg[0]["TELEGRAM_BOT_TOKEN"]] = "HeimdalBot"
+    return b
+
+
+def test_old_command_ignored(bot):
+    at = int(NOW.timestamp())
+    assert not bot.say("/help", date=at - 11 * 60) and not bot.say("/help", date=at - 601)
+    assert bot.sent == []
+    assert bot.say("/help", date=at - 600)
+
+
+@pytest.mark.parametrize("date", [None, "dün", True, 0, -5, [], float("nan"), 10 ** 400, int(NOW.timestamp()) + 90])
+def test_bad_or_future_date_counts_as_current(bot, date):
+    assert bot.say("/help", date=date)
+
+
+def test_command_for_other_bot_ignored(bot):
+    assert not bot.say("/help@BaskaBot") and bot.sent == []
+    assert bot.say("/help@heimdalbOT") and bot.say("/help")
+    assert len(bot.asked) == 1                                    # ad bir kez sorulur
+
+
+def test_bot_name_not_asked_without_need(bot):
+    bot.say("/help")
+    bot.say("/help@HeimdalBot", chat=-555)                        # başka sohbet
+    bot.say("/help@HeimdalBot", date=int(NOW.timestamp()) - 700)  # eski
+    bot.say("/bilinmeyen@HeimdalBot")
+    assert bot.asked == []
+
+
+@pytest.mark.parametrize("error", ["TelegramError", "ConnectionError", None])
+def test_unknown_bot_name(bot, error):
+    """Ad öğrenilemezse: grupta adla yazılan komut yok sayılır, birebir sohbette cevaplanır; sonra yeniden sorulur."""
+    token = bot.vals["TELEGRAM_BOT_TOKEN"]
+    bot.names[token] = {"TelegramError": telegram_bot.TelegramError(500, "x"),
+                        "ConnectionError": telegram_bot.requests.ConnectionError("x")}.get(error)
+    assert not bot.say("/help@HeimdalBot") and bot.say("/help")
+    bot.vals["TELEGRAM_CHAT_ID"] = "4242"
+    assert bot.say("/help@HeimdalBot")
+    assert len(bot.asked) == 1                                    # her komutta yeniden sorulmaz
+    bot.names[token] = "HeimdalBot"
+    bot.t += telegram_bot.BOT_NAME_RETRY
+    assert bot.say("/help@HeimdalBot") and not bot.say("/help@BaskaBot")
+    assert len(bot.asked) == 2
+
+
+def test_new_token_forgets_old_name(bot):
+    assert bot.say("/help@HeimdalBot")
+    bot.vals["TELEGRAM_BOT_TOKEN"] = new = "987654321:" + "B" * 35
+    bot.names[new] = telegram_bot.TelegramError(500, "x")
+    assert not bot.say("/help@HeimdalBot")
+    bot.vals["TELEGRAM_BOT_TOKEN"] = new = "987654321:" + "C" * 35
+    bot.names[new] = "YeniBot"                                    # önceki token'ın bekleme süresi de geçersiz
+    assert bot.say("/help@YeniBot") and not bot.say("/help@HeimdalBot")
+
+
+def test_command_rate_limit(bot):
+    for _ in range(6):
+        assert bot.say("/help")
+        bot.t += 5
+    assert not bot.say("/help") and len(bot.sent) == 6            # 7. komut: cevap yok
+    bot.t = 1000.0 + 59.9
+    assert not bot.say("/help")
+    bot.t = 1000.0 + 60                                           # ilk komut pencereden çıktı: tek yer açılır
+    assert bot.say("/help") and not bot.say("/help")
+
+
+def test_ignored_messages_do_not_use_up_limit(bot):
+    old = int(NOW.timestamp()) - 700
+    for _ in range(10):
+        bot.say("/help", chat=-555)
+        bot.say("merhaba")
+        bot.say("/bilinmeyen")
+        bot.say("/help@BaskaBot")
+        bot.say("/help", date=old)
+    assert all(bot.say("/help") for _ in range(6)) and not bot.say("/help")
+
+
+def test_ignored_commands_are_acknowledged(bot, tmp_path, monkeypatch):
+    conn = _seed(tmp_path, monkeypatch)
+    telegram_bot._set_state(conn, "init", "1")
+    chat = {"id": int(bot.vals["TELEGRAM_CHAT_ID"])}
+    texts = ["/help@BaskaBot"] + ["/help"] * 8
+    updates = [{"update_id": 9, "message": {"chat": chat, "text": "/help", "date": 1_700_000_000}}] + [
+        {"update_id": 10 + i, "message": {"chat": chat, "text": t}} for i, t in enumerate(texts)]
+    asked = []
+
+    def api(method, http_timeout, /, **p):
+        if method == "getMe":
+            return {"result": {"username": "HeimdalBot"}}
+        asked.append(p["offset"])
+        return {"result": updates if len(asked) == 1 else []}
+    monkeypatch.setattr(telegram_bot, "_api", api)
+    cur = {}
+    assert telegram_bot.poll_once(conn, dict, cur) == 10
+    telegram_bot.poll_once(conn, dict, cur)
+    assert asked == [0, 19] and len(bot.sent) == 6
+
+
+# ---------------- Gece yarısını aşan özet penceresi ----------------
+
+def tr(day, hour, minute=0):
+    return datetime(2026, 12, day, hour, minute, tzinfo=telegram_bot.TR)
+
+
+def outbox(conn):
+    return [r[0] for r in conn.execute("SELECT text FROM telegram_outbox ORDER BY id")]
+
+
+def test_digest_window_crosses_midnight(tg, tmp_path, monkeypatch):
+    vals, _ = tg
+    vals["TELEGRAM_DIGEST_HOUR"] = "23"
+    conn = _seed(tmp_path, monkeypatch)
+    monkeypatch.setattr(telegram, "flush", lambda c, now=None: 0)
+    assert telegram_bot.maybe_send_digest(conn, tr(18, 0, 30))
+    assert telegram_bot._state(conn, "digest") == "2026-12-17" and "17.12.2026" in outbox(conn)[0]
+    conn.close()
+    conn = db.connect()                                            # pencere içinde yeniden başlatma
+    assert not telegram_bot.maybe_send_digest(conn, tr(18, 0, 45))
+    assert telegram_bot.maybe_send_digest(conn, tr(18, 23))        # sonraki özet normal saatinde
+    assert not telegram_bot.maybe_send_digest(conn, tr(19, 0, 30))
+    assert telegram_bot._state(conn, "digest") == "2026-12-18" and len(outbox(conn)) == 2
+
+
+@pytest.mark.parametrize("hour, now, day", [
+    (21, tr(18, 20, 59), None), (21, tr(18, 21), "2026-12-18"), (21, tr(18, 22, 59), "2026-12-18"), (21, tr(18, 23), None),
+    (22, tr(18, 22), "2026-12-18"), (22, tr(18, 23, 59), "2026-12-18"), (22, tr(19, 0), None),
+    (23, tr(18, 22, 59), None), (23, tr(18, 23), "2026-12-18"), (23, tr(19, 0, 59), "2026-12-18"), (23, tr(19, 1), None),
+    (0, tr(18, 23, 59), None), (0, tr(18, 0), "2026-12-18"), (0, tr(18, 1, 59), "2026-12-18"), (0, tr(18, 2), None),
+    (23, datetime(2027, 1, 1, 0, 30, tzinfo=telegram_bot.TR), "2026-12-31")])
+def test_digest_window_length(tg, tmp_path, monkeypatch, hour, now, day):
+    tg[0]["TELEGRAM_DIGEST_HOUR"] = str(hour)
+    assert telegram_bot.digest_due(_seed(tmp_path, monkeypatch), now) == day
+
+
+def test_digest_hour_change_after_midnight_sends_no_second(tg, tmp_path, monkeypatch):
+    vals, _ = tg
+    vals["TELEGRAM_DIGEST_HOUR"] = "0"
+    conn = _seed(tmp_path, monkeypatch)
+    monkeypatch.setattr(telegram, "flush", lambda c, now=None: 0)
+    assert telegram_bot.maybe_send_digest(conn, tr(18, 0, 10))
+    vals["TELEGRAM_DIGEST_HOUR"] = "23"
+    assert not telegram_bot.maybe_send_digest(conn, tr(18, 0, 30))
+
+
+def test_digest_failed_send_after_midnight_is_retried_once(tg, tmp_path, monkeypatch):
+    vals, sent = tg
+    vals["TELEGRAM_DIGEST_HOUR"] = "23"
+    conn = _seed(tmp_path, monkeypatch)
+    good = telegram.send_text
+    monkeypatch.setattr(telegram, "send_text", lambda t, **kw: SendResult(False, "Bad Gateway", 502, None))
+    assert telegram_bot.maybe_send_digest(conn, tr(18, 0, 30)) and len(outbox(conn)) == 1
+    monkeypatch.setattr(telegram, "send_text", good)
+    assert not telegram_bot.maybe_send_digest(conn, tr(18, 0, 40)) and len(outbox(conn)) == 1
+    conn.execute("UPDATE telegram_outbox SET next_at = created")   # bekleme süresi doldu
+    assert telegram.flush(conn) == 1 and len(sent) == 1 and outbox(conn) == []
+
+
+# ---------------- Döngünün dayanıklılığı ----------------
+
+class Stop:
+    """Beklemeleri kaydeder, gerçekte beklemez; n. beklemede durur."""
+
+    def __init__(self, n):
+        self.n, self.waits = n, []
+
+    def is_set(self):
+        return len(self.waits) >= self.n
+
+    def wait(self, seconds):
+        self.waits.append(seconds)
+        return self.is_set()
+
+
+@pytest.mark.parametrize("broken", ["configured", "connect"])
+def test_loop_survives_unreadable_database(tg, tmp_path, monkeypatch, caplog, broken):
+    _seed(tmp_path, monkeypatch).close()
+    calls, polled, stop = [], [], Stop(4)
+    target = {"configured": telegram, "connect": db}[broken]
+    real = getattr(target, broken)
+
+    def flaky(*a):
+        calls.append(1)
+        if len(calls) <= 3:
+            raise sqlite3.DatabaseError("database disk image is malformed")
+        return real(*a)
+    monkeypatch.setattr(target, broken, flaky)
+    monkeypatch.setattr(telegram_bot, "maybe_send_digest", lambda c: False)
+    monkeypatch.setattr(telegram_bot, "_api", lambda *a, **k: {})
+    monkeypatch.setattr(telegram_bot, "poll_once", lambda *a: (polled.append(1), stop.wait(0)))
+    telegram_bot.loop(dict, stop)
+    assert polled == [1] and stop.waits == [5, 10, 20, 0]         # her hatadan sonra artan bekleme, sonra çalışır
+    assert len(caplog.records) == 3
+
+
+def test_loop_wait_is_capped(monkeypatch, caplog):
+    def broken():
+        raise sqlite3.DatabaseError("bozuk")
+    monkeypatch.setattr(telegram, "configured", broken)
+    stop = Stop(10)
+    telegram_bot.loop(dict, stop)
+    assert stop.waits[-3:] == [300, 300, 300] and len(caplog.records) == 10
+
+
+def test_loop_survives_close_error(tg, monkeypatch):
+    class Conn:
+        def close(self):
+            raise sqlite3.OperationalError("kapatılamadı")
+    monkeypatch.setattr(db, "connect", lambda: Conn())
+    monkeypatch.setattr(telegram_bot, "maybe_send_digest", lambda c: False)
+    tg[0]["TELEGRAM_COMMANDS"] = "0"
+    stop = Stop(3)
+    telegram_bot.loop(dict, stop)
+    assert stop.waits == [60, 60, 60]
+
+
+def test_loop_broken_digest_does_not_stop_commands_or_flood_log(tg, tmp_path, monkeypatch, caplog):
+    """Özet hata verirken komutlar sürer; art arda komut gelse de (yoklama hemen döner) özet her turda denenmez."""
+    _seed(tmp_path, monkeypatch).close()
+    t, polled, tried, stop = [0.0], [], [], Stop(1)
+
+    def digest(conn):
+        tried.append(t[0])
+        raise sqlite3.DatabaseError("bozuk")
+
+    def poll(*a):
+        polled.append(1)
+        t[0] += 10
+        if len(polled) == 60:
+            stop.wait(0)
+    monkeypatch.setattr(telegram_bot, "_clock", lambda: t[0])
+    monkeypatch.setattr(telegram_bot, "maybe_send_digest", digest)
+    monkeypatch.setattr(telegram_bot, "_api", lambda *a, **k: {})
+    monkeypatch.setattr(telegram_bot, "poll_once", poll)
+    telegram_bot.loop(dict, stop)
+    assert len(polled) == 60 and tried == [0, 300] and len(caplog.records) == 2
+
+
+def test_loop_stops_promptly_while_waiting_after_error(monkeypatch):
+    import threading
+    failed, stop = threading.Event(), threading.Event()
+
+    def broken():
+        failed.set()
+        raise sqlite3.DatabaseError("bozuk")
+    monkeypatch.setattr(telegram, "configured", broken)
+    t = telegram_bot.start(dict, stop)
+    assert failed.wait(5) and t.is_alive()
+    stop.set()
+    t.join(2)
+    assert not t.is_alive()
+
+
+def test_loop_releases_write_lock_after_broken_digest(tg, tmp_path, monkeypatch):
+    """Özet yazılırken beklenmeyen hata: açık işlem, uzun yoklama boyunca taramayı kilitlemez."""
+    _seed(tmp_path, monkeypatch).close()
+    stop, wrote = Stop(1), []
+
+    def broken(conn, text):
+        raise sqlite3.DatabaseError("bozuk")
+
+    def poll(*a):
+        other = sqlite3.connect(tmp_path / "t.db", timeout=0)
+        other.execute("BEGIN IMMEDIATE")
+        wrote.append(1)
+        other.close()
+        stop.wait(0)
+    monkeypatch.setattr(telegram_bot, "digest_due", lambda conn, now: "2026-12-18")
+    monkeypatch.setattr(telegram, "enqueue", broken)
+    monkeypatch.setattr(telegram_bot, "_api", lambda *a, **k: {})
+    monkeypatch.setattr(telegram_bot, "poll_once", poll)
+    telegram_bot.loop(dict, stop)
+    assert wrote == [1]
