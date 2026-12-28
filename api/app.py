@@ -29,8 +29,8 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from collectors import ALL
-from core import heartbeat, telegram_bot
-from core.scanner import Scanner
+from core import heartbeat, settings, telegram_bot
+from core.scanner import Scanner, in_use_lock
 
 from .guard import RateLimiter, ResponseCache, client_ip, rate_key
 from . import filters
@@ -42,6 +42,7 @@ from .routes.system import stale_hours  # noqa: F401
 from .routes.vulns import fixed_versions  # noqa: F401
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+RESTORE_WAIT = 60     # açılışta süren geri yükleme bu kadar beklenir (sn); sonra süreç hata verip çıkar
 WEB = Path(__file__).resolve().parent.parent / "web"
 scanner = Scanner(ALL)
 
@@ -53,6 +54,8 @@ def health_state() -> dict:
 
 @asynccontextmanager
 async def lifespan(_app):
+    # Sunucu açıkken geri yükleme yapılamaz. Bırakılmaz: tarama iş parçacığı süreç kapanana kadar yazabilir
+    _app.state.in_use = in_use_lock(wait=RESTORE_WAIT)
     if os.environ.get("HEIMDAL_SCANNER", "1") != "0":
         scanner.start()
         heartbeat.start(health_state, scanner._stop)
@@ -61,14 +64,7 @@ async def lifespan(_app):
     scanner.stop()
 
 
-def _public_mode() -> bool:
-    v = os.environ.get("HEIMDAL_PUBLIC")
-    if v is not None:
-        return v.strip().lower() in ("1", "true", "yes", "on")
-    return bool(os.environ.get("RAILWAY_ENVIRONMENT") or os.environ.get("RAILWAY_ENVIRONMENT_NAME"))
-
-
-PUBLIC = _public_mode()
+PUBLIC = settings.public_mode()
 
 app = FastAPI(title="Heimdal", lifespan=lifespan, default_response_class=SafeJSONResponse, docs_url=None, redoc_url=None, openapi_url=None)
 app.state.public = PUBLIC

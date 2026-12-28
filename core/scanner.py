@@ -6,12 +6,22 @@ dosyalar ETag sayesinde indirilmez. Manuel tarama (`force=True`) tüm kaynaklar�
 Bildirimler (Web Push, Telegram) yavaş kaynaklardan önce ve tur bitince gönderilir; arada yalnızca yeni bir aktif sömürü
 (E3) varsa. Çalışan kaynak veritabanında işaretlenir: süreç o kaynakta takılıp yeniden başlarsa o kaynak bir kez en sona
 alınır, diğerleri ve bildirimler onu beklemez.
+
+Süreçler arası kilitler (ScanLock, DATA_DIR içinde): scan.lock aynı anda tek tarama, in-use.lock Heimdal açıkken geri yükleme
+yapılamaması içindir. Geri yüklemeden sonraki ilk tur sessizdir (_silence).
 """
+import errno
 import logging
 import os
 import threading
 import time
 from datetime import datetime, timezone
+from pathlib import Path
+
+try:
+    import fcntl
+except ImportError:      # Windows: kilitsiz çalışılır
+    fcntl = None
 
 from core import db
 
@@ -24,15 +34,91 @@ MIN_WAIT = 30                  # tur, tarama aralığından uzun sürse de sonra
 MARK_KEEP_DAYS = 1             # çalışmayacak bir kaynağın 'running:' işareti bu kadar gün sonra silinir
 ERROR_RETRY_MINUTES = 60
 UPKEEP_RETRY_SECONDS = 3600    # başarısız yedek ve bakım en sık bu aralıkla yeniden denenir
+# feed_items('heimdal', …): geri yüklemeden sonraki ilk tur bitene kadar durur (core/backup.py koyar)
+SILENT_ROUND = "silent-round"
+SILENT_AFTER = "silent-after:"     # + o tur başlarken var olan son olayın numarası; öncekiler susturulmaz
 
 
 def _iso(ts: float | None) -> str | None:
     return datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if ts else None
 
 
+class ScanLock:
+    """DATA_DIR içindeki bir dosyada süreçler arası kilit (flock); süreç nasıl ölürse ölsün işletim sistemi bırakır.
+
+    shared: aynı kilidi paylaşanlar birbirini engellemez, yalnızca tek başına almak isteyeni engeller. flock olmayan sistemde
+    kilit alınmış sayılır (held False kalır) ve günlüğe bir kez yazılır."""
+    _unsupported_logged = False
+
+    def __init__(self, name: str = "scan.lock", shared: bool = False):
+        self.path = Path(db.DB_PATH).parent / name
+        self.shared = shared
+        self._fd: int | None = None
+
+    @property
+    def held(self) -> bool:
+        return self._fd is not None
+
+    def acquire(self, wait: float = 0) -> bool:
+        """Kilidi alır; doluysa en çok wait saniye bekler, alamazsa False."""
+        if fcntl is None:
+            return self._unsupported("fcntl yok")
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        # Yalnızca okumak için ve herkese okunur açılır: başka kullanıcının oluşturduğu (boş) dosya da kilitlenebilsin
+        fd = os.open(self.path, os.O_RDONLY | os.O_CREAT, 0o644)
+        deadline = time.monotonic() + wait
+        try:
+            while True:
+                try:
+                    fcntl.flock(fd, (fcntl.LOCK_SH if self.shared else fcntl.LOCK_EX) | fcntl.LOCK_NB)
+                    self._fd, fd = fd, None
+                    return True
+                except BlockingIOError:
+                    if time.monotonic() >= deadline:
+                        return False
+                time.sleep(0.2)
+        except OSError as e:
+            if e.errno not in (errno.ENOLCK, errno.ENOSYS, errno.ENOTSUP, errno.EOPNOTSUPP):
+                raise
+            return self._unsupported(os.strerror(e.errno))
+        finally:
+            if fd is not None:
+                os.close(fd)
+
+    def release(self) -> None:
+        fd, self._fd = self._fd, None
+        if fd is not None:
+            os.close(fd)
+
+    @staticmethod
+    def _unsupported(why: str) -> bool:
+        if not ScanLock._unsupported_logged:
+            ScanLock._unsupported_logged = True
+            log.warning("dosya kilidi kullanılamıyor (%s): aynı anda ikinci bir tarama ya da geri yükleme engellenemez", why)
+        return True
+
+
+def in_use_lock(exclusive: bool = False, wait: float = 0) -> ScanLock:
+    """Heimdal'ın açık olduğunu gösteren kilit. Sunucu ve scheduler.py ortaklaşa tutar (alınmış döner; süren geri yükleme wait
+    saniyede bitmezse RuntimeError). exclusive: geri yükleme içindir, alınmamış döner."""
+    lock = ScanLock("in-use.lock", shared=not exclusive)
+    if exclusive:
+        return lock
+    try:
+        free = lock.acquire(wait)
+    except OSError as e:        # veri klasörü yazılamıyor: sunucu yine açılsın, sağlık bilgisi sorunu gösterir
+        log.warning("%s açılamadı (%s)", lock.path, e)
+        return lock
+    if not free:
+        raise RuntimeError("geri yükleme sürüyor; bitince yeniden deneyin")
+    return lock
+
+
 class Scanner:
-    def __init__(self, collectors, interval: int = SCAN_INTERVAL):
+    def __init__(self, collectors, interval: int = SCAN_INTERVAL, partial: bool = False):
+        """partial: yalnızca seçilmiş kaynaklar (scheduler.py --only); böyle bir tur "ilk tur" sayılmaz (_silence)."""
         self.collectors = collectors
+        self.partial = partial
         self.interval = interval
         self._lock = threading.Lock()
         self._wake = threading.Event()
@@ -106,8 +192,20 @@ class Scanner:
 
     # -- tarama --
     def scan(self, force: bool = False, trigger: str = "otomatik") -> list[dict] | None:
+        """Turun sonuçları; başka bir tarama (bu süreçte ya da başka bir süreçte) sürüyorsa None."""
         if not self._lock.acquire(blocking=False):
-            return None  # zaten çalışıyor
+            return None
+        lock = ScanLock()
+        try:
+            if not lock.acquire():
+                log.warning("başka bir süreç tarıyor (%s), bu tur atlandı", lock.path)
+                return None
+            return self._scan(force, trigger)
+        finally:
+            lock.release()
+            self._lock.release()
+
+    def _scan(self, force: bool, trigger: str) -> list[dict]:
         try:
             self.running, self.last_trigger = True, trigger
             self.last_started = time.time()
@@ -116,11 +214,13 @@ class Scanner:
             try:
                 from core import notifier
                 notifier.start_round()
+                silent_after = self._silent_after(conn)
                 due = [c for c in self.collectors if force or self._due(conn, c)]
                 self._retry_errors = False
                 due, interrupted = self._order(conn, due)
                 sent = []            # bu turdaki gönderimlerin sonuçları
                 for c in due:
+                    self._silence(conn, silent_after)
                     # Takılabilecek kaynaktan önce bekleyen bildirimler gider; sonrakilerden önce yalnızca E3 varsa
                     if (c.slow or c.name in interrupted) and (not sent or self._urgent_pending(conn)):
                         self._prepare_dispatch(conn)
@@ -137,7 +237,10 @@ class Scanner:
                     self._unmark(conn, c)
                 self._track_first_errors(conn)
                 notifier.last_dispatch()
+                self._silence(conn, silent_after)
                 sent.append(self._dispatch(conn))
+                if silent_after is not None and not self.partial and self._reached_sources(results):
+                    self._end_silence(conn)
                 results.append({"source": "push", **self._total(sent)})
             finally:
                 try:
@@ -152,7 +255,6 @@ class Scanner:
             self.running, self.current = False, None
             self.last_finished = time.time()
             self.generation += 1
-            self._lock.release()
 
     @staticmethod
     def round_failed(results: list[dict] | None) -> bool:
@@ -160,6 +262,43 @@ class Scanner:
         bir şeyi yoktu) sayılmaz: ağın çalıştığını göstermezler. 304 ("unchanged") başarıdır."""
         ran = [r for r in results or [] if r["source"] != "push" and r["status"] != "disabled" and not r.get("idle")]
         return bool(ran) and all(r["status"] == "error" for r in ran)
+
+    # -- geri yüklemeden sonraki sessiz tur --
+    @staticmethod
+    def _reached_sources(results: list[dict]) -> bool:
+        """En az bir kaynak gerçekten okundu mu? Tam kesinti ve sırası gelen kaynağı olmayan tur sessiz turu tüketmez."""
+        return any(r["status"] not in ("error", "disabled") and not r.get("idle") for r in results)
+
+    @staticmethod
+    def _silent_after(conn) -> int | None:
+        """Bu tur sessizse, susturulacak olaylardan önceki son olayın numarası. İlk turun başında saptanıp saklanır: tur
+        yarıda kesilirse yazdığı olaylar bir sonrakinde de susturulur."""
+        keys = [r[0] for r in conn.execute("SELECT item_key FROM feed_items WHERE source = 'heimdal' AND (item_key = ?"
+                                           " OR item_key LIKE ?)", (SILENT_ROUND, SILENT_AFTER + "%"))]
+        if SILENT_ROUND not in keys:
+            return None
+        for key in keys:
+            if key != SILENT_ROUND:
+                return int(key.removeprefix(SILENT_AFTER))
+        last = conn.execute("SELECT COALESCE(MAX(id), 0) FROM events").fetchone()[0]
+        conn.execute("INSERT INTO feed_items(source, item_key, seen_at) VALUES ('heimdal', ?, ?)", (f"{SILENT_AFTER}{last}", db.now()))
+        conn.commit()
+        log.info("geri yüklemeden sonraki ilk tur: yeni olaylar bildirilmeyecek")
+        return last
+
+    @staticmethod
+    def _silence(conn, after: int | None) -> None:
+        """Sessiz turun olaylarını gönderimlerden önce bildirilmiş sayar: yedekten sonra olanlar zaten bildirilmişti. Yedekteki
+        bekleyen olaylar kalır (24 saatten eskiyse notifier.STALE_HOURS eler). Hata turu keser: olaylar yanlışlıkla gitmesin."""
+        if after is not None:
+            conn.execute("UPDATE events SET notified = 1 WHERE notified = 0 AND id > ?", (after,))
+            conn.commit()
+
+    @staticmethod
+    def _end_silence(conn) -> None:
+        conn.execute("DELETE FROM feed_items WHERE source = 'heimdal' AND (item_key = ? OR item_key LIKE ?)",
+                     (SILENT_ROUND, SILENT_AFTER + "%"))
+        conn.commit()
 
     # -- tur içindeki gönderimler --
     def _dispatch(self, conn) -> dict:
@@ -283,8 +422,11 @@ class Scanner:
                 if self.round_failed(res):
                     raise RuntimeError("tüm kaynaklar hata verdi: " + next(
                         r.get("error") or "" for r in res if r["status"] == "error")[:200])
-                self._retry_errors = self.consecutive_failures > 0
-                self.consecutive_failures = 0
+                if res is None:          # başka süreç tarıyor: bu turun sonucu yok, istenen elle tarama sonraki tura kalır
+                    self._force = self._force or force
+                else:
+                    self._retry_errors = self.consecutive_failures > 0
+                    self.consecutive_failures = 0
                 self._maybe_backup()
                 self._maybe_maintain()
             except Exception as e:  # iş parçacığı asla ölmesin (ör. veritabanı kilitli, disk dolu)
@@ -330,7 +472,8 @@ class Scanner:
             self._maintenance_retry_at = time.monotonic() + UPKEEP_RETRY_SECONDS
 
     def _watchdog(self, exit_fn=os._exit, check_every: float = 60):
-        """Bir tarama WATCHDOG_SECONDS'u aşarsa süreci kapatır; Railway (restartPolicyType: ALWAYS) yeniden başlatır.
+        """Bir tarama WATCHDOG_SECONDS'u aşarsa süreci kapatır; Railway (restartPolicyType: ALWAYS)
+        ya da systemd (Restart=always) yeniden başlatır.
         Kesilen kaynak sonraki turda en sona alınır (_order).
         Python iş parçacıkları dışarıdan durdurulamadığı için takılan bir isteği kurtarmanın tek güvenli yolu budur."""
         while not self._stop.wait(check_every):
@@ -344,7 +487,10 @@ class Scanner:
         self.thread = threading.Thread(target=self.loop, name="heimdal-scanner", daemon=True)
         self.thread.start()
         if watchdog:
-            threading.Thread(target=self._watchdog, name="heimdal-watchdog", daemon=True).start()
+            self.start_watchdog()
+
+    def start_watchdog(self):
+        threading.Thread(target=self._watchdog, name="heimdal-watchdog", daemon=True).start()
 
     def stop(self):
         self._stop.set()

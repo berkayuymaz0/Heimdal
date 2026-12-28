@@ -52,7 +52,9 @@ Değişmeyen dosyalar ETag ile tekrar indirilmez. Arayüzdeki **⟳ Şimdi tara*
 HEIMDAL_SCANNER=0 .venv/bin/python scheduler.py --once --enrich-limit 60000
 ```
 
-Tek süreç/tek worker çalıştırın: tarama motoru API sürecinin içinde bir iş parçacığıdır.
+Tek süreç/tek worker çalıştırın: tarama motoru API sürecinin içinde bir iş parçacığıdır. Aynı anda tek süreç tarar
+(`DATA_DIR/scan.lock`): sunucu o anda tarıyorsa `scheduler.py --once` bunu söyleyip çıkar, komut tararken sunucu o turu atlar.
+Süreç ölünce kilit kendiliğinden kalkar.
 
 ### API anahtarları
 
@@ -63,7 +65,8 @@ başlığı `localhost`/`127.0.0.1`/`[::1]` olmalı ve tarayıcı `Origin` gönd
 aynı makinedeki ters vekile karşı). Ters vekil başlığı (`X-Real-IP`, `X-Forwarded-For`, `Forwarded`, `Via`) taşıyan istek de
 reddedilir. Hiç başlık eklemeyen bir vekil (varsayılan ayarlı nginx) ayırt edilemez: **ters vekil arkasında `HEIMDAL_PUBLIC=1`
 şarttır**; yönetim uçları o zaman hiç tanımlanmaz. Manuel tarama (`POST /api/scan`) da aynı kurala tabidir.
-Arayüzden girilen değer aynı adlı ortam değişkeninin önüne geçer.
+Arayüzden girilen değer aynı adlı ortam değişkeninin önüne geçer. [Herkese açık modda](#herkese-açık-mod) tersidir: panel yoktur ve ortam değişkeni,
+veritabanında kalmış eski değerin (ör. yerelden taşınan yedek) önüne geçer; ezilen ayarın adı günlüğe yazılır, değeri yazılmaz.
 
 ### Ortam değişkenleri
 
@@ -78,7 +81,7 @@ Arayüzden girilen değer aynı adlı ortam değişkeninin önüne geçer.
 | `NVD_API_KEY` | İsteğe bağlı; NVD CVSS ve vendor/ürün tamamlamasını hızlandırır (arayüzden de girilebilir) |
 | `HEIMDAL_VAPID_SUB` | Web Push iletişim adresi (`mailto:...`, arayüzden de girilebilir) |
 | `HEIMDAL_RATE_LIMIT` | IP başına dakikada en fazla `/api` isteği (varsayılan 120, `0` kapalı) |
-| `HEIMDAL_BACKUP_KEEP` | Saklanacak günlük yedek sayısı (varsayılan 7) |
+| `HEIMDAL_BACKUP_KEEP` | Saklanacak günlük yedek sayısı (varsayılan 7, en az 1) |
 
 ## Dayanıklılık
 
@@ -131,7 +134,7 @@ Arayüzden girilen değer aynı adlı ortam değişkeninin önüne geçer.
   etkilemez. Paralel gönderilir. Bir turda kaç bildirim ulaşmazsa ulaşmasın tek başarısızlık sayılır (biri bile ulaşırsa
   sayaç sıfırlanır); art arda 5 turda başarısız olan abonelik silinir, push servisinin iptal edildi dediği (404/410) hemen.
   Bildirim olayın gerçekleştiği zamanı taşır (gecikmeli teslimde varış anını değil); 24 saatten eski olaylar
-  (ör. uzun kesinti veya yedekten geri yükleme sonrası) bildirilmez.
+  (ör. uzun kesinti sonrası) bildirilmez. Yedekten geri yüklemeden sonraki ilk tur bütünüyle sessizdir (bkz. Yedekleme).
 - Seviye yükselmesi olayı yalnızca kanıt gerçekten yeni olduğunda üretilir: bir kaynağın ilk taraması, CVE Program'ın
   birikmiş kayıtlarının ilk okunuşu ve önceki sürümün okuduğu bültenlerin yükseltmeden sonraki ilk yeniden okunuşu
   (turda kaynak başına en fazla 40 bülten; Apple ve Android'de tek turda, kaynağın son başarılı turundan sonra yayımlananlar
@@ -163,18 +166,32 @@ Arayüzden girilen değer aynı adlı ortam değişkeninin önüne geçer.
 ## Yedekleme ve geri yükleme
 
 Tarama motoru günde bir kez veritabanının tutarlı bir kopyasını alır: `DATA_DIR/backups/heimdal-YYYYMMDD.db.gz`
-(izin 600, son 7 yedek). Yedek, API anahtarlarını da içerebilir; paylaşma. Son yedek `/api/health` → `last_backup`'ta görünür.
+(izin 600, son 7 yedek). Web Push anahtarı yanına `heimdal-YYYYMMDD.vapid.pem` adıyla konur ve yedekle birlikte silinir. İkisi de
+gizlidir (yedek, API anahtarlarını da içerebilir); paylaşma. Son yedek `/api/health` → `last_backup`'ta görünür.
 
 ```bash
-.venv/bin/python scheduler.py --backup-now                              # hemen yedek al
+.venv/bin/python scheduler.py --backup-now                              # hemen yedek al (sunucu açıkken de olur)
 .venv/bin/python scheduler.py --restore data/backups/heimdal-20261217.db.gz   # sunucu KAPALIYKEN
 ```
 
-Geri yükleme yedeğin bütünlüğünü kontrol eder ve mevcut veritabanını `heimdal.db.before-restore-<zaman>` olarak saklar.
-Railway'de: `railway ssh` ile `ls /data/backups` çalıştırıp yedeği seç. Servisin başlatma komutunu geçici olarak
-`python scheduler.py --restore /data/backups/<dosya> && uvicorn api.app:app --host 0.0.0.0 --port $PORT` yapıp yeniden deploy et
-(geri yükleme sunucu açılmadan önce çalışır), açıldıktan sonra komutu eski haline getir. Yedekler aynı volume'de durur;
-volume'ün kendisine karşı korunmak için ara sıra bir yedeği bilgisayarına indir.
+Geri yükleme yedeği ayrı bir dosyada denetler (bütünlük, Heimdal veritabanı olması, bu sürüme göçü), mevcut veritabanını son yazılarıyla
+birlikte `heimdal.db.before-restore-<zaman>` olarak saklar (en yeni iki kopya kalır) ve dosyayı tek adımda değiştirir. Hangi adımda
+kesilirse kesilsin yerinde ya eski ya yeni veritabanı durur. Diskte yedeğin açılmış hâli ile mevcut veritabanının kopyası kadar boş
+yer gerekir.
+
+- Heimdal çalışırken geri yükleme reddedilir: önce sunucuyu ve `scheduler.py`'yi durdur. Geri yükleme sürerken de Heimdal açılmaz.
+- Komut, veri klasörünün sahibi olan kullanıcıyla çalıştırılmalıdır; değilse hangi `sudo -u …` ile çalışacağını söyleyip çıkar.
+- VAPID anahtarı yalnızca yerinde anahtar yoksa yedekten konur; olan anahtarın üzerine yazılmaz. Yeni bir makineye taşırken iki
+  dosyayı aynı klasöre koy, yoksa mevcut push abonelikleri geçersizleşir.
+- Geri yüklemeden sonraki **ilk tur sessizdir**: yedekten bu yana olan ve büyük bölümü zaten bildirilmiş yükselmeler yeniden
+  gönderilmez, listede ve günlük özette görünür. Yedek alındığında gönderilmeyi bekleyen 24 saatten yeni olaylar yine gider. Yarıda
+  kesilen, hiçbir kaynağın okunamadığı ya da yalnızca seçili kaynakları tarayan (`--only`) tur sessizliği bitirmez.
+
+Railway'de: `railway ssh` ile `ls /data/backups` çalıştırıp yedeği seç. Başlatma komutunu (`railway.json` → `startCommand`)
+`python scheduler.py --restore-once /data/backups/<dosya> && uvicorn api.app:app --host 0.0.0.0 --port ${PORT:-8000}` yapıp yeniden deploy et
+(geri yükleme sunucu açılmadan önce çalışır). `--restore-once` aynı dosyayı (adı ve boyutu `DATA_DIR/.restored` içinde) ikinci kez
+yüklemez: komut unutulsa da sonraki yeniden başlatmalar yeni veriyi ezmez. Açıldıktan sonra komutu eski haline getir. Yedekler aynı
+volume'de durur; volume'ün kendisine karşı korunmak için ara sıra bir yedeği ve anahtarını bilgisayarına indir.
 
 Günlük bakım (`core/maintenance.py`, yedekten sonra): seviyesi kanıtıyla uyuşmayan CVE'lerin sessizce onarılması
 (açılışta, ilk turdan önce de yapılır; bildirim gitmez), `PRAGMA optimize`, WAL dosyasının kesilmesi,
@@ -476,7 +493,7 @@ Geri çekilmiş (REJECTED) CVE'ler listede, sayılarda, istatistiklerde ve bildi
 
 Railway'de (`RAILWAY_ENVIRONMENT` tanımlıyken) veya `HEIMDAL_PUBLIC=1` ile çalışınca:
 
-- API anahtarı yönetimi uç noktaları (`/api/settings…`) hiç tanımlanmaz, arayüzde 🔑 butonu görünmez. Anahtarlar ortam değişkeniyle verilir.
+- API anahtarı yönetimi uç noktaları (`/api/settings…`) hiç tanımlanmaz, arayüzde 🔑 butonu görünmez. Anahtarlar ortam değişkeniyle verilir ve veritabanındaki değerin önüne geçer.
 - Elle tarama (`POST /api/scan`) ve "⟳ Şimdi tara" butonu kapalıdır. Otomatik tarama 5 dakikada bir sürer.
 - Ham hata metinleri yanıtlarda görünmez ("ayrıntı sunucu günlüğünde"); ayrıntı günlüğe yazılır, sağlık sorunları ayrıca Telegram durum mesajında ayrıntılıdır.
 - Push aboneliği sayısı sınırlıdır (`HEIMDAL_MAX_SUBSCRIPTIONS`, varsayılan 2000; kota doluyken de var olan abonelik yenilenebilir) ve test bildirimi abonelik başına dakikada birle sınırlanır.

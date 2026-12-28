@@ -5,8 +5,8 @@ VAPID anahtarları ilk kullanımda data/vapid_private.pem olarak üretilir.
 import base64
 import json
 import logging
-import os
 import re
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from http.cookiejar import DefaultCookiePolicy
@@ -26,6 +26,7 @@ from core.telegram import summary_url  # noqa: F401  (özet bağlantısı burada
 
 log = logging.getLogger("heimdal")
 KEY_PATH = db.DATA_DIR / "vapid_private.pem"
+_key_lock = threading.Lock()
 
 MAX_SINGLE = 3  # bundan fazla olayda tek özet bildirim
 SEND_WORKERS = 16
@@ -119,12 +120,12 @@ def _epoch_ms(at: str) -> int | None:
 
 
 def _vapid() -> Vapid:
-    if not KEY_PATH.exists():
-        KEY_PATH.parent.mkdir(parents=True, exist_ok=True)
-        v = Vapid()
-        v.generate_keys()
-        v.save_key(str(KEY_PATH))
-        os.chmod(KEY_PATH, 0o600)
+    with _key_lock:      # aynı anda gelen iki istek iki ayrı anahtar üretmesin
+        if not KEY_PATH.exists():
+            KEY_PATH.parent.mkdir(parents=True, exist_ok=True)
+            v = Vapid()
+            v.generate_keys()
+            db.write_private(KEY_PATH, v.private_pem())
     return Vapid.from_file(str(KEY_PATH))
 
 

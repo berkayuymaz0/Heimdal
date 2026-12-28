@@ -1,13 +1,17 @@
 """API anahtarları ve ayarlar: arayüzden girilir, veritabanında saklanır.
 
-Öncelik: arayüzden girilen değer > ortam değişkeni. Gizli değerler API'den hiçbir zaman tam
+Öncelik: arayüzden girilen değer > ortam değişkeni. Herkese açık modda tersi: orada ayar paneli yoktur, veritabanında
+kalmış eski bir değer (ör. yerelden taşınan yedek) sunucuya verilen değeri gizlice ezmemeli. Gizli değerler API'den hiçbir zaman tam
 olarak döndürülmez, yalnızca maskeli hali gösterilir.
 """
+import logging
 import os
 import re
 import threading
 
 from core import db
+
+log = logging.getLogger("heimdal")
 
 # anahtar -> tanım
 SPECS = {
@@ -92,7 +96,16 @@ SPECS = {
 }
 
 _cache: dict[str, str | None] = {}
+_overridden: set[str] = set()     # ortam değişkeninin ezdiği, günlüğe yazılmış ayarlar
 _lock = threading.Lock()
+
+
+def public_mode() -> bool:
+    """Herkese açık mod: HEIMDAL_PUBLIC; verilmemişse Railway'de açık, başka yerde kapalı."""
+    v = os.environ.get("HEIMDAL_PUBLIC")
+    if v is not None:
+        return v.strip().lower() in ("1", "true", "yes", "on")
+    return bool(os.environ.get("RAILWAY_ENVIRONMENT") or os.environ.get("RAILWAY_ENVIRONMENT_NAME"))
 
 
 def _load() -> dict[str, str]:
@@ -113,24 +126,47 @@ def _stored(key: str) -> str | None:
 def invalidate() -> None:
     with _lock:
         _cache.clear()
+        _overridden.clear()
+
+
+def _env(key: str) -> str | None:
+    # Railway/.env değerlerinde kalan boşluk veya tırnak (ör. "-100123 ") isteği bozmasın
+    return (os.environ.get(key) or "").strip().strip('"').strip("'") or None
 
 
 def from_env(key: str) -> str | None:
     """Ortam değişkeni, yoksa varsayılan; veritabanına bakmaz."""
-    # Railway/.env değerlerinde kalan boşluk veya tırnak (ör. "-100123 ") isteği bozmasın
-    env = (os.environ.get(key) or "").strip().strip('"').strip("'") or None
-    return env or SPECS.get(key, {}).get("default")
+    return _env(key) or SPECS.get(key, {}).get("default")
+
+
+def _log_override(key: str, env: str) -> None:
+    """Veritabanındaki farklı değerin kullanılmadığını bir kez yazar: ayarın adı, değeri değil."""
+    if key in _overridden:
+        return
+    try:
+        stored = _stored(key)
+    except Exception:       # veritabanı okunamıyor: ortam değeri yine geçerli
+        return
+    _overridden.add(key)
+    if stored and stored != env:
+        log.warning("%s: ortam değişkeni kullanılıyor, veritabanındaki farklı değer yok sayıldı (herkese açık mod)", key)
 
 
 def get(key: str) -> str | None:
-    """Geçerli değer: arayüz > ortam değişkeni > varsayılan."""
+    """Geçerli değer: arayüz > ortam değişkeni > varsayılan. Herkese açık modda ortam değişkeni > veritabanı > varsayılan."""
+    if public_mode() and (env := _env(key)):
+        _log_override(key, env)
+        return env
     return _stored(key) or from_env(key)
 
 
 def source(key: str) -> str | None:
+    env = _env(key)
+    if env and public_mode():
+        return "env"
     if _stored(key):
         return "ui"
-    if os.environ.get(key):
+    if env:
         return "env"
     return "default" if SPECS.get(key, {}).get("default") else None
 

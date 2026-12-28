@@ -58,3 +58,42 @@ def test_db_file_permissions_restricted():
 def test_unknown_key():
     with pytest.raises(KeyError):
         settings.set_value("AWS_SECRET", "x" * 20)
+
+
+# ---------------- Herkese açık modda öncelik ----------------
+
+ENV = "ghp_" + "e" * 36
+
+
+@pytest.mark.parametrize("public", ["1", None])
+def test_public_mode_env_overrides_stored_setting(monkeypatch, caplog, public):
+    monkeypatch.delenv("HEIMDAL_PUBLIC", raising=False)
+    monkeypatch.setenv(*(("HEIMDAL_PUBLIC", public) if public else ("RAILWAY_ENVIRONMENT", "production")))
+    settings.set_value("GITHUB_TOKEN", GH)
+    settings.set_value("TELEGRAM_CHAT_ID", "-100222")
+    monkeypatch.setenv("GITHUB_TOKEN", f' "{ENV}" ')
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "-100222")             # aynı değer: yazılacak bir şey yok
+    monkeypatch.setenv("TELEGRAM_MIN_LEVEL", " ")                 # boş değişken verilmemiş sayılır
+    settings.set_value("TELEGRAM_MIN_LEVEL", "3")
+    for _ in range(3):
+        assert settings.get("GITHUB_TOKEN") == ENV and settings.get("TELEGRAM_CHAT_ID") == "-100222"
+    assert settings.get("TELEGRAM_MIN_LEVEL") == "3" and settings.source("TELEGRAM_MIN_LEVEL") == "ui"
+    assert caplog.text.count("GITHUB_TOKEN") == 1 and "TELEGRAM_CHAT_ID" not in caplog.text
+    assert GH not in caplog.text and ENV not in caplog.text and ENV[-4:] not in caplog.text
+    d = {x["key"]: x for x in settings.describe()}
+    assert d["GITHUB_TOKEN"]["source"] == "env" and d["GITHUB_TOKEN"]["masked"] == "ghp_…eeee"
+
+
+def test_local_mode_keeps_ui_first(monkeypatch, caplog):
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT", "production")
+    monkeypatch.setenv("HEIMDAL_PUBLIC", "0")
+    settings.set_value("GITHUB_TOKEN", GH)
+    monkeypatch.setenv("GITHUB_TOKEN", ENV)
+    assert settings.get("GITHUB_TOKEN") == GH and settings.source("GITHUB_TOKEN") == "ui" and caplog.text == ""
+
+
+def test_public_mode_env_works_without_database(monkeypatch):
+    monkeypatch.setenv("HEIMDAL_PUBLIC", "1")
+    monkeypatch.setenv("GITHUB_TOKEN", ENV)
+    monkeypatch.setattr(db, "connect", lambda *a: 1 / 0)
+    assert settings.get("GITHUB_TOKEN") == ENV

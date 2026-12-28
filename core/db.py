@@ -691,6 +691,25 @@ def _apply_migrations(conn: sqlite3.Connection) -> None:
     conn.execute("CREATE INDEX IF NOT EXISTS ix_vulns_cwe ON vulns(cwe)")
 
 
+def open_private(path: Path):
+    """Baştan 600 izinle açılan yeni dosya (gizli değer hiçbir an başkasına okunur olmaz); eskisi varsa silinir."""
+    path.unlink(missing_ok=True)
+    return os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb")
+
+
+def write_private(path: Path, data: bytes) -> None:
+    """Dosyayı 600 izinle ve tek adımda yazar: yarıda kesilirse eski hâli kalır."""
+    tmp = path.with_name(f".{path.name}.tmp")
+    try:
+        with open_private(tmp) as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 def restrict_permissions(path: Path | str | None = None) -> None:
     """API anahtarları veritabanında tutulduğu için dosyaları yalnızca sahibine okunur yapar."""
     p = Path(path) if path else DB_PATH
