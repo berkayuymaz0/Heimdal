@@ -170,12 +170,14 @@ def _known_installer(command: str) -> bool:
 
 def _pipes_unknown_to_shell(text: str) -> bool:
     """İnternetten indirilip doğrudan shell'e verilen, bilinen kurulum adresi olmayan bir betik var mı? Bilinen komutun
-    satırında başka bir indirme ya da adres varsa o da bilinmeyen sayılır. "\\" ile bölünmüş satır yalnızca xargs için birleşir."""
+    satırında başka bir indirme ya da adres varsa o da bilinmeyen sayılır. "\\" ile bölünmüş satır hem olduğu gibi hem
+    birleştirilerek okunur: bölünme, indirme komutunun argümanını ("curl \\", "apt install 3232235777") paket kurma gibi gösterir."""
     text = text.replace("\0", " ")
     if not all(_known_installer(m.group()) for m in PIPE_SHELL.finditer(text)):
         return True
     text = PIPE_SHELL.sub("\0", text)
-    return _mixed_line(text, _OTHER_FETCH) or _mixed_line(_CONTINUATION.sub(" ", text), _XARGS_FETCH)
+    joined = _CONTINUATION.sub(" ", text)
+    return _mixed_line(text, _OTHER_FETCH) or _mixed_line(joined, _OTHER_FETCH) or _mixed_line(joined, _XARGS_FETCH)
 
 
 def _mixed_line(text: str, fetch: re.Pattern) -> bool:

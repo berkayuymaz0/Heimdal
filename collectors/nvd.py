@@ -285,30 +285,40 @@ class NvdCollector(Collector):
 
     def _single_queries(self, conn, limit: int) -> tuple[int, int, int]:
         """Eksik CVE'leri tek tek sorar. Cevap alınan (boş da olsa) 30 gün, reddedilen bir gün sorulmaz ve diğerlerini
-        durdurmaz; ulaşılamadığı için cevapsız kalan sonraki turda yeniden sorulur. (tamamlanan, sorulan, cevaplanmayan)"""
+        durdurmaz; ulaşılamadığı için cevapsız kalan sonraki turda yeniden sorulur. Sunucu hatası (5xx) turu bitirirse art
+        arda hata veren CVE'ler de bir gün bekletilir: hata o kayıtlara özgüyse her tur aynı CVE'lerde takılırdı.
+        (tamamlanan, sorulan, cevaplanmayan)"""
         for mark, days in (("tried", RETRY_DAYS), ("refused", REFUSED_DAYS)):
             conn.execute("DELETE FROM feed_items WHERE source=? AND item_key LIKE ? AND seen_at < ?",
                          (self.name, mark + ":%", _ago(days)))
         conn.commit()
         cves = self._incomplete(conn, limit)
         filled = failed = in_a_row = 0
+        broken: list[str] = []            # art arda hatalardan 5xx alanlar
         for cve in cves:
             try:
                 _, vulns = self._get({"cveId": cve})
             except (requests.RequestException, ValueError) as e:
                 failed += 1
+                server_error = (getattr(getattr(e, "response", None), "status_code", None) or 0) >= 500
                 if _refused(e):
-                    in_a_row = 0
+                    in_a_row, broken = 0, []
                     self._mark(conn, "refused", cve)
                     conn.commit()
                 else:
                     in_a_row += 1
+                    if server_error:
+                        broken.append(cve)
                     if in_a_row == MAX_FAILURES:
+                        if server_error:
+                            for c in broken:
+                                self._mark(conn, "refused", c)
+                            conn.commit()
                         raise
                 log.warning("nvd: %s sorulamadı (%r)", cve, e)
                 self._pause()
                 continue
-            in_a_row = 0
+            in_a_row, broken = 0, []
             filled += fill_missing(conn, vulns)
             self._mark(conn, "tried", cve)
             conn.commit()

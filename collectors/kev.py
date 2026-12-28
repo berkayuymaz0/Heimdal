@@ -27,9 +27,14 @@ class KevCollector(Collector):
                 "kev_date": v.get("dateAdded"), "kev_due": v.get("dueDate"),
                 "ransomware": 1 if v.get("knownRansomwareCampaignUse") == "Known" else 0,
             })
+            # Üretici bilinmiyorsa çift bütün olarak KEV'den gelir: kayıttaki ürün başka bir üreticinin adıyla birleşmez
+            vendor, product = db.real_name(v.get("vendorProject")), db.real_name(v.get("product"))
+            stored = conn.execute("SELECT vendor FROM vulns WHERE cve_id = ?", (r["cve"],)).fetchone()
+            if vendor and stored and db.real_name(stored[0]) is None:
+                conn.execute("UPDATE vulns SET vendor = ?, product = ? WHERE cve_id = ?", (vendor, product, r["cve"]))
             db.update_vuln(conn, r["cve"], {
                 "title": v.get("vulnerabilityName"), "description": v.get("shortDescription"),
-                "vendor": v.get("vendorProject"), "product": v.get("product"),
+                "vendor": vendor, "product": product,
             }, only_if_empty=True)
         # CISA kaydı katalogdan çıkardıysa (snapshot silmesi kanıtı kaldırdı) KEV alanları da temizlenir; yoksa CVE
         # "KEV'de" görünmeye, KEV sayılarına ve yama son tarihi uyarılarına girmeye devam ederdi. Liste eksik geldiği

@@ -515,7 +515,54 @@ def test_nvd_throttling_and_server_errors_end_the_round(dbx, api, status):  # no
             raise http_error(status)
     api.before = before
     assert run(dbx)["status"] == "error" and len(api.cves) == 3
-    assert keys(dbx, "refused:") == keys(dbx, "tried:") == []
+    assert keys(dbx, "tried:") == []
+    assert keys(dbx, "refused:") == (sorted(f"refused:{c}" for c in api.cves) if status >= 500 else [])
+
+
+def test_nvd_cves_failing_with_server_error_do_not_block_the_queue(dbx, api):  # noqa: F811
+    """Yalnızca üç kaydın sorgusu hep 500 veriyor: tur bir kez biter, sonraki tur diğerlerini sorar."""
+    set_state(dbx, f"since:{ts(hours=2)}")
+    poison = {f"CVE-2026-{2000 + i}" for i in range(3)}
+    track(dbx, *poison, e=3)
+    track(dbx, *(f"CVE-2026-{3000 + i}" for i in range(5)))
+
+    def before(n, params):
+        if params.get("cveId") in poison:
+            raise http_error(500)
+    api.before = before
+    assert run(dbx)["status"] == "error" and set(api.cves) == poison
+    api.asked.clear()
+    assert run(dbx)["status"] == "ok" and len(keys(dbx, "tried:")) == 5 and not poison & set(api.cves)
+
+
+@pytest.mark.parametrize("errors, refused", [((500, None, 503), [0, 2]), ((500, 500, None), []), ((500, 429, 429), []),
+                                             ((500, 404, 500, 500, 500), [1, 2, 3, 4])])
+def test_nvd_marks_only_server_errors_that_end_the_round(dbx, api, errors, refused):  # noqa: F811
+    """None: bağlantı hatası. Kesintide sorulan CVE'ler bekletilmez."""
+    set_state(dbx, f"since:{ts(hours=2)}")
+    track(dbx, *(f"CVE-2026-{2000 + i}" for i in range(10)))
+
+    def before(n, params):
+        if "cveId" in params:
+            status = errors[len(api.cves) - 1]
+            raise http_error(status) if status else requests.ConnectionError("yok")
+    api.before = before
+    assert run(dbx)["status"] == "error" and len(api.cves) == len(errors)
+    assert keys(dbx, "refused:") == sorted(f"refused:{api.cves[i]}" for i in refused)
+
+
+@pytest.mark.parametrize("stored, want", [
+    ((None, "Android"), ("MediaTek", "Multiple Chipsets")), (("n/a", "Android"), ("MediaTek", "Multiple Chipsets")),
+    ((None, None), ("MediaTek", "Multiple Chipsets")), (("Google", "Android"), ("Google", "Android"))])
+def test_kev_writes_vendor_and_product_together(dbx, stored, want):  # noqa: F811
+    """CVE-2020-0069: kayıtta yalnızca ürün ("Android") var; KEV'in üreticisi onunla birleşip "MediaTek · Android" olmaz."""
+    from collectors.kev import KevCollector
+    track(dbx, CVE, e=3)
+    dbx.execute("UPDATE vulns SET vendor = ?, product = ? WHERE cve_id = ?", (*stored, CVE))
+    for vendor in ("MediaTek", "Unknown"):                                # yer tutucu üretici çifti bozmaz
+        KevCollector().after_sync(dbx, [{"cve": CVE, "raw": {"dateAdded": "2026-12-01", "vendorProject": vendor,
+                                                             "product": "Multiple Chipsets"}}])
+        assert pair(dbx) == want
 
 
 def test_withdrawn_score_lets_nvd_be_asked_again(dbx, api):  # noqa: F811
