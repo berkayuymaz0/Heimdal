@@ -26,6 +26,8 @@ from .ycombinator import YcombinatorCollector
 from .zdi import ZdiCollector
 from .zeroday_itw import ZeroDayItwCollector
 
+PatchStatusCollector.evidence_sources = ()      # yalnızca bağlam yazar
+
 # Sıra önemli: önce evidence kaynakları, sonra zenginleştirme (yama durumu güncel seviyeye göre seçer), en son EPSS
 ALL = [
     KevCollector(), EuvdCollector(), MsrcCollector(), VulnCheckKevCollector(), CirclKevCollector(),

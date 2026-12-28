@@ -1,6 +1,8 @@
 """CVE Program cvelistV5: yeni/güncellenen CVE'ler ve metadata zenginleştirme.
 
-- deltaLog.json ile son değişen CVE'ler alınır.
+- deltaLog.json ile son değişen CVE'ler alınır (değişmediyse indirilmez). deltaLog yaklaşık son 30 günü tutar: imleç ondan
+  eskiyse aradaki değişiklikler hiç görülmemiştir, E1+ kayıtlar yeniden okunur.
+- Her turda en uzun süredir okunmamış birkaç kayıt da yenilenir: deltaLog'un kaçırdığı değişiklik er geç görülür.
 - Evidence'ı olup metadatası eksik CVE'ler kayıt dosyasından zenginleştirilir.
 - CISA Vulnrichment ADP container'ındaki SSVC `Exploitation` değeri evidence olur
   (active -> E3, poc -> E1).
@@ -13,7 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from itertools import batched
 
-from core import db
+from core import db, http
 from core.exploitability import recompute, refresh_speed
 from core.textclass import denial
 from .base import Collector, classify_own, http_get, norm_cve
@@ -244,8 +246,8 @@ def _write(conn, cve: str, rec: dict, fresh: bool) -> bool:
         p = parse_record(rec)
         if p is None:
             # Reddedilmiş kayıt: tekrar denenmesin
-            db.update_vuln(conn, cve, {"enriched_at": db.now(), "title": "REJECTED"}, only_if_empty=True)
-            db.update_vuln(conn, cve, {"record_status": "rejected"})
+            db.update_vuln(conn, cve, {"title": "REJECTED"}, only_if_empty=True)
+            db.update_vuln(conn, cve, {"enriched_at": db.now(), "record_status": "rejected"})
         else:
             store_parsed(conn, p, fresh=fresh)
             db.update_vuln(conn, cve, {"record_status": "ok"})
@@ -260,15 +262,25 @@ def _write(conn, cve: str, rec: dict, fresh: bool) -> bool:
 class CveListCollector(Collector):
     name = "cvelist"
     label = "CVE Program (cvelistV5)"
+    evidence_sources = ("cisa_ssvc", "cna_exploits")
     enrich_limit = 1500
+    refresh_limit = 100          # her turda yeniden okunan en eski kayıt (değişenlere ve birikime ek)
+    refresh_after_hours = 24     # bundan yeni okunmuş kayıt yenilenmez
     first_run_days = 3
     missing_recheck_days = 7
     delta_overlap_minutes = 30   # deltaLog yayın/önbellek gecikmesine karşı örtüşme   # kaydı bulunamayan (rezerve/hatalı) CVE'ler bu sıklıkla yeniden denenir
 
+    # _delta_cves'in bu turda bulduğu: kaydedilecek ETag, yeni imleç, deltaLog'un kapsamadığı aralık (başı, sonu)
+    _pending: dict = {}
+    _delta_cursor: str | None = None
+    _gap: tuple[str, str] | None = None
+
     def _delta_cves(self, conn) -> set[str]:
         """deltaLog'da imleçten sonraki değişiklikler. İmleç, son okunan girdinin fetchTime'ıdır (turun bittiği an
         değil): tur dakikalarca sürer ve deltaLog GitHub'a fetchTime'dan sonra, raw önbelleği 5 dk gecikmeyle düşer;
-        bitiş anını kullanmak bu arada gelen değişiklikleri kalıcı olarak atlatıyordu. Örtüşme payı zararsızdır."""
+        bitiş anını kullanmak bu arada gelen değişiklikleri kalıcı olarak atlatıyordu. Örtüşme payı zararsızdır.
+        304: ETag imleçle birlikte kaydedildiğinden bu dosya zaten işlenmiştir, değişiklik yoktur."""
+        self._pending, self._delta_cursor, self._gap = {}, None, None
         cur = conn.execute("SELECT MAX(substr(item_key, 7)) FROM feed_items WHERE source = 'cvelist'"
                            " AND item_key LIKE 'delta:%'").fetchone()[0]
         state = conn.execute("SELECT last_ok FROM source_state WHERE source=?", (self.name,)).fetchone()
@@ -278,8 +290,17 @@ class CveListCollector(Collector):
                      - timedelta(minutes=self.delta_overlap_minutes)).strftime("%Y-%m-%dT%H:%M:%S")
         else:
             since = (datetime.now(timezone.utc) - timedelta(days=self.first_run_days)).strftime("%Y-%m-%dT%H:%M:%S")
+        try:
+            entries = http.get_conditional(conn, DELTA_LOG, self._pending, timeout=120).json()
+        except http.NotModified:
+            return set()
+        times = [e["fetchTime"] for e in entries if e.get("fetchTime")] if isinstance(entries, list) else []
+        if not times:
+            raise RuntimeError("deltaLog boş, biçim değişmiş olabilir")
+        if base and base[:19] < min(times)[:19]:
+            self._gap = base[:19], min(times)[:19]
         out, newest = set(), cur
-        for entry in http_get(DELTA_LOG, timeout=120).json():
+        for entry in entries:
             ft = entry.get("fetchTime", "")
             if ft < since:
                 continue
@@ -288,6 +309,36 @@ class CveListCollector(Collector):
                 out.add(norm_cve(item["cveId"]))
         self._delta_cursor = newest
         return out
+
+    @staticmethod
+    def _requeue_gap(conn, since: str, until: str) -> None:
+        """since ile until arasındaki değişiklikler kaçırıldı: izlenen E1+ kayıtlar birikim kuyruğuna alınır. Kuyruk turda
+        enrich_limit kadar ve sessizce okunur, hiç okunmamış CVE'ler önce gelir. 'gap:' işareti ve boşaltılan enriched_at
+        kalıcıdır: yeniden başlatma telafiyi ne baştan başlatır ne unutturur."""
+        # İmleç turun sonunda ilerler: tur yarıda kesildiyse aynı boşluk yeniden görülür
+        if conn.execute("SELECT 1 FROM feed_items WHERE source = 'cvelist' AND item_key LIKE ?", (f"gap:{since}|%",)).fetchone():
+            return
+        conn.execute("DELETE FROM feed_items WHERE source = 'cvelist' AND item_key LIKE 'gap:%'")
+        conn.execute("INSERT INTO feed_items(source, item_key, seen_at) VALUES ('cvelist', ?, ?)", (f"gap:{since}|{until}", db.now()))
+        n = conn.execute("UPDATE vulns SET enriched_at = NULL WHERE e_level >= 1 AND enriched_at IS NOT NULL").rowcount
+        conn.commit()
+        log.warning("cvelist: deltaLog %s öncesini içermiyor, son okunan %s: %d kayıt yeniden okunacak", until, since, n)
+
+    def _gap_note(self, conn, settled: set[str]) -> str | None:
+        """Süren telafinin uyarısı; bittiyse işareti siler. Bu tur cevabı alınan (settled) ama yazılamayan kayıt (bozuk içerik,
+        geçersiz CVE numarası) beklenmez, yoksa tek kayıt uyarıyı sonsuza dek sürdürürdü."""
+        row = conn.execute("SELECT item_key FROM feed_items WHERE source = 'cvelist' AND item_key LIKE 'gap:%'").fetchone()
+        if row is None:
+            return None
+        left = sum(r[0] not in settled for r in conn.execute(
+            "SELECT cve_id FROM vulns WHERE e_level >= 1 AND enriched_at IS NULL AND record_status IS NOT NULL"))
+        if not left:
+            conn.execute("DELETE FROM feed_items WHERE source = 'cvelist' AND item_key = ?", (row[0],))
+            if not self._gap:              # boşluğun görüldüğü tur, telafi aynı turda bitse de uyarır
+                return None
+        since, until = row[0].removeprefix("gap:").split("|")
+        return f"deltaLog'da {since[:10]} – {until[:10]} arası yok: " + (
+            f"{left} kayıt yeniden okunmayı bekliyor" if left else "kayıtlar yeniden okundu")
 
     def run(self, conn):
         first_run = not db.source_has_run(conn, self.name)
@@ -298,22 +349,33 @@ class CveListCollector(Collector):
             db.set_source_state(conn, self.name, "error", message=str(e)[:500])
             conn.commit()
             return {"source": self.name, "status": "error", "error": str(e)}
+        if self._gap:
+            self._requeue_gap(conn, *self._gap)
         recheck = (datetime.now(timezone.utc) - timedelta(days=self.missing_recheck_days)).strftime("%Y-%m-%dT%H:%M:%SZ")
         backlog = [r[0] for r in conn.execute(
             "SELECT cve_id FROM vulns WHERE enriched_at IS NULL"
             " OR (record_status = 'missing' AND enriched_at < ?)"
-            " ORDER BY enriched_at IS NOT NULL, e_level DESC, kev_date DESC, cve_id DESC LIMIT ?",
+            # Hiç okunmamış CVE (record_status boş), yeniden okunmayı bekleyenlerden önce gelir
+            " ORDER BY enriched_at IS NOT NULL, record_status IS NOT NULL, e_level DESC, kev_date DESC, cve_id DESC LIMIT ?",
             (recheck, self.enrich_limit))]
+        refresh = [r[0] for r in conn.execute(
+            "SELECT cve_id FROM vulns WHERE enriched_at < ? AND COALESCE(record_status, '') != 'missing'"
+            " ORDER BY enriched_at LIMIT ?",
+            ((datetime.now(timezone.utc) - timedelta(hours=self.refresh_after_hours)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+             self.refresh_limit))]
         # Önceki turlarda okunamayan güncellemeler: imleç onları geçtiği için deltaLog'dan bir daha gelmezler
         delta |= {r[0] for r in conn.execute("SELECT substr(item_key, 7) FROM feed_items WHERE source = 'cvelist'"
                                              " AND item_key LIKE 'retry:%'")}
-        todo = list(dict.fromkeys(list(delta) + backlog))
+        todo = list(dict.fromkeys([*delta, *backlog, *refresh]))
         ok = failed = events = 0
+        settled: set[str] = set()        # kaydı indirilen ya da olmadığı (404) öğrenilen CVE'ler
         with ThreadPoolExecutor(max_workers=16) as pool:
             # Parça parça: ağ beklenirken yazma kilidi tutulmaz; her commit kanıtı seviyesiyle birlikte kaydeder
             for part in batched(pool.map(_fetch, todo), 500):
                 for cve, rec, err in part:
                     readable = True
+                    if rec is not None or err == "404":
+                        settled.add(cve)
                     if rec is None:
                         if err == "404":
                             # Kaydı yok: henüz yayınlanmamış (RESERVED) ya da hatalı ID. Yayınlanınca deltaLog'dan
@@ -328,6 +390,9 @@ class CveListCollector(Collector):
                             raise          # veritabanı hatası kaydın suçu değil: tur başarısız sayılır
                         except Exception as e:
                             readable = False
+                            # Yenilenen kayıt sıranın sonuna geçer: bozuk kayıtlar en eski yerleri tutup yenilemeyi durdurmasın
+                            conn.execute("UPDATE vulns SET enriched_at = ? WHERE cve_id = ? AND enriched_at IS NOT NULL",
+                                         (db.now(), cve))
                             log.warning("cvelist: %s işlenemedi (%r)", cve, e)
                     failed += not readable
                     if readable:
@@ -343,13 +408,17 @@ class CveListCollector(Collector):
                 recompute(conn, cves - delta, emit_events=False)
                 refresh_speed(conn, cves)  # SSVC/CNA kanıt tarihi ve CVE kaydı yayın tarihi değişmiş olabilir
                 conn.commit()
-        # İmleç en son ilerler: kapsadığı her CVE o ana kadar ya kaydedilmiş ya da retry: kuyruğuna alınmıştır
-        if getattr(self, "_delta_cursor", None):
+        # İmleç (ve deltaLog'un ETag'i) en son ilerler: kapsadığı her CVE o ana kadar ya kaydedilmiş ya da retry: kuyruğuna
+        # alınmıştır
+        http.save_validators(conn, self._pending)
+        if self._delta_cursor:
             conn.execute("DELETE FROM feed_items WHERE source = 'cvelist' AND item_key LIKE 'delta:%'")
             conn.execute("INSERT INTO feed_items(source, item_key, seen_at) VALUES ('cvelist', ?, ?)",
                          (f"delta:{self._delta_cursor}", db.now()))
         msg = f"{len(delta)} delta, {ok} zenginleştirildi, {failed} hata"
         status = "warn" if failed > 20 and failed > (len(todo) - failed) * 0.10 else "ok"
+        if gap := self._gap_note(conn, settled):
+            status, msg = "warn", f"{msg} · {gap}"
         db.set_source_state(conn, self.name, status, count=ok, message=msg)
         conn.commit()
         log.info("cvelist: %s, %d olay", msg, events)

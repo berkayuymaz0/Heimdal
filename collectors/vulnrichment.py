@@ -72,6 +72,7 @@ class VulnrichmentCollector(Collector):
     name = "vulnrichment"
     label = "CISA Vulnrichment (SSVC arşivi)"
     interval_minutes = 7 * 24 * 60
+    evidence_sources = ()         # yazdığı SSVC kararları CVE Program satırında sayılır
     commit_every = 2000
 
     def run(self, conn):

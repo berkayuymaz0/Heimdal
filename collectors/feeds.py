@@ -750,21 +750,24 @@ class CertFrCollector(FeedCollector):
     feeds = ("https://www.cert.cyber.gouv.fr/avis/feed/", "https://www.cert.cyber.gouv.fr/alerte/feed/")
 
     def collect(self):
-        # İki besleme: biri değişmemişse (NotModified) diğeri yine işlenir
-        done, mentions = [], {}
+        # İki besleme: biri değişmemişse (NotModified) diğeri yine işlenir; ikisi de değişmediyse tur "değişiklik yok"tur
+        done, mentions, unchanged = [], {}, 0
         self._context = []
         for self.feed_url in self.feeds:
             self._done, self._mentions = [], {}
             try:
                 yield from super().collect()
             except NotModified:
-                pass
+                unchanged += 1
             done += self._done
             mentions.update(self._mentions)
         self._done, self._mentions = done, mentions
         # Onarımın kanıtını değiştirdiği bildirimler (core/db.py _repair_certfr_headers): beslemeden düşmüş olabilirler
-        for (key,) in self._conn.execute("SELECT item_key FROM feed_items WHERE source = ? AND item_key LIKE 'recheck:%'"
-                                         " LIMIT ?", (self.name, self.max_silent)).fetchall():
+        recheck = self._conn.execute("SELECT item_key FROM feed_items WHERE source = ? AND item_key LIKE 'recheck:%'"
+                                     " LIMIT ?", (self.name, self.max_silent)).fetchall()
+        if unchanged == len(self.feeds) and not recheck:
+            raise NotModified(self.feed_url)
+        for (key,) in recheck:
             url = key.removeprefix("recheck:")
             yield from self._read({"guid": url, "link": url}, key, seen=True, silent=True)
 

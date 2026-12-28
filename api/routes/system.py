@@ -44,10 +44,12 @@ def sources(request: Request):
     # "count" son turdaki kayıt sayısıdır (RSS/CIRCL için yalnızca yeni olanlar); toplam kanıt ayrıca verilir
     totals = {r[0]: r[1] for r in conn.execute("SELECT source, COUNT(*) FROM evidence GROUP BY source")}
     conn.close()
-    return [{"source": c.name, "label": c.label, "interval_minutes": c.interval_minutes,
-             "confidence": c.confidence, "evidence_total": totals.get(c.name, 0),
+    return [{"source": c.name, "label": c.label, "interval_minutes": c.interval_minutes, "confidence": c.confidence,
+             # Başka adla yazılan kanıtlar (CISA SSVC, CNA beyanı, Shadowserver) onları okuyan kaynakta sayılır; kanıt
+             # yazmayan kaynakta sayı yoktur (null)
+             "evidence_total": sum(totals.get(s, 0) for s in c.evidence_sources) if c.evidence_sources else None,
              "stale_hours": (lambda h: round(h, 1) if h else None)(stale_hours(state.get(c.name), c.interval_minutes)),
-             **{k: v for k, v in state.get(c.name, {}).items() if k != "source"}}
+             **{k: v for k, v in state.get(c.name, {}).items() if k not in ("source", "warning")}}
             for c in ALL]
 
 

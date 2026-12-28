@@ -12,6 +12,7 @@ from .feeds import _rss_date, rss_items
 class ZdiCollector(Collector):
     name = "zdi"
     label = "Zero Day Initiative"
+    evidence_sources = ()
     interval_minutes = 60
     snapshot = False
     feed_url = "https://www.zerodayinitiative.com/rss/published/"

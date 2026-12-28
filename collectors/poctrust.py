@@ -91,6 +91,7 @@ def _iso(dt: datetime) -> str:
 class PocTrustCollector(Collector):
     name = "poc_trust"
     label = "PoC güven analizi"
+    evidence_sources = ()
     snapshot = False
     waiting = 0        # son queue() çağrısında analiz bekleyen depo sayısı
 

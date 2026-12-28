@@ -123,6 +123,7 @@ class NvdCollector(Collector):
     name = "nvd"
     label = "NVD (CVSS tamamlama)"
     interval_minutes = 120
+    evidence_sources = ()
     snapshot = False
     pages_per_run = 20            # anahtarsız tur ~2,5 dk (tarama döngüsünü uzun kilitlemesin); anahtarla 3 katı
 

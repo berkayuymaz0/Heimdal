@@ -279,8 +279,9 @@ def test_cvelist_kill_after_any_commit_loses_no_delta(dbx, monkeypatch, commits)
     cves = [f"CVE-2026-{10000 + i}" for i in range(1200)]          # 3 parça + imleç
     broken = set(cves[::100])
     db.set_source_state(dbx, "cvelist", "ok"); dbx.commit()
-    entries = [{"fetchTime": "2999-01-01T00:00:00.000Z", "new": [{"cveId": c} for c in cves]}]
-    monkeypatch.setattr(cvelist, "http_get", lambda url, **kw: type("R", (), {"json": lambda self: entries})())
+    entries = [{"fetchTime": "2999-01-01T00:00:00.000Z", "new": [{"cveId": c} for c in cves]},
+               {"fetchTime": "2026-01-01T00:00:00.000Z"}]
+    monkeypatch.setattr(cvelist.http, "get_conditional", lambda *a, **kw: type("R", (), {"json": lambda self: entries})())
     monkeypatch.setattr(cvelist, "_fetch", lambda c: (c, None, "429") if c in broken else _ok(c))
     with pytest.raises(KeyboardInterrupt):
         cvelist.CveListCollector().run(_KillAfterCommit(dbx, commits))

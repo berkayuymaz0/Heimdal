@@ -25,6 +25,7 @@ class YcombinatorCollector(Collector):
     name = "ycombinator"
     label = "Hacker News (Y Combinator) tartışmaları"
     interval_minutes = 30
+    evidence_sources = ()
     snapshot = False
 
     def _since(self, conn) -> datetime:

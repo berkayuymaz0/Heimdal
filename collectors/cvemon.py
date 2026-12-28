@@ -41,6 +41,7 @@ class CvemonCollector(Collector):
     name = "cvemon"
     label = "Intruder cvemon (sosyal medya gündemi, X dahil)"
     interval_minutes = 60     # akış saatlik güncellenir
+    evidence_sources = ()
     snapshot = False
 
     def collect(self):

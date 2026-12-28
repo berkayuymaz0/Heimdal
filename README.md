@@ -96,6 +96,13 @@ Arayüzden girilen değer aynı adlı ortam değişkeninin önüne geçer.
 - Tam liste kaynaklarında bir turda kayıtların %20'sinden (en az 50) fazlası kaybolursa silme atlanır ve kaynak
   "uyarı" durumuna geçer; yarım gelen bir dosya seviyeleri düşürüp sahte bildirim üretemez. EUVD, VulnCheck ve
   CIRCL KEV sayfalaması eksik kalırsa tur hata sayılır.
+- Değişmeyen kaynak (304) son işlenen içeriğin durumunu korur: "uyarı", içerik düzelene kadar sürer; araya giren ağ hatasından
+  sonra o durum geri gelir. ETag yalnızca içerik işlenip kaydedilince saklandığından işlenememiş içerik "çalışıyor" görünmez.
+  Dosyanın değil zamanın yarattığı uyarı (3 günden eski EPSS skor tarihi) her turda bugüne göre yeniden hesaplanır. EPSS dosyası
+  değişmediyse, yalnızca skoru eksik yeni bir CVE izlemeye girdiyse yeniden indirilir.
+- Kaynak tablosundaki kanıt sayısı, kaynağın başka adla yazdıklarını da içerir: CVE Program'da CISA SSVC ve CNA beyanları, CIRCL'de
+  Shadowserver gözlemleri. Kanıt yazmayan kaynaklarda (EPSS, NVD, ZDI, gündem, güven analizi, yama durumu, SSVC arşivi) "–" görünür
+  (`/api/sources`: `evidence_total: null`).
 - **CIRCL KEV katalogları** (`circl_kev`, saatte bir): CISA, ENISA, Shadowserver, CIRCL, Previdian ve SiberKapan kataloglarının
   tam listesi okunur; geri çekilen kayıt silinir, kurumun adı kaydın kendisinden gelir, bir katalog kaydını çekince diğerininki
   kalır, uuid'si yenilenen kayıt aynı kanıt sayılır. KEV katalogları artık `circl`'den ayrı bir kaynaktır: `circl` seçili kayıtlı
@@ -264,6 +271,11 @@ Bu bölümdeki özellikler örnek VulnRadar projesinden uyarlandı. **Hiçbiri s
 - **Okunamayan güncelleme** (`cvelist`): deltaLog'da değiştiği bildirilen bir CVE kaydı okunamazsa (429, zaman aşımı,
   bozuk kayıt) CVE yeniden deneme kuyruğunda tutulur ve sonraki turlarda okunur. Bir turda okunamayan kayıt 20'den ve
   okunanların %10'undan fazlaysa kaynak "uyarı" durumuna geçer.
+- **deltaLog boşluğu** (`cvelist`): deltaLog yaklaşık son 30 günü tutar. Heimdal daha uzun kapalı kaldıysa aradaki değişiklikler
+  görülmemiştir: izlenen E1+ kayıtlar turda en fazla 1.500'er, sessizce (bildirimsiz) yeniden okunur (54 bin kayıtta ~3 saat). Şimdi
+  değişen ve hiç okunmamış CVE'ler önce gelir, yeniden başlatma telafiyi baştan başlatmaz; kaynak telafi bitene kadar "uyarı"da kalır.
+  Ayrıca her turda en uzun süredir okunmamış 100 kayıt (bir günden eski) yenilenir: 74 bin CVE'de tam tur ~2,6 gün, günde en fazla
+  28.800 küçük istek.
 - **CVE kaydı ve NVD**: CVSS puanı, vektörü ve kaynağı (`vulns.cvss_source`: `cna`, `adp`, `nvd`) hep birlikte değişir. Sıra:
   CNA'nın puanı, sonra CVE kaydındaki ADP (CISA) puanı, ikisi de yoksa NVD. Kayıttan geri çekilen puan silinir ve NVD doldurabilir;
   NVD yalnızca kendi verdiği puanı günceller. Kaynağı bilinmeyen eski puanın üzerine NVD yazmaz; CVE kaydı yeniden

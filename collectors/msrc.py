@@ -121,8 +121,11 @@ class MsrcCollector(Collector):
                     }
                 elif any(EXPLOITED_NO.search(t) for t in texts):
                     self._withdrawn.add((cve, doc["ID"]))
-        # Okunan belge yoksa bile yeni işaretler ve okunamayan belge uyarısı kaydedilmeli
-        if not changed and not self._item_errors and not self._warnings and set(self._done) <= seen:
+        # Okunan belge yoksa bile yeni işaretler ve okunamayan belge uyarısı kaydedilmeli. Önceki tur uyarı ya da hata
+        # verdiyse de tur işlenir: bütün belgeler denetlendi, durumu bu tur belirler (304'teki gibi eski uyarı sürdürülmez)
+        state = self._conn.execute("SELECT status FROM source_state WHERE source = ?", (self.name,)).fetchone()
+        if (not changed and not self._item_errors and not self._warnings and set(self._done) <= seen
+                and state and state["status"] == "ok"):
             raise NotModified(UPDATES)
 
     def _claimed(self, cve: str, url: str, v: dict, backlog: bool, read_before: bool) -> str | None:

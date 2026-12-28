@@ -63,7 +63,7 @@ async function loadSources() {
     return `<tr><td><b>${esc(s.label)}</b><div class="sub">${esc(note)}</div></td><td>${kind}</td><td>${esc(conf)}</td>
       <td class="sub">${s.interval_minutes >= 1440 ? s.interval_minutes / 1440 + " gün" : s.interval_minutes >= 60 ? s.interval_minutes / 60 + " saat" : s.interval_minutes + " dk"}</td>
       <td class="st-${esc(s.status || "")}">${esc({ ok: "çalışıyor", warn: "uyarı", error: "hata", disabled: "kapalı" }[s.status] || "bekliyor")}${s.stale_hours ? ` <span class="badge b-warn" title="Son başarılı çalışma ${esc(String(Math.round(s.stale_hours)))} saat önce (periyodunun 3 katından eski)">bayat · ${esc(String(Math.round(s.stale_hours)))} sa</span>` : ""}</td>
-      <td class="num">${fmt(s.evidence_total)}</td></tr>`;
+      <td class="num">${s.evidence_total == null ? "–" : fmt(s.evidence_total)}</td></tr>`;
   }).join("");
 }
 

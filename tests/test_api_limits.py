@@ -183,7 +183,7 @@ def test_rate_key_other_addresses():
 # ---------------- herkese açık yanıtta gizlenen hata günlükte ----------------
 
 @pytest.mark.parametrize("module,cls,target", [
-    ("collectors.epss", "EpssCollector", "collectors.epss.http_get"),
+    ("collectors.epss", "EpssCollector", "collectors.epss.http.get_conditional"),
     ("collectors.nvd", "NvdCollector", "collectors.nvd.http.get"),
     ("collectors.cvelist", "CveListCollector", "collectors.cvelist.CveListCollector._delta_cves"),
 ])

@@ -722,7 +722,7 @@ async function loadSources() {
     <td class="st-${esc(s.status || "")}">${esc({ ok: "çalışıyor", warn: "uyarı", error: "hata", disabled: "kapalı" }[s.status] || "bekliyor")}${s.stale_hours ? ` <span class="badge b-warn" title="Son başarılı çalışma ${esc(String(Math.round(s.stale_hours)))} saat önce (periyodunun 3 katından eski)">bayat · ${esc(String(Math.round(s.stale_hours)))} sa</span>` : ""}</td>
     <td>${esc(day(s.last_run))} <span class="sub">(${esc(ago(s.last_run))})</span></td>
     <td>${s.interval_minutes} dk</td>
-    <td class="num" title="Son turda işlenen kayıt: ${s.count != null ? fmt(s.count) : "–"}">${fmt(s.evidence_total)}</td>
+    <td class="num" title="Son turda işlenen kayıt: ${s.count != null ? fmt(s.count) : "–"}">${s.evidence_total == null ? "–" : fmt(s.evidence_total)}</td>
     <td class="sub">${esc(s.message || "")}</td></tr>`).join("");
 }
 

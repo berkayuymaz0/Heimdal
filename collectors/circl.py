@@ -74,6 +74,7 @@ def prune_seen(conn, now: datetime | None = None) -> int:
 class CirclCollector(Collector):
     name = "circl"
     label = "CIRCL Vulnerability-Lookup"
+    evidence_sources = ("circl", "shadowserver")
     snapshot = False
     max_pages = 200
     seen_bootstrap_days = 30

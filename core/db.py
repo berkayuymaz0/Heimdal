@@ -183,7 +183,8 @@ CREATE TABLE IF NOT EXISTS source_state (
     last_ok TEXT,
     status TEXT,
     count INTEGER,
-    message TEXT
+    message TEXT,
+    warning TEXT                 -- son işlenen içeriğin uyarısı (yoksa NULL); 304 yanıtında ve hatadan sonra hatırlanır
 );
 """
 
@@ -600,6 +601,7 @@ MIGRATIONS = {
     "poc_repos": {"retry_at": "TEXT"},
     "events": {"kind": "TEXT NOT NULL DEFAULT 'level'", "source": "TEXT"},
     "push_subscriptions": {"notify_trending": "INTEGER NOT NULL DEFAULT 0"},
+    "source_state": {"warning": "TEXT"},
 }
 
 
@@ -646,6 +648,8 @@ def _apply_migrations(conn: sqlite3.Connection) -> None:
         conn.execute("DELETE FROM http_cache")
         from core.exploitability import refresh_speed
         refresh_speed(conn)
+    if "source_state.warning" in added:
+        conn.execute("UPDATE source_state SET warning = message WHERE status = 'warn'")
     if "sightings.author" in added:
         from core.trend import author_of
         rows = conn.execute("SELECT uuid, source FROM sightings WHERE type = 'seen'").fetchall()
@@ -858,14 +862,27 @@ def remove_evidence_source(conn, source: str, keep: set[tuple[str, str]],
 
 
 def set_source_state(conn, source: str, status: str, count: int | None = None, message: str | None = None):
+    """'ok' ve 'warn' bir içeriğin işlendiğini söyler: uyarısı saklanır ya da silinir. 'error' ve 'disabled' yeni bir içerik
+    işlememiştir, son işlenenin uyarısına dokunmaz (set_source_unchanged onu geri getirir)."""
     ts = now()
     conn.execute(
-        "INSERT INTO source_state(source, last_run, last_ok, status, count, message) VALUES (?,?,?,?,?,?)"
+        "INSERT INTO source_state(source, last_run, last_ok, status, count, message, warning) VALUES (?,?,?,?,?,?,?)"
         " ON CONFLICT(source) DO UPDATE SET last_run=excluded.last_run, status=excluded.status,"
         " count=COALESCE(excluded.count, source_state.count), message=excluded.message,"
+        " warning=CASE WHEN excluded.status IN ('ok', 'warn') THEN excluded.warning ELSE source_state.warning END,"
         " last_ok=CASE WHEN excluded.status IN ('ok', 'warn') THEN excluded.last_run ELSE source_state.last_ok END",
-        (source, ts, ts if status in ("ok", "warn") else None, status, count, message),
+        (source, ts, ts if status in ("ok", "warn") else None, status, count, message,
+         message if status == "warn" else None),
     )
+
+
+def set_source_unchanged(conn, source: str) -> str:
+    """Kaynak 304 verdi: içerik en son işlenenle aynı, onun uyarısı da geçerlidir. ETag yalnızca içerik işlenip
+    kaydedilince saklandığından araya giren bir hata (ör. ağ) burada kalkar. Yazılan durumu döner."""
+    row = conn.execute("SELECT warning FROM source_state WHERE source = ?", (source,)).fetchone()
+    status, message = ("warn", row["warning"]) if row and row["warning"] else ("ok", "değişiklik yok")
+    set_source_state(conn, source, status, message=message)
+    return status
 
 
 def source_has_run(conn, source: str) -> bool:

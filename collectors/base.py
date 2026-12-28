@@ -156,6 +156,12 @@ class Collector:
     # Tam liste kaynağı bundan az kayıt verirse liste/biçim bozuk sayılır: durum 'warn', snapshot silmesi yapılmaz
     min_records = 0
 
+    @property
+    def evidence_sources(self) -> tuple[str, ...]:
+        """Bu toplayıcının yazdığı kanıtların kaynak adları (kaynak tablosundaki kanıt sayısı). Kanıt yazmayan toplayıcı
+        sınıf düzeyinde boş demet verir: sayı yerine "–" gösterilir."""
+        return (self.name,)
+
     def disabled_reason(self) -> str | None:
         """Kaynak yapılandırılmamışsa (ör. token yok) açıklama döner."""
         return None
@@ -220,9 +226,9 @@ class Collector:
         try:
             records = list(self.collect())
         except NotModified:
-            db.set_source_state(conn, self.name, "ok", message="değişiklik yok")
+            status = db.set_source_unchanged(conn, self.name)
             conn.commit()
-            return {"source": self.name, "status": "ok", "unchanged": True}
+            return {"source": self.name, "status": status, "unchanged": True}
         except Exception as e:  # ağ/parse hatası: durumu kaydet, diğer kaynaklar devam etsin
             return self._failed(conn, e)
 

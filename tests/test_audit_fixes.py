@@ -85,7 +85,7 @@ def test_same_url_upgrade_poc_to_active(conn):
 
 def test_cvelist_delta_cursor_does_not_skip_changes_during_run(conn, monkeypatch):
     log = [{"fetchTime": "2026-12-19T10:00:00.000Z", "new": [{"cveId": "CVE-2026-1001"}], "updated": []}]
-    monkeypatch.setattr(cvelist, "http_get", lambda url, **kw: mock.Mock(json=lambda: log))
+    monkeypatch.setattr(cvelist.http, "get_conditional", lambda *a, **kw: mock.Mock(json=lambda: log))
     monkeypatch.setattr(cvelist, "_fetch", lambda cve: (cve, None, "ağ"))
     db.set_source_state(conn, "cvelist", "ok")
     conn.execute("INSERT INTO feed_items(source, item_key, seen_at) VALUES ('cvelist', 'delta:2026-12-19T09:00:00.000Z', 'x')")
