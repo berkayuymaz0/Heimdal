@@ -383,3 +383,77 @@ def test_vendor_uses_current_level_and_listed(dbx):
     assert f"🟠 · {db.now()[8:10]}.{db.now()[5:7]}" in text              # yükselme günü
     assert "🟠 1 silahlanmış seviyesine yükseldi" in text and "aktif sömürü" not in text
     assert "CVE-2026-2002" not in text and "CVE-2026-2003" not in text and "🔴 E3 0 · 🟠 E2 1" in text
+
+
+# ---------------- Karar inceleyici: düşük güvenin nedeni ----------------
+
+@pytest.fixture
+def detail(dbx, monkeypatch):
+    """CVE'nin detay yanıtı (GET /api/vulns/{cve})."""
+    from fastapi.testclient import TestClient
+    import api.app as appmod
+    monkeypatch.setattr(appmod.limiter, "limit", 0)
+    monkeypatch.setattr(appmod, "cache", appmod.ResponseCache(ttl=0, max_items=1))
+
+    def get():
+        dbx.commit()
+        appmod.cache._d.clear()
+        return TestClient(appmod.app).get(f"/api/vulns/{CVE}").json()
+    return get
+
+
+NEWS, COMMUNITY, SUSPECT, RELAY = ("haber kaynağı", "topluluk bildirimi", "şüpheli/kaldırılmış PoC deposu", "başkasından aktarım")
+
+
+@pytest.mark.parametrize("source, kind, url, text, reason", [
+    ("thehackernews", "active", "https://thn.test/a", "Başlık — “cümle”", NEWS),
+    ("bleepingcomputer", "poc", "https://bc.test/a", None, NEWS),
+    ("securityweek", "active", "https://sw.test/a", None, NEWS),
+    ("therecord", "active", "https://tr.test/a", None, NEWS),
+    ("helpnetsecurity", "poc", "https://hns.test/a", None, NEWS),
+    ("circl", "active", "https://t.me/k/1", "Sömürü bildirimi: t.me", COMMUNITY),
+    ("circl", "active", "https://github.com/bad/cve-poc", "Sömürü bildirimi: github.com", COMMUNITY),
+    ("circl", "poc", "https://t.me/k/2", "Public PoC: t.me", COMMUNITY),
+    ("circl", "poc", "https://github.com/advisories/GHSA-1", "Public PoC: github.com", COMMUNITY),
+    ("circl", "poc", "https://github.com/bad/cve-poc", "Public PoC: github.com", SUSPECT),
+    ("circl", "poc", "https://github.com/bad/cve-poc/tree/main/x", "Public PoC: github.com", SUSPECT),
+    ("poc_github", "poc", "https://github.com/bad/cve-poc", "a/b", SUSPECT),
+    ("trickest", "poc", "https://github.com/gone/x", "a/b", SUSPECT),
+    ("circl_kev", "active", "https://c.test/1", "KEV kataloğu: Previdian (CIRCL)", RELAY),
+    ("circl_kev", "active", "https://c.test/2", "KEV kataloğu: CISA (CIRCL) · şüpheli", RELAY),
+    ("circl", "active", "https://c.test/3", "KEV kataloğu: SiberKapan (CIRCL)", RELAY),
+    ("rapid7", "active", "https://r7.test/a", None, RELAY),
+    ("rapid7", "poc", "https://r7.test/b", None, RELAY),
+])
+def test_low_reason_for_each_source(dbx, detail, source, kind, url, text, reason):
+    dbx.executemany("INSERT INTO poc_repos(url, cve_id, verdict, analyzed_at) VALUES (?, 'CVE-2026-9999', ?, ?)",
+                    [("https://github.com/bad/cve-poc", "supheli", db.now()), ("https://github.com/gone/x", "kaldirilmis", db.now())])
+    db.add_evidence(dbx, CVE, source, kind, url, text, confidence="low")
+    db.add_evidence(dbx, CVE, "exploitdb", "poc", "https://edb.test/1", "EDB")
+    rows = {e["source"]: e for e in detail()["evidence"]}
+    assert rows[source]["low_reason"] == reason
+    assert "low_reason" not in rows["exploitdb"]                 # yalnızca düşük güvenli kanıtta
+
+
+def test_requeued_repo_keeps_its_verdict(dbx, detail):
+    """Yeniden analiz sırasına alınan deponun kararı geçerlidir: satırda hem "şüpheli" hem "analiz yapılmadı" yazmaz."""
+    url = "https://github.com/bad/cve-poc"
+    db.add_evidence(dbx, CVE, "poc_github", "poc", url, "a/b", confidence="low")
+    dbx.execute("INSERT INTO poc_repos(url, cve_id, verdict) VALUES (?, ?, 'supheli')", (url, CVE))
+    e = detail()["evidence"][0]
+    assert (e["low_reason"], e["unanalyzed"]) == (SUSPECT, False)
+
+
+def test_every_low_only_source_has_news_reason_except_rapid7():
+    """Düşük güvenli yeni bir haber kaynağı eklenince nedeni de "haber kaynağı" olmalı."""
+    from api.routes.vulns import NEWS_SOURCES
+    from collectors import ALL
+    assert {c.name for c in ALL if c.confidence == "low"} <= NEWS_SOURCES and "rapid7" not in NEWS_SOURCES
+
+
+def test_detail_trending_matches_list_filter(dbx, detail):
+    where, args, _ = filters.build(filters.parse({"levels": "0", "trending": "1"}))
+    for at, hype, expected in ((None, None, False), (db.now(), None, True), (None, db.now(), True), (LONG_AGO, LONG_AGO, False)):
+        vuln(dbx, CVE, 0, trending_at=at, hype_at=hype)
+        assert detail()["trending"] is expected
+        assert bool(dbx.execute(f"SELECT 1 FROM vulns v WHERE {' AND '.join(where)}", args).fetchone()) is expected

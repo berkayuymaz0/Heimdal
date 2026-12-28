@@ -346,7 +346,7 @@ def test_public_mode_answer_is_what_setup_looks_for(monkeypatch):
     pytest.importorskip("httpx2")
     from fastapi.testclient import TestClient
     import api.app as appmod
-    monkeypatch.setattr(appmod.app.state, "public", True)
+    monkeypatch.setitem(appmod.app.state._state, "public", True)     # setattr geri alınırken değeri siler, sonraki testler düşerdi
     assert '"public":true' in TestClient(appmod.app).get("/api/config").text
     assert "'\"public\":true'" in read("deploy/vds/setup.sh")
 

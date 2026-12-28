@@ -96,6 +96,11 @@ assert.ok(detail({}).includes("<h3>Kanıtlar"));
 for (const [vector, version] of [["CVSS:4.0/AV:N", "v4.0"], ["CVSS:3.1/AV:N", "v3.1"], ["AV:N/AC:L/Au:N/C:P/I:P/A:P", "v2.0"]])
   assert.ok(detail({ cvss_vector: vector }).includes(`<div class="sub">${version}</div>`), version);
 for (const vector of [null, "", "bozuk"]) assert.ok(!/<div class="sub">v\d/.test(detail({ cvss_vector: vector })));
+// Düşük güvenin nedeni yazar; nedeni farklı kanıtlar tek satırda birleşmez
+const lowRow = low_reason => ({ source: "circl", kind: "poc", confidence: "low", detail: "Public PoC: github.com", url: "https://ornek.test/" + low_reason, first_seen: "2026-12-20T10:00:00Z", low_reason });
+const lows = detail({ evidence: ["topluluk bildirimi", "topluluk bildirimi", "şüpheli/kaldırılmış PoC deposu"].map(lowRow) });
+assert.strictEqual(lows.match(/düşük güven: topluluk bildirimi/g).length, 1);
+assert.strictEqual(lows.match(/düşük güven: şüpheli\/kaldırılmış PoC deposu/g).length, 1);
 // Olay kaynakları adıyla yazılır
 const events = detail({ events: ["cvelist", "vulnrichment", "poc_trust", "onarım"].map(source => ({ kind: "level", old_level: 0, new_level: 1, at: "2026-12-20T10:00:00Z", source })) });
 for (const name of ["CVE Program", "CISA Vulnrichment", "PoC güven analizi", "Heimdal düzeltmesi"]) assert.ok(events.includes(`E0 → E1 · ${name}`), name);

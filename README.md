@@ -266,7 +266,13 @@ Her grafiğin altında tablo görünümü vardır.
 
 `http://localhost:8000/nasil.html` (üst bardaki "❓ Nasıl çalışır"): karar akışı, seviye ve güven kuralları, kaynak tablosu (canlı),
 tarama döngüsü, gündem ve PoC güven analizi. **Karar inceleyici** bir CVE için seviyenin hangi kanıtlarla, hangi adımlarla
-belirlendiğini gösterir; detay panelindeki "Bu karar nasıl verildi?" bağlantısı da buraya gelir.
+belirlendiğini gösterir; detay panelindeki "Bu karar nasıl verildi?" bağlantısı da buraya gelir. E3'te kanıt kaydı ile bağımsız kurum
+sayısını ayrı yazar; geri çekilmiş, CVE Program'da kaydı olmayan, çelişkili ve yalnız derleyiciye dayanan CVE'de uyarır. Kayıt
+yüklenemezse nedeni (izlenmiyor, hız sınırı, sunucu ya da ağ hatası) yazar.
+
+Düşük güvenli her kanıtın yanında (inceleyicide, çekmecede ve API'de `low_reason`) nedeni yazar: *haber kaynağı*, *topluluk bildirimi*,
+*şüpheli/kaldırılmış PoC deposu* veya *başkasından aktarım* (Rapid7'nin aktardığı haber; ticari/topluluk KEV katalogları ve doğrulanmamış
+katalog kayıtları). `/api/vulns/{cve}` yanıtındaki `trending`, gündem filtresiyle aynı ölçüttür.
 
 ## Liste ve çekmece
 

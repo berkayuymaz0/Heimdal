@@ -30,6 +30,21 @@ def _pairs(s: str | None) -> dict[str, int]:
     return {k: int(n) for k, n in (p.rsplit(":", 1) for p in (s or "").split(",") if p)}
 
 
+NEWS_SOURCES = filters.LOW_ONLY_SOURCES - {"rapid7"}
+
+
+def _low_reason(e, suspicious: set[str]) -> str:
+    """Düşük güvenli kanıtın seviyeyi neden belirlemediği. suspicious: şüpheli/kaldırılmış depoların adresleri."""
+    if e["source"] in NEWS_SOURCES:
+        return "haber kaynağı"
+    if e["kind"] == "poc" and (e["source"] in ("poc_github", "trickest") or poctrust.repo_root(e["url"]) in suspicious):
+        return "şüpheli/kaldırılmış PoC deposu"      # depo listelerinin kanıtını yalnızca güven analizi düşürür
+    if e["source"] == "circl" and not (e["detail"] or "").startswith("KEV kataloğu:"):
+        return "topluluk bildirimi"
+    # Rapid7'nin aktardığı haber; CIRCL'in aktardığı ticari/topluluk KEV katalogu ya da doğrulanmamış katalog kaydı
+    return "başkasından aktarım"
+
+
 _SEPARATORS = " -_,"
 _WORD_START = re.compile(r"(?:^|(?<=[ \-_,])|(?<![^\W_])(?=[^\W_])).")
 
@@ -170,6 +185,7 @@ def vendor_facets(q: str = "", limit: int = Query(20, ge=1, le=100)):
 
 @router.get("/api/vulns/{cve_id}")
 def vuln_detail(cve_id: str, request: Request):
+    """Kaydın tamamı. Düşük güvenli kanıtlarda low_reason (_low_reason) vardır, yüksek güvenlilerde yoktur."""
     conn = db.connect()
     cve_id = cve_id.upper()
     v = conn.execute("SELECT * FROM vulns WHERE cve_id = ?", (cve_id,)).fetchone()
@@ -204,11 +220,18 @@ def vuln_detail(cve_id: str, request: Request):
     context = conn.execute("SELECT source, kind, value, url, source_date, seen_at FROM context WHERE cve_id = ?"
                            " ORDER BY kind, COALESCE(source_date, substr(seen_at, 1, 10)) DESC", (cve_id,)).fetchall()
     groups = cve_groups(conn, cve_id)
-    conflict = conn.execute(f"SELECT {CONFLICT_SQL} FROM vulns v WHERE v.cve_id = ?", (cve_id,)).fetchone()[0]
-    # Güven analizi henüz yapılmamış PoC depoları: kullanıcı kodu çalıştırmadan önce uyarılsın
+    fresh = iso_since(filters.TRENDING_HOURS)
+    conflict, trending = conn.execute(f"SELECT {CONFLICT_SQL}, {filters.TRENDING_SQL} FROM vulns v WHERE v.cve_id = ?",
+                                      (fresh, fresh, cve_id)).fetchone()
+    suspicious = {r[0] for r in conn.execute(
+        "SELECT url FROM poc_repos WHERE verdict IN (?, ?) AND url IN (SELECT value FROM json_each(?))",
+        (poctrust.SUPHELI, poctrust.KALDIRILMIS,
+         json.dumps([poctrust.repo_root(e["url"]) for e in ev if e["confidence"] != "high" and e["kind"] == "poc"])))}
+    # Güven analizi henüz yapılmamış PoC depoları: kullanıcı kodu çalıştırmadan önce uyarılsın. Yeniden analiz sırasındaki
+    # deponun (analyzed_at boş) önceki kararı geçerlidir
     uniq = list(set(roots.values()))      # iki kanıt aynı deponun iki yazımı olabilir
     analyzed = {r[0] for r in conn.execute(
-        f"SELECT url FROM poc_repos WHERE analyzed_at IS NOT NULL AND url IN ({','.join('?' * len(uniq))})", uniq)}
+        f"SELECT url FROM poc_repos WHERE verdict IS NOT NULL AND url IN ({','.join('?' * len(uniq))})", uniq)}
     conn.close()
     d = dict(v)
     d["level_label"] = LEVEL_LABEL[d["e_level"]]
@@ -216,6 +239,8 @@ def vuln_detail(cve_id: str, request: Request):
     for e in d["evidence"]:
         if e["url"] in roots:
             e["unanalyzed"] = roots[e["url"]] not in analyzed
+        if e["confidence"] != "high":
+            e["low_reason"] = _low_reason(e, suspicious)
     d["affected"] = [dict(a) for a in aff]
     d["events"] = [dict(e) for e in events]
     d["poc_repos"] = [dict(r) | {"reasons": json.loads(r["reasons"] or "[]"),
@@ -224,7 +249,7 @@ def vuln_detail(cve_id: str, request: Request):
                                                            for r in recent_seen], "auto_7d": seen_auto_7d}
     d["context"] = [dict(c) for c in context]
     d["independent_groups"] = groups if d["e_level"] == 3 else []
-    d["conflict"] = bool(conflict)
+    d["conflict"], d["trending"] = bool(conflict), bool(trending)
     d["cwe_type"] = filters.cwe_type(d.get("cwe"))
     d["cwe_type_label"] = filters.CWE_TYPES[d["cwe_type"]][0] if d["cwe_type"] else None
     d["fixed_versions"] = fixed_versions(d["affected"], d["description"])

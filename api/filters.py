@@ -237,6 +237,10 @@ def parse(params: dict) -> Filters:
     return f
 
 
+# CIRCL/HN bahsetmelerinde ani artış veya cvemon (X dahil sosyal medya) gündem listesi; iki argüman: _since(TRENDING_HOURS)
+TRENDING_SQL = "(v.trending_at >= ? OR v.hype_at >= ?)"
+
+
 def _repo_verdict(verdicts: str) -> str:
     """Bu kararlardan birini almış bir PoC deposu olan CVE'ler. Depo birden çok CVE'nin PoC'si olabilir: analiz
     kaydındaki CVE'nin yanında, kanıtı o depoya dayanan bütün CVE'ler sayılır.
@@ -331,8 +335,7 @@ def build(f: Filters, include_levels: bool = True, now: datetime | None = None) 
         where.append("v.ransomware = 1")
         applied.append({"key": "ransomware", "label": "Ransomware"})
     if f.trending:
-        # CIRCL/HN bahsetmelerinde ani artış veya cvemon (X dahil sosyal medya) gündem listesi
-        where.append("(v.trending_at >= ? OR v.hype_at >= ?)")
+        where.append(TRENDING_SQL)
         args += [_since(TRENDING_HOURS, now)] * 2
         applied.append({"key": "trending", "label": "🔥 Gündemde"})
     if f.exposure == "open":

@@ -552,14 +552,14 @@ function renderDetail(dr, v) {
       ${extLink(e.url, esc(e.detail || e.url))}</div>
       <div class="sub">${e.source_date && e.source_date !== e.first_seen.slice(0, 10)
         ? `<span title="Kaynağın iddiayı yayımladığı gün (bildirim tazeliği, exploit hızı ve KEV karşılaştırmasında bu kullanılır)">kaynak tarihi: ${esc(day(e.source_date))}</span> · Heimdal gördü: ${esc(day(e.first_seen))}`
-        : `Heimdal gördü: ${esc(day(e.first_seen))}${e.source_date ? "" : ' <span title="Kaynak tarih vermiyor">(kaynak tarihi yok)</span>'}`}${e.confidence !== "high" ? " · düşük güven" : ""}${e.unanalyzed
+        : `Heimdal gördü: ${esc(day(e.first_seen))}${e.source_date ? "" : ' <span title="Kaynak tarih vermiyor">(kaynak tarihi yok)</span>'}`}${e.confidence !== "high" ? ` · düşük güven${e.low_reason ? `: ${esc(e.low_reason)}` : ""}` : ""}${e.unanalyzed
         ? ` · <span class="unanalyzed" title="Sahte PoC depoları arka kapı veya bilgi çalan zararlı içerebilir">⚠ henüz güven analizi yapılmadı — kodu incelemeden çalıştırmayın</span>` : ""}${e.more?.length
         ? ` · diğer bağlantılar: ${e.more.map((u, i) => extLink(u, i + 2)).join(" ")}` : ""}</div></li>`;
   // Aynı kaynak + aynı açıklama (ör. aynı Apple notu iOS/macOS/tvOS bültenlerinde) tek satırda, diğer linkler numaralı
   const grouped = [];
   const byKey = new Map();
   for (const e of v.evidence) {
-    const k = `${e.source}|${e.confidence}|${e.detail || ""}`;
+    const k = `${e.source}|${e.confidence}|${e.low_reason}|${e.detail || ""}`;
     const g = e.detail && byKey.get(k);
     if (g) {
       g.more.push(e.url);
