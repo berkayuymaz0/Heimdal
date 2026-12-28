@@ -209,6 +209,11 @@ class Collector:
         """Kaynak durum mesajının başı. Evidence yazmayan (bağlam) toplayıcılar kendi özetini verir."""
         return f"+{new} yeni evidence"
 
+    def received(self, records) -> int:
+        """Kaynağın verdiği kayıt sayısı (`min_records` ile karşılaştırılır). Kayıtları yazmadan önce eleyen toplayıcı
+        elemeden önceki sayıyı döner."""
+        return len(records)
+
     def after_sync(self, conn, records) -> set[str]:
         """Evidence dışı alanları (başlık, vendor vb.) yazmak için kanca. Değişen CVE'leri döner."""
         return set()
@@ -272,11 +277,12 @@ class Collector:
                 new += 1
                 touched.add(r["cve"])
         status, note = "ok", ""
-        short = len(records) < self.min_records
+        count = self.received(records)
+        short = count < self.min_records
         if short:
             status = "warn"
-            note = f" · beklenenden az kayıt ({len(records)} < {self.min_records}), biçim değişmiş olabilir: silme atlandı"
-            log.warning("%s: %d kayıt, beklenen en az %d", self.name, len(records), self.min_records)
+            note = f" · beklenenden az kayıt ({count} < {self.min_records}), biçim değişmiş olabilir: silme atlandı"
+            log.warning("%s: %d kayıt, beklenen en az %d", self.name, count, self.min_records)
         if self.snapshot and records and not short:
             gone, existing = db.missing_evidence(conn, self.name, keep)
             if deletion_allowed(len(gone), existing):

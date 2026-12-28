@@ -261,13 +261,6 @@ def test_renamed_entry_field_is_an_error(dbx, col, monkeypatch, rename):
     _unchanged_after(dbx, col, "biçim")
 
 
-def test_field_missing_everywhere_is_an_error(dbx, col, monkeypatch):
-    legacy(dbx, CVE)
-    feed(monkeypatch, *({**entry(cve=f"CVE-2026-{10000 + i}", uuid=f"u{i}"), "timestamps": {"first_seen_at": OLD}}
-                        for i in range(60)))
-    _unchanged_after(dbx, col, "biçim")
-
-
 SIBERKAPAN = "fc16d4f5-594d-5807-9bf1-71af4407c589"
 
 
@@ -300,7 +293,7 @@ SHADOW = "c8fb6bf1-f81f-4cb8-95b1-eadbb3b54ee8"
 
 def many(origin, n=60, tag="a", **kw):
     """Kataloğun n kaydı; CVE'ler kataloğa özgü, tag değişince uuid'ler yenilenir."""
-    base = {CISA: 10000, PREVIDIAN: 20000, SHADOW: 30000, SIBERKAPAN: 40000}[origin]
+    base = {CISA: 10000, PREVIDIAN: 20000, SHADOW: 30000, SIBERKAPAN: 40000, CIRCL: 50000}[origin]
     return [entry(cve=f"CVE-2026-{base + i}", uuid=f"{tag}{base + i}", origin=origin, **kw) for i in range(n)]
 
 
@@ -338,23 +331,85 @@ def test_reissued_uuids_replace_rows_and_do_not_block_withdrawal(dbx, col, monke
     assert {r[0].rsplit("/", 1)[1] for r in got} == {e["uuid"] for e in lists[CISA][1:] + lists[PREVIDIAN]}
 
 
-@pytest.mark.parametrize("origin, name", [(SHADOW, "Shadowserver"), (PREVIDIAN, "Previdian")])
-def test_catalogue_that_leaves_keeps_evidence_and_does_not_block_others(dbx, col, monkeypatch, origin, name):
-    feed(monkeypatch, *many(CISA), *many(origin))
+def test_catalogue_that_leaves_keeps_evidence_and_does_not_block_others(dbx, col, monkeypatch, caplog):
+    feed(monkeypatch, *many(CISA), *many(SHADOW))
     col.run(dbx)
     new = entry(cve=CVE, uuid="n1", at=today())
     feed(monkeypatch, *many(CISA)[1:], new)
     for _ in range(2):
+        caplog.clear()
         assert col.run(dbx)["status"] == "warn"
-        assert f"60 kayıt {name} kataloğundan" in message(dbx)
-        assert catalogues(dbx) == {"CISA": 60, name: 60}
+        assert "60 kayıt Shadowserver kataloğundan" in message(dbx) and "KEV_CATALOGS" in message(dbx)
+        assert "Shadowserver kataloğunun 60/60 kaydı" in caplog.text
+        assert catalogues(dbx) == {"CISA": 60, "Shadowserver": 60}
     assert level(dbx, "CVE-2026-10000") == 0 and level(dbx) == 3
     assert sorted(events(dbx)) == [(CVE, "level", 3, 0), ("CVE-2026-10000", "drop", 0, 1)]
     # Katalog yeni uuid'lerle ve bir kaydı eksik geri gelir: uyarı kalkar, olağan silme işler
-    feed(monkeypatch, *many(CISA)[1:], new, *many(origin, tag="b")[1:])
+    feed(monkeypatch, *many(CISA)[1:], new, *many(SHADOW, tag="b")[1:])
     assert col.run(dbx)["status"] == "ok"
-    assert catalogues(dbx) == {"CISA": 60, name: 59}
-    assert len(events(dbx)) == (3 if origin == SHADOW else 2)
+    assert catalogues(dbx) == {"CISA": 60, "Shadowserver": 59} and len(events(dbx)) == 3
+
+
+def test_low_confidence_catalogue_may_leave(dbx, col, monkeypatch):
+    """Seviyeyi değiştiremeyen katalog kalıcı bir uyarı bırakmaz."""
+    feed(monkeypatch, *many(CISA), *many(PREVIDIAN))
+    col.run(dbx)
+    feed(monkeypatch, *many(CISA))
+    assert col.run(dbx)["status"] == "ok" and catalogues(dbx) == {"CISA": 60} and events(dbx) == []
+
+
+@pytest.mark.parametrize("listed", [False, True])
+def test_catalogue_removed_from_table_is_cleared(dbx, col, monkeypatch, listed):
+    """Kalıcı kalkan katalogun belgelenen çözümü: satırı tablodan çıkarılır. listed: kayıtlar hâlâ geliyorsa düşük güvenlidir."""
+    feed(monkeypatch, *many(CISA), *many(SHADOW))
+    col.run(dbx)
+    feed(monkeypatch, *many(CISA), *(many(SHADOW) if listed else []))
+    monkeypatch.delitem(circl_kev.KEV_CATALOGS, SHADOW)
+    assert col.run(dbx)["status"] == "ok"
+    assert catalogues(dbx) == {"CISA": 60} | ({"bilinmeyen": 60} if listed else {})
+    assert level(dbx, "CVE-2026-30000") == 0 and level(dbx, "CVE-2026-10000") == 3
+
+
+def test_catalogue_losing_its_dates_keeps_evidence(dbx, col, monkeypatch):
+    """Bir kurumun bütün tarihleri kaybolursa yalnızca o katalog korunur, diğeri işlenmeye devam eder."""
+    feed(monkeypatch, *many(CISA), *many(SHADOW, 12))
+    col.run(dbx)
+    feed(monkeypatch, *({**e, "timestamps": {"first_seen_at": OLD}} for e in many(CISA)), *many(SHADOW, 12)[1:])
+    assert col.run(dbx)["status"] == "warn" and "60 kayıt CISA" in message(dbx)
+    assert level(dbx, "CVE-2026-10000") == 3 and level(dbx, "CVE-2026-30000") == 0
+
+
+def test_undated_catalogue_does_not_fail_the_round(dbx, col, monkeypatch):
+    """Tarihsiz kayıtlar (SiberKapan) listenin beşte birini geçse de biçim değişmiş sayılmaz."""
+    undated = [{**e, "timestamps": {}} for e in many(SIBERKAPAN, 100)]
+    feed(monkeypatch, *many(CISA), *undated)
+    assert col.run(dbx)["status"] == "ok" and catalogues(dbx) == {"CISA": 60, "SiberKapan": 100}
+
+
+def test_kept_catalogue_is_not_reported_as_short_list(dbx, col, monkeypatch):
+    feed(monkeypatch, *many(CISA), *many(SHADOW))
+    col.run(dbx)
+    monkeypatch.setattr(CirclKevCollector, "min_records", 100)
+    feed(monkeypatch, *many(CISA, reason="suspected"), *many(SHADOW))      # 120 kayıt geldi, 60'ı korunduğundan yazılmaz
+    assert col.run(dbx)["status"] == "warn"
+    assert "60 kayıt CISA" in message(dbx) and "beklenenden az" not in message(dbx)
+
+
+def test_rotated_uuids_colliding_with_kept_row(dbx, col, monkeypatch):
+    """Korunan satırın adresini alacak kayıt yerinde kalır; onun adresini alacak kayıt da ona çarpmaz."""
+    ids = {CISA: "u1", SHADOW: "u2", CIRCL: "u3"}
+    feed(monkeypatch, *many(CISA), *(entry(cve=CVE, uuid=u, origin=o) for o, u in ids.items()))
+    col.run(dbx)
+    feed(monkeypatch, *many(CISA, reason="suspected"), entry(cve=CVE, uuid="u9", reason="suspected"),
+         entry(cve=CVE, uuid="u1", origin=SHADOW), entry(cve=CVE, uuid="u2", origin=CIRCL))
+    assert col.run(dbx)["status"] == "warn", message(dbx)
+    assert level(dbx) == 3 and events(dbx) == [] and catalogues(dbx) == {"CISA": 61, "Shadowserver": 1, "CIRCL": 1}
+    feed(monkeypatch, *many(CISA), entry(cve=CVE, uuid="u9"), entry(cve=CVE, uuid="u1", origin=SHADOW),
+         entry(cve=CVE, uuid="u2", origin=CIRCL))
+    assert col.run(dbx)["status"] == "ok"
+    got = dbx.execute("SELECT detail, url FROM evidence WHERE cve_id = ?", (CVE,)).fetchall()
+    assert {r[0].split(": ")[1].split(" (")[0]: r[1].rsplit("/", 1)[1] for r in got} == {
+        "CISA": "u9", "Shadowserver": "u1", "CIRCL": "u2"}
 
 
 def test_explicit_withdrawal_ignores_the_limit(dbx, col, monkeypatch):
@@ -397,10 +452,10 @@ def test_mass_downgrade_keeps_catalogue(dbx, col, monkeypatch, change):
 
 @pytest.mark.parametrize("lost, status, left", [(10, "ok", 11), (11, "warn", 21)])
 def test_small_catalogue_limit(dbx, col, monkeypatch, lost, status, left):
-    feed(monkeypatch, *many(SIBERKAPAN, 21))
+    feed(monkeypatch, *many(CIRCL, 21))
     col.run(dbx)
-    feed(monkeypatch, *many(SIBERKAPAN, 21)[lost:])
-    assert col.run(dbx)["status"] == status and catalogues(dbx) == {"SiberKapan": left}
+    feed(monkeypatch, *many(CIRCL, 21)[lost:])
+    assert col.run(dbx)["status"] == status and catalogues(dbx) == {"CIRCL": left}
 
 
 def test_strongest_entry_is_kept_when_catalogue_lists_cve_twice(dbx, col, monkeypatch):

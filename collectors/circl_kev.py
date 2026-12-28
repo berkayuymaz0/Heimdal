@@ -11,14 +11,15 @@ from datetime import date, datetime, timedelta, timezone
 
 from core import db, http
 from core.exploitability import recompute
-from .base import CVE_RE, Collector, deletion_allowed, norm_cve
+from .base import CVE_RE, Collector, deletion_allowed, log, norm_cve
 
 API = "https://vulnerability.circl.lu/api/kev/"
 PER_PAGE = 1000
 MAX_PAGES = 200
 READ_ATTEMPTS = 3
 # Kurumsal kataloglar yüksek güvenli; ticari/topluluk katalogları (doğrulanamayan) düşük güvenli: gösterilir ama
-# seviyeyi yükseltmez.
+# seviyeyi yükseltmez. Kayıp sınırı yalnızca yüksek güvenli olanlardadır: yayından kalıcı kalkan bir katalogun kanıtını
+# silmek için satırını buradan çıkarmak yeter (kimliği değiştiyse yeni origin_uuid'sini yazın).
 KEV_CATALOGS = {
     "1a89b78e-f703-45f3-bb86-59eb712668bd": ("CIRCL", "high"),
     "405284c2-e461-4670-8979-7fd2c9755a60": ("CISA", "high"),
@@ -30,8 +31,8 @@ KEV_CATALOGS = {
 SUSPECTED = " · şüpheli"
 # Bu kaynaktan önce KEV katalogları CIRCL sighting'lerinden okunuyordu: o kanıtlar ilk eksiksiz turda silinir
 OLD_EVIDENCE = "source = 'circl' AND kind = 'active' AND detail LIKE 'KEV kataloğu:%'"
-# Bir katalog bir turda kayıtlarının bundan fazlasını kaybederse kanıtı korunur. Alt sınır küçük katalogların (SiberKapan ~20,
-# CIRCL ~30 kayıt) birkaç kaydını silmesine izin verir ama tümünün birden kaybolmasını engeller
+# Yüksek güvenli bir katalog bir turda kayıtlarının bundan fazlasını kaybederse kanıtı korunur. Alt sınır küçük katalogun
+# (CIRCL ~30 kayıt) birkaç kaydını silmesine izin verir ama tümünün birden kaybolmasını engeller
 CATALOG_MAX_LOSS_ABS = 10
 CATALOG_MAX_LOSS_RATIO = 0.20
 _CATALOG = re.compile(r"KEV kataloğu: (.+?) \(CIRCL\)")
@@ -157,10 +158,9 @@ class CirclKevCollector(Collector):
                 if attempt == READ_ATTEMPTS:
                     raise RuntimeError(f"CIRCL KEV eksik alındı: {e}") from e
         unreadable = sum(not is_readable(e) for e in entries)
-        # Tek tük kayıtta tarih olmaması olağandır; alan listenin genelinden kaybolduysa biçim değişmiştir
-        incomplete = sum(not is_readable(e) or not (is_withdrawn(e) or asserted_date(e)) for e in entries)
-        if not deletion_allowed(incomplete, len(entries)):
-            raise RuntimeError(f"CIRCL KEV kayıtlarının biçimi değişmiş: {incomplete}/{len(entries)} kayıt eksik")
+        # Tarihsiz kayıt burada sayılmaz (düşük güvenlidir): bir katalog tarihlerini yitirirse kanıtını katalog sınırı korur
+        if not deletion_allowed(unreadable, len(entries)):
+            raise RuntimeError(f"CIRCL KEV kayıtlarının biçimi değişmiş: {unreadable}/{len(entries)} kayıt okunamadı")
         if unreadable:
             self._warnings["KEV kaydı eksik ya da beklenmeyen biçimde"] += unreadable
         # Açıkça geri çekilen kayıtlar: hem adresleri hem (CVE, katalog) kimlikleriyle
@@ -171,6 +171,7 @@ class CirclKevCollector(Collector):
         return [r for r in map(parse_entry, entries) if r]
 
     def _store(self, conn, records, first_run) -> dict:
+        self._count = len(records)
         old = conn.execute(f"SELECT MAX(substr(first_seen, 1, 10)) FROM evidence WHERE {OLD_EVIDENCE}").fetchone()[0]
         if old:
             # Sürüm geçişi: eski kaynağın okuduğu günlerden kalan kayıtlar yeni gelişme değildir, sessizce yazılır.
@@ -182,6 +183,9 @@ class CirclKevCollector(Collector):
                 r["silent"] = (r["source_date"] or "") < since
         records = self._sync(conn, records)
         return super()._store(conn, records, first_run)
+
+    def received(self, records) -> int:
+        return self._count       # _sync kanıtı korunan kayıtları listeden çıkarır; liste bu yüzden kısa sayılmaz
 
     def _check_loss(self, conn, records) -> None:
         """Sürüm geçişinde eski ve yeni kayıtlar katalog katalog karşılaştırılamaz (eskilerde kurum adı yanlış olabilir):
@@ -196,9 +200,10 @@ class CirclKevCollector(Collector):
     def _sync(self, conn, records) -> list[dict]:
         """Kayıtlı kanıtları listeyle (CVE, katalog) üzerinden eşler; yazılacak kayıtları döner.
 
-        Uuid'si yenilenen kaydın adresi güncellenir, listeden çıkanın kanıtı silinir. Bir katalog bir turda sınırdan fazla
-        kayıt kaybederse (silinen ya da güveni düşen) ya da liste kısa geldiyse o katalogdakiler olduğu gibi kalır;
-        diğerleri etkilenmez. Açıkça geri çekilen kaydın kanıtı her durumda silinir."""
+        Uuid'si yenilenen kaydın adresi güncellenir, listeden çıkanın kanıtı silinir. Yüksek güvenli bir katalog bir turda
+        sınırdan fazla kayıt kaybederse (silinen ya da güveni düşen) ya da liste kısa geldiyse o katalogdakiler olduğu gibi
+        kalır; diğerleri etkilenmez. Düşük güvenli ya da tablodan çıkarılmış katalog seviyeyi değiştiremez: sınırı yoktur.
+        Açıkça geri çekilen kaydın kanıtı her durumda silinir."""
         best: dict[tuple, dict] = {}
         for r in sorted(records, key=_strength):
             best.setdefault(_key(r["cve"], r["detail"]), r)
@@ -228,19 +233,27 @@ class CirclKevCollector(Collector):
                 lost.setdefault(key[1], []).append(x)
             elif r is None:
                 delete.append(x)
-        kept, short = [], len(records) < self.min_records
+        kept, short = [], self._count < self.min_records
+        limited = {name for name, confidence in KEV_CATALOGS.values() if confidence == "high"}
         for catalog, xs in lost.items():
-            if short or len(xs) > max(CATALOG_MAX_LOSS_ABS, total[catalog] * CATALOG_MAX_LOSS_RATIO):
+            if short or (catalog in limited
+                         and len(xs) > max(CATALOG_MAX_LOSS_ABS, total[catalog] * CATALOG_MAX_LOSS_RATIO)):
                 kept += xs
                 if not short:                  # kısa listenin uyarısını temel sınıf yazar
-                    self._warnings[f"kayıt {catalog} kataloğundan kayboldu, silinmedi"] = len(xs)
+                    self._warnings[f"kayıt {catalog} kataloğundan kayboldu, silinmedi (katalog kalıcı kalktıysa"
+                                   " KEV_CATALOGS tablosundan çıkarın)"] = len(xs)
+                    log.warning("%s: %s kataloğunun %d/%d kaydı kayboldu, silme atlandı", self.name, catalog, len(xs),
+                                total[catalog])
             else:
                 delete += [x for x in xs if x["rowid"] not in match]
 
         fixed = {x["rowid"] for x in kept}
         occupied = {(x["cve_id"], x["url"]) for x in kept}
-        skip = {id(match[i]) for i in fixed & match.keys()} | {
-            id(r) for r in best.values() if (r["cve"], r["url"]) in occupied}
+        skip = {id(match[i]) for i in fixed & match.keys()}
+        # Adresi dolu olan kayıt atlanır; onun satırı da yerinde kalır, yani o satırın adresi de doludur
+        while blocked := {id(r) for r in best.values() if id(r) not in skip and (r["cve"], r["url"]) in occupied}:
+            skip |= blocked
+            occupied |= {(x["cve_id"], x["url"]) for x in rows if id(match.get(x["rowid"])) in blocked}
         conn.executemany("DELETE FROM evidence WHERE rowid = ?", [(x["rowid"],) for x in delete])
         moves = [(r["url"], x["rowid"]) for x in rows if (r := match.get(x["rowid"])) and id(r) not in skip
                  and r["url"] != x["url"]]
@@ -271,7 +284,7 @@ class CirclKevCollector(Collector):
         """Kanıtı silinen CVE'leri döner; ilk eksiksiz turda eski `circl` KEV kanıtlarını da siler. Yeni kanıtlar önce
         yazılır ve hepsi aynı işlemdedir: seviye arada düşmez. Liste kısa geldiyse eskiler durur ve sayılmaya devam eder."""
         old = {r[0] for r in conn.execute(f"SELECT cve_id FROM evidence WHERE {OLD_EVIDENCE}")}
-        if not old or len(records) < self.min_records:
+        if not old or self._count < self.min_records:
             return self._removed
         added = {r["cve"] for r in records if r["silent"] and self._add(conn, r, False)}
         # Aynı CVE'ye gelen gerçekten yeni kaydın bildirimi susturulmaz; onun seviyesini çağıran hesaplar
