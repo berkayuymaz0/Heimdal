@@ -5,7 +5,7 @@ import re
 from core import db, http
 from core.exploitability import recompute, refresh_speed
 from core.http import NotModified
-from core.textclass import _SENT, classify, classify_per_cve
+from core.textclass import _SENT, NEGATION, classify, classify_per_cve
 
 log = logging.getLogger("heimdal")
 # Yıl 1999-2099: Telegram/sosyal metinlerdeki "CVE-1234-12345", "CVE-4045-2021" gibi uydurmalar baştan elensin.
@@ -30,68 +30,103 @@ def norm_cve(s: str) -> str:
 
 
 # --- Yalnızca yabancı (metnin konusu olmayan) CVE anan cümle ---
-# Cümle bizim açığımızdan da söz ediyorsa ("this vulnerability", "a bypass") kalır; yalnızca CVE-B'ye bitişik ", which was
-# exploited" çıkarılır. Söz etmiyorsa ve beyan CVE-B'ninse cümlenin tamamı boşaltılır. Şüphede cümle kalır.
+# Cümle yan cümlelerine bölünür, her biri ayrı değerlendirilir. Varsayılan: kalır. Yalnızca beyanın öznesi ya da nesnesi
+# açıkça CVE-B olan yan cümle ("CVE-B was exploited", "exploitation of CVE-B") ve onun devamı ("and it is still being
+# exploited") çıkarılır. Kalıplarda CVE listesi ("CVE-B, CVE-C and CVE-D") tek bir \x01 işaretidir.
 _ID_LIST = re.compile(r"CVE-\d{4}-\d{4,}(?:(?:, ?(?:and |or |et |ou )?| (?:and|or|nor|et|ou|&) )CVE-\d{4}-\d{4,})*", re.I)
-_B = r"\x01(?: ?\([^()]{0,200}\))?"                          # CVE listesi tek işarete indirgenmiş olarak ("CVE-B (CVSS 9.8)")
-_FLAW = r"(?:vulnerabilit(?:y|ies)|flaws?|issues?|bugs?|vulnérabilités?|failles?)\b"
-_BE = r"(?:is|are|was|were|has|have|had|being|est|sont|a|ont)(?:n['’]t)?"
-_EXPLOITED = r"(?:exploited|exploitée?s?|under (?:\w+ ){0,2}(?:attack|exploitation)|used in (?:\w+ ){0,3}attacks)\b"
-_GAP = r"(?:(?!(?:and|but|et|mais|which|that|it|they)\b)[\w'’-]+ ){0,8}?"
-# "the vulnerability tracked as CVE-B", "an earlier flaw, CVE-B,": yabancı CVE'nin kendi adı, bizim açığımız değil
-_INTRO = (rf"(?:an?|the|la|les) (?:[\w-]+ ){{0,4}}?(?:{_FLAW}|bypass)"
-          r"(?:,? (?:that (?:is|are|was|were) )?(?:described|tracked|identified|known|listed|disclosed) (?:in|as|by|under))?")
-_INTRODUCES = re.compile(rf"\b{_INTRO} \(?(?=\x01)"
-                         rf"|\b(?:an?|the|another) (?:[\w-]+ )?(?:earlier|previous|older|related|similar|separate|different|other)"
-                         rf" (?:[\w-]+ )?{_FLAW}, (?=\x01,)", re.I)
-_OURS = re.compile(
-    rf"\b(?:this|these|the|our|both|cette|ces|la|les) (?:[\w-]+ ){{0,3}}?{_FLAW}|\bthis one\b"
-    r"|\b(?:an?|the|new) (?:(?!auth|security|feature)[\w-]+ ){0,2}(?:bypass|variant|regression)\b|\b(?:fix|patch) bypass"
-    r"|\b(?:incomplete|insufficient|partial)(?:ly)?\b|\bnot (?:\w+ )?(?:completely|fully|properly) \w+ed\b", re.I)
-_RELATIVE = re.compile(rf"(?<=\x01)(?:, (?:which|qui) {_BE} {_GAP}{_EXPLOITED}(?:(?! (?:and|but) )[^,;]){{0,200}}"
-                       r"| ?\([^()]{0,100}exploited[^()]{0,100}\))", re.I)
-_PARTS = re.compile(r"(?<=;)|(?<=,)(?= (?:but|however|although|though|while|whereas)\b)", re.I)
+_FLAW = r"(?:vulnerabilit(?:y|ies)|flaws?|issues?|bugs?|zero[- ]days?|vulnérabilités?|failles?)\b"
+_VERB = r"(?:(?:is|are|was|were|has|have|had)(?:n['’]t)?|being|est|sont|ont|a(?= (?:été|pas)\b)|remains?|continues?)\b"
+_CONJ = r"(?:but|however|although|though|even though|while|whereas|yet|mais|alors que|tandis que)\b"
+_JOINED = (r"(?:and|or|et|ou|plus|with|along|alongside|together|as well|like|including|chained|combined|coupled|followed|then"
+           r"|in (?:combination|conjunction|addition))\b")
 _CLAIM = r"(?:exploit(?:s|ation)?|attacks?|malicious use|abuse|pocs?|proofs?[- ]of[- ]concepts?|preuves? de concept)"
-_SAID = (r"(?:in|the|wild|has|have|been|was|is|are|not|yet|being|also|observed|reported|seen|detected|confirmed|available|public"
-         r"|publicly|published|released|code|activity|attempts?|exploits?|exploitation)")
-_BEFORE = re.compile(rf"\b(?:{_CLAIM}|exploit(?:ed|ing))\b|^\W*(?:after|following|unlike|like|as with|similar to|besides|beyond"
-                     r"|in addition to|together with|in contrast to)\b", re.I)
-_THEIRS = re.compile(                                          # beyan CVE-B'nin nesnesi ya da öznesi
-    rf"\b{_CLAIM} (?:{_SAID} ){{0,8}}?(?:of|for|against|targeting|exploiting|de) (?:both )?(?:{_INTRO} |[\w-]+ {_FLAW} )?\(?{_B}"
-    rf"|(?<!that )(?<!who )(?<!previously )\bexploit(?:s|ed|ing)? (?:{_INTRO} )?\(?{_B}"
-    rf"|{_B}\)?,? being {_GAP}{_EXPLOITED}|{_B} (?:has|have) (?:an? )?(?:[\w-]+ ){{0,3}}?{_CLAIM}\b"
-    rf"|^\W*(?:for )?{_B} ?[:|,–-] ?(?:[^,;]{{0,60}}\| ?)?(?:active(?:ly)? )?exploit"
-    rf"|(?<!\bof )(?<!\bfor )(?<!\bto )(?<!\bwith )(?<!\blike )(?<!\bafter )(?<!\bbefore )(?<!\bsince )(?<!\bas )"
-    r"(?<!ing )(?<![a-z] and )(?<![a-z] or )(?<![a-z] nor )(?<![a-z] et )"
-    rf"{_B}(?:[),]|,[^,;]{{1,100}},| (?:which|that|qui))? {_BE} (?:{_GAP}|an? (?:[\w-]+ ){{1,4}}(?:that|which) {_BE} {_GAP}"
-    rf"|(?:(?!(?:that|which|it|they)\b)[\w'’-]+ ){{0,14}}?[\w'’-]+[,;]? (?:(?:and|but) )?(?:it )?{_BE} {_GAP}){_EXPLOITED}"
-    rf"|\b(?:tracked|identified|known|listed) as {_B},? {_BE} {_GAP}{_EXPLOITED}", re.I)
+_EXPLOITED = r"(?:exploited|exploitée?s?|under (?:\w+ ){0,2}(?:attack|exploitation)|used in (?:\w+ ){0,3}(?:attacks|campaigns))\b"
+_GAP = r"(?:(?!(?:after|before|when|because|since(?! been)|until|where|who|whose|than|if|it|they|which|that)\b)\S+ ){0,20}?"
+_B = r"\x01(?: ?\([^()]{0,200}\))?"
+# CVE-B'nin adı, onu tanıtan sözlerle: "the vulnerability tracked as CVE-B (CVSS 9.8)", "an earlier flaw, CVE-B"
+_NAME = (rf"(?:(?:both|only|just|neither) )?(?:(?:an?|the|another|la|les) (?:[\w-]+ ){{0,4}}?(?:{_FLAW}|bypass)"
+         r"(?:,? (?:that (?:is|are|was|were) )?(?:described|tracked|identified|known|listed|disclosed) (?:in|as|by|under))? "
+         rf"|(?:an?|the|another) (?:[\w-]+ )?(?:earlier|previous|older|related|similar|separate|different|other) (?:[\w-]+ )?{_FLAW}, "
+         rf"|[\w-]+ {_FLAW} )?\(?{_B}(?:,? (?:and|or|nor) {_B})*\)?")
+_RELATIVE = re.compile(rf"(?<=\x01)(?:, (?:which|qui) {_VERB} (?:(?!(?:and|but|et|mais|which|that|it|they)\b)[\w'’-]+ ){{0,8}}?{_EXPLOITED}"
+                       r"(?:(?! (?:and|but) )[^,;]){0,200}| ?\([^()]{0,100}exploited[^()]{0,100}\))", re.I)
+_SUBJECT = re.compile(                                         # CVE-B yan cümlenin öznesi: "Cisco is aware that CVE-B was …"
+    rf"\W{{0,9}}(?:{_CONJ},? )?(?:[^;\x01]{{0,150}}?\b(?:that|where|because|que) "
+    rf"|(?:in|on|since|as of|according to|note)\b[^,;\x01]{{0,80}}[,:] )?"
+    rf"{_NAME}…?(?:(?:, (?!{_JOINED})[^,;\x01]{{1,100}})?,)? (?={_VERB})|[^;\x01]{{0,150}}?(?<!\w){_NAME},? (?=being\b)", re.I)
+_PREDICATE = re.compile(rf"{_VERB} (?:(?:{_GAP}|(?:an?|the|one) {_GAP}(?:that|which) {_VERB} {_GAP}){_EXPLOITED}"
+                        rf"|(?:(?:an?|no|public\w*|available|working|known|active) )*{_CLAIM}\b)", re.I)
+_OBJECT = re.compile(                                          # "exploitation of CVE-B"; tablo satırı: "CVE-B: exploited"
+    rf"\b(?:{_CLAIM} (?:(?:in|the|wild|has|have|been|was|is|are|not|yet|being|also|observed|reported|seen|detected|confirmed|available"
+    r"|public|publicly|published|released|code|activity|attempts?|exploits?|exploitation) ){0,8}?(?:of|for|against|targeting|exploiting|de)"
+    rf"|(?<!that )(?<!who )exploit(?:s|ed|ing)?) {_NAME}(?:, (?:an?|the) (?:(?!{_VERB})[^\s,;]+ ?){{1,12}}(?=[,.;]|$))?"
+    rf"(?!,? (?!and {_VERB}){_JOINED})(?=\W*$|[…,.;:)]| (?:{_VERB}|\w+ly\b|(?:and|in|on|by|as|to|at|from|for|began|against"
+    rf"|during|using|via|due|because|since)\b))|^\W{{0,9}}(?:for )?{_NAME} ?[:|,–-] ?(?:[^,;]{{0,60}}\| ?)?(?:active(?:ly)? )?exploit", re.I)
+# Başka bir beyandan sonra ya da kıyasta anılan CVE-B: "not aware of any malicious use, unlike the exploitation of CVE-B"
+_ASIDE = re.compile(rf"\b(?:{_CLAIM}|exploit(?:ed|ing))\b|^\W*(?:after|following|unlike|like|besides|beyond|similar|in addition)\b", re.I)
+_OURS = re.compile(                                            # kendi açığımız, ürünümüz ya da başka bir açık
+    r"\b(?:this|these|cette|ces)\b(?! (?:time|point|month|week|year)\b)|\bproducts?\b|\b(?:others?|remaining|rest)\b"
+    rf"|(?<!\bas )(?<!\bis )(?<!\bwas )\b(?:an?|the|another|la|les) (?:(?!as\b)[\w-]+ ){{0,4}}?{_FLAW}|\b(?:bypass|variant|regression"
+    r"|incomplete|insufficient|partial)|\bnot (?:\w+ )?(?:completely|fully|properly) \w+ed\b|\bexploit(?:ed|ing) (?-i:[A-Z])", re.I)
+# Aynı yan cümlede ikinci bir özne: "it", "CVE-B was exploited, FortiOS has been exploited"
+_ALSO = re.compile(r"(?<!before )(?<!after )\b(?:it|itself|they|them)\b"
+                   rf"|, (?:(?!{_VERB})[^\s,;\x01]+ ){{1,6}}{_VERB} (?:\w+ ){{0,3}}exploited\b", re.I)
+# "and" yalnızca yeni bir özneden önce böler: "and has been …", "and later exploited" aynı öznenin devamıdır
+_CLAUSE = re.compile(rf"(?<=;)|(?=,? {_CONJ})|(?<![\x01),])(?=,? and (?!\x01|(?:{_VERB}|then|now|still|later|also|so|not|never|seen|\w+ly"
+                     r"|\w+ed(?= (?:in|by|to|on|as|for|since|at|with|from)\b|[.,;])|it (?:also )?(?:works|affects|applies|triggers))\b))", re.I)
+_HAS_VERB = re.compile(rf"\b(?:{_VERB}|do|does|did|can|could|may|will|exists?|began|exploited|needs|requires|affects|covers)\b", re.I)
+# CVE-B'nin beyanının devamı: öznesiz ("but has not been exploited since") ya da "it is …", "a PoC is available"
+_NO_SUBJECT = re.compile(rf"\W{{0,9}}(?:(?:and|{_CONJ}),? )?(?:\w+ly )?{_VERB}(?!.*\b(?:aware|evidence|reports?)\b)", re.I)
+_BARE = re.compile(rf"\W{{0,9}}(?:(?:and|{_CONJ}),? )?(?:it|they|there|(?:[\w-]+ ){{0,3}}?(?:{_CLAIM}|exploit code)|(?:attackers|threat actors|hackers)"
+                   r"\b[^,;]{0,60} it)\b(?!.*\b(?:of|on|in|against|targeting) "
+                   r"(?!(?:jan|feb|march|april|may|june|july|aug|sept|oct|nov|dec)[a-z]*\b)(?-i:[A-Z]))", re.I)
 
 
-def _is_theirs(part: str) -> bool:
-    """Beyan yabancı CVE'nin mi? CVE-B'den önce başka bir beyan varsa ("no malicious use, unlike the exploitation of CVE-B")
-    ya da CVE-B yalnızca bir kıyas/sıra bildiriyorsa ("After exploiting CVE-B, …") şüphelidir: hayır."""
-    m = not _OURS.search(_INTRODUCES.sub("", part)) and _THEIRS.search(part)
-    return bool(m) and not _BEFORE.search(part[:m.start()])
+def _split_clauses(sent: str) -> list[str]:
+    """Yan cümleler; yüklemi olmayan parça ("and this vulnerability") komşusundan ayrılmaz."""
+    out = [""]
+    for part in _CLAUSE.split(sent):
+        for p in re.split(r"(?<=,)", part) if re.match(rf"\W{{0,9}}{_CONJ}", part, re.I) else [part]:
+            if _HAS_VERB.search(p) and _HAS_VERB.search(out[-1]):
+                out.append(p)
+            else:
+                out[-1] += p
+    return out
+
+
+def _is_theirs(clause: str) -> bool:
+    """Beyan açıkça ve yalnızca CVE-B'nin mi?"""
+    m = _SUBJECT.match(clause)
+    if not (m and _PREDICATE.match(clause, m.end())):
+        m = _OBJECT.search(clause)
+    rest = m and f"{clause[:m.start()]} … {clause[m.end():]}"
+    return bool(m) and not (_ASIDE.search(clause[:m.start()]) or _OURS.search(rest) or _ALSO.search(rest))
 
 
 def _without_foreign_claim(sent: str) -> str:
-    """Yalnızca yabancı CVE anan cümle; beyan o CVE'ninse "…", cümle bizim açığımızdan da söz ediyorsa kendisi."""
-    sent = sent.replace("\x01", "")
+    """Yalnızca yabancı CVE anan cümle; CVE-B'ye ait yan cümlelerin yerinde "…" kalır."""
     ids = iter(_ID_LIST.findall(sent))
-    short = _RELATIVE.sub(lambda m: m[0] if _OURS.search(m[0]) else "…", _ID_LIST.sub("\x01", sent))
-    if _is_theirs(short):
-        return "…"
-    if _OURS.search(_INTRODUCES.sub("", short)):
-        # ";" ya da ", but" ile ayrılan ve bizim açığımızı anmayan yan cümle kendi başına değerlendirilir
-        short = "".join(re.sub(r"[^\x01]+", "…", p) if _is_theirs(p) else p for p in _PARTS.split(short))
-    return re.sub("\x01", lambda m: next(ids), short)
+    short = _RELATIVE.sub(lambda m: m[0] if _OURS.search(m[0]) else "…", _ID_LIST.sub("\x01", sent.replace("\x01", "")))
+    out, about = [], None                  # önceki yan cümle: "claim" CVE-B'nin beyanı, "name" yalnızca CVE-B'yi anlatıyor
+    for clause in _split_clauses(short):
+        text = re.sub("\x01", lambda m: next(ids), clause)
+        ours = _OURS.search(clause)
+        if _is_theirs(clause):
+            about, text = "claim", "…,"
+        elif about and not ours and (_NO_SUBJECT.match(clause) or (
+                about == "claim" and _BARE.match(clause) and not NEGATION.search(clause))):
+            text = "…,"
+        else:
+            about = "name" if _SUBJECT.match(clause) and not ours else None
+            text = re.sub(rf"^,? (?:and|{_CONJ}),? ", " ", text, flags=re.I) if out and out[-1] == "…," else text
+        out.append(text)
+    return "".join(out)
 
 
 def classify_own(text: str, own: set[str], page_level: int = 3, fn=classify) -> dict[str, tuple[str | None, str | None]]:
     """classify_per_cve, metnin kendi CVE'leri dışındaki açıkları da anabildiği kaynaklar için: yabancı CVE'ye ait beyan
-    ("CVE-B, which was exploited in the wild") kendi CVE'lerimize yazılmaz. CVE anmayan, kendi açığından da söz eden ya da
-    beyanın kime ait olduğu açık olmayan cümle `page_level` sınırıyla hepsi için geçerlidir."""
+    ("CVE-B, which was exploited in the wild") kendi CVE'lerimize yazılmaz. CVE anmayan cümle ve
+    yabancı CVE'ye ait olduğu açık olmayan her yan cümle `page_level` sınırıyla hepsi için geçerlidir."""
     ids = {c.upper() for c in own}
     sents = []
     for sent in _SENT.split(text or ""):

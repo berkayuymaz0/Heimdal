@@ -263,6 +263,24 @@ OURS_ACTIVE = [
     "It has been exploited in the wild after exploitation of {b}.",
     "Cisco became aware of active exploitation in November 2026, similar to attacks against {b}.",
     "Cisco is not aware of exploitation of {b}, but this vulnerability has been exploited in the wild.",
+    "A vulnerability in FortiOS, different from {b}, has been exploited in the wild.",
+    "A critical vulnerability in Cisco ASA, unlike {b}, is being actively exploited in the wild.",
+    "A second flaw, found after {b}, has been exploited in the wild.",
+    "A command injection vulnerability and {b} have been exploited in the wild.",
+    "{b} and another flaw in the same component have been exploited in the wild.",
+    "{b} is a different flaw; it has been exploited in the wild.",
+    "{b} was fixed in October, but it can still be exploited through another endpoint and is being exploited in the wild.",
+    "{b} covers the management interface, while the VPN flaw has been exploited in the wild.",
+    "{b} has been exploited in the wild, and so has this vulnerability.",
+    "{b} was exploited in October, and this vulnerability is now being exploited in the wild.",
+    "{b} was exploited in October; the product is being exploited in the wild again.",
+    "{b} (patched in October) did not address the root cause, which is being exploited in the wild.",
+    "{b} was exploited in October, and version 7.6 is being actively exploited.",
+    "{b} was exploited in October, and unpatched firewalls are being exploited in the wild.",
+    "{b} was exploited in October, yet attackers are now exploiting this vulnerability in the wild.",
+    "{b} was exploited in October, FortiOS has been exploited in the wild since November.",
+    "{b}, which was exploited in the wild, led us to a new flaw that is being exploited in the wild.",
+    "FortiOS, {b} and {c} have been exploited in the wild.",
 ]
 OURS_NONE = [
     "This is similar to {b}, which was exploited in the wild.",
@@ -293,6 +311,13 @@ OURS_NONE = [
     "For {b}, active exploitation has been observed in the wild.",
     "{b}: exploited in the wild",
     "The vulnerability tracked as {b} has been exploited in the wild.",
+    "{b} was exploited in May; it was patched in June, and it is still being exploited in the wild.",
+    "{b} has been exploited in the wild, and a public PoC exploit is available.",
+    "{b} was exploited in October but has not been exploited since.",
+    "Although exploitation of {b} has not been observed, a PoC is public.",
+    "Cisco is not aware of any exploitation of {b} at this time.",
+    "{b} was fixed in June and has since been exploited in the wild.",
+    "The FortiWeb flaw {b} was exploited in the wild before it was fixed.",
 ]
 OURS_DENIED = [
     "Cisco is not aware of any malicious use of the vulnerability; {b} is a separate issue.",
@@ -306,10 +331,20 @@ OURS_DENIED = [
     "Cisco is not aware of any malicious use of {b} or of this vulnerability.",
     "There are no reports of exploitation in the wild; {b} was exploited in October.",
     "Cisco is not aware of any malicious use, unlike the exploitation of {b}.",
+    "A flaw distinct from {b} has not been exploited in the wild.",
+    "{b} was exploited in October, but Cisco is not aware of any malicious use of the product.",
+    "{b} was exploited in October, but no exploitation has been observed here.",
+    "Only {b} has been exploited in the wild; the others have not been exploited.",
+    "Although {b} has been exploited in the wild, Cisco is not aware of any malicious use of this vulnerability.",
+    "{b} is being exploited in the wild, but it has not been exploited.",
+    "{b} was exploited in October, FortiOS has not been exploited.",
 ]
 OURS_POC = [
     "A proof-of-concept exploit for {b} and this vulnerability is publicly available.",
     "A PoC is publicly available, derived from the PoC for {b}.",
+    "The proof of concept for {b} is publicly available and works against the product.",
+    "A PoC for {b} and it is publicly available.",
+    "{b} was exploited in October, and a public PoC exploit exists for this vulnerability.",
 ]
 
 
@@ -334,13 +369,15 @@ def test_foreign_cve_sentence_through_real_paths(monkeypatch, conn, path, text, 
 
 
 @pytest.mark.parametrize("unit", ["CVE-2025-0005, ", "CVE-2025-0005 is known and was seen and ", "active exploitation of ",
-                                  "active exploitation of the thing CVE-2025-0005 patch "])
+                                  "active exploitation of the thing CVE-2025-0005 patch ", "CVE-2025-0005 was exploited, ",
+                                  "CVE-2025-0005 was exploited and it is fixed and ", "CVE-2025-0005 was exploited; ",
+                                  "it was fixed, but CVE-2025-0005 was exploited, but "])
 def test_long_foreign_sentence_is_linear(unit):
-    """500 KB'lık tek cümle: süre metnin karesiyle artarsa burada dakikalar sürer (normalde ~1 sn)."""
+    """500 KB'lık tek cümle: süre metnin karesiyle artarsa burada dakikalar sürer (hedef 2 sn; sınır yavaş makine payıyla)."""
     text = ("CVE-2025-0005 " + unit * (500_000 // len(unit) + 1))[:500_000]
     start = time.monotonic()
     classify_own(text, {"CVE-2026-0001"})
-    assert time.monotonic() - start < 15
+    assert time.monotonic() - start < 6
 
 
 def test_paloalto_foreign_cve_beyond_scanned_part(monkeypatch):
