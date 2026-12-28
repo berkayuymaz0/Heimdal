@@ -23,6 +23,8 @@ PATCHSTATUS_KEEP_DAYS = 60      # yama durumu 7 günde bir yenilenir; 60 günden
 VACUUM_FREE_RATIO = 0.15        # boş sayfalar dosyanın bu oranını aşarsa VACUUM değer
 DISK_WARN_RATIO = 0.10          # boş disk bu oranın veya DISK_WARN_BYTES'ın altına inerse uyarı
 DISK_WARN_BYTES = 1 << 30
+DISK_CLEAR_FACTOR = 1.2         # uyarı, sınırların bu katı boşalınca kalkar: sınırda gidip gelen disk uyarıyı açıp kapamasın
+_disk_low = False               # son ölçümde uyarı var mıydı
 
 
 def _iso(dt: datetime) -> str:
@@ -41,12 +43,15 @@ def _mark(conn, key: str, now: datetime) -> None:
 
 def disk_status() -> dict:
     """Veri klasörünün disk durumu ve veritabanı/WAL boyutları (MB)."""
+    global _disk_low
     total, _, free = shutil.disk_usage(db.DATA_DIR)
+    factor = DISK_CLEAR_FACTOR if _disk_low else 1
+    _disk_low = free < factor * DISK_WARN_BYTES or free < factor * DISK_WARN_RATIO * total
     size = lambda p: p.stat().st_size if p.exists() else 0
     wal = db.DB_PATH.with_name(db.DB_PATH.name + "-wal")
     return {"free_mb": round(free / 1e6), "total_mb": round(total / 1e6),
             "db_mb": round(size(db.DB_PATH) / 1e6, 1), "wal_mb": round(size(wal) / 1e6, 1),
-            "low": free < DISK_WARN_BYTES or free < DISK_WARN_RATIO * total}
+            "low": _disk_low}
 
 
 def free_ratio(conn) -> float:

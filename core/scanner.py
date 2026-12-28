@@ -137,6 +137,8 @@ class Scanner:
         self.thread: threading.Thread | None = None
         self.backup_error: str | None = None
         self.maintenance_error: str | None = None
+        self._db_unreachable = False         # maintenance_error yalnızca veritabanına bağlanılamamasından
+        self._first_loop_done = False
         self._backup_retry_at = self._maintenance_retry_at = 0.0     # time.monotonic()
         self._ran: dict[str, tuple[float, float]] = {}     # kaynak -> (çalıştığı turun başı, bittiği an)
         self._retry_errors = False   # kesinti yeni bitti: hatalı kaynaklar sıralarını beklemeden denenir
@@ -155,6 +157,11 @@ class Scanner:
 
     def running_seconds(self) -> float:
         return time.time() - self.last_started if self.running and self.last_started else 0.0
+
+    def settling(self) -> bool:
+        """Motor çalışıyor ama açılıştan beri ilk turunu bitirmedi: uzun süre kapalı kalmış sistemin eski yedeği ve
+        kaynak hataları birazdan düzelebilir, henüz uyarı verilmez."""
+        return self.thread is not None and not self._first_loop_done
 
     def health(self, detail: bool = True) -> tuple[bool, list[str]]:
         """(sağlıklı mı, sorunlar). Arka plan motoru kapalıysa (HEIMDAL_SCANNER=0) yalnızca API kontrol edilir."""
@@ -377,10 +384,12 @@ class Scanner:
 
     def _track_first_errors(self, conn) -> None:
         """Hiç başarılı olmamış kaynağın ilk hata zamanını saklar (sağlık uyarısı bir gün sonra çıkar); kaynak
-        çalışınca ya da kapatılınca siler."""
+        çalışınca ya da kapatılınca siler. Yalnızca bu motorun kaynakları: kaldırılmış olanın satırı işaret doğurmasın."""
+        names = [c.name for c in self.collectors]
         try:
             conn.execute("INSERT OR IGNORE INTO feed_items(source, item_key, seen_at) SELECT 'heimdal', 'first_error:' || source, ?"
-                         " FROM source_state WHERE status = 'error' AND last_ok IS NULL", (db.now(),))
+                         " FROM source_state WHERE status = 'error' AND last_ok IS NULL"
+                         f" AND source IN ({','.join('?' * len(names))})", (db.now(), *names))
             conn.execute("DELETE FROM feed_items WHERE source = 'heimdal' AND item_key IN (SELECT 'first_error:' || source"
                          " FROM source_state WHERE status = 'disabled' OR last_ok IS NOT NULL)")
             conn.commit()
@@ -433,6 +442,7 @@ class Scanner:
                 log.exception("tarama turu başarısız")
                 self.consecutive_failures += 1
                 self.last_error, self.last_error_at = f"{type(e).__name__}: {e}"[:500], time.time()
+            self._first_loop_done = True
             # Art arda hatalarda aralık uzar: 5, 10, 20, en fazla 30 dk. Tur başlangıcından sayılır: uzun tur sonrakini geciktirmez
             period = min(MAX_BACKOFF, self.interval * 2 ** max(0, self.consecutive_failures - 1))
             wait = max(MIN_WAIT, period - (time.monotonic() - started))
@@ -456,10 +466,19 @@ class Scanner:
     def _maybe_maintain(self):
         """Günlük veritabanı bakımı (core/maintenance.py); hatası taramayı durdurmaz, sağlık bilgisinde görünür."""
         from core import maintenance
-        if time.monotonic() < self._maintenance_retry_at:
+        # Bağlantı hatası bakımın hatası değildir: her turda yeniden denenir, bağlanınca kalkar
+        if time.monotonic() < self._maintenance_retry_at and not self._db_unreachable:
             return
         try:
             conn = db.connect()
+        except Exception as e:
+            log.exception("veritabanı bakımı için bağlantı kurulamadı")
+            if self.maintenance_error is None:
+                self.maintenance_error, self._db_unreachable = f"{type(e).__name__}: {e}"[:300], True
+            return
+        if self._db_unreachable:
+            self.maintenance_error, self._db_unreachable = None, False
+        try:
             try:
                 # None: zamanı gelmedi. Bakım yarıda kaldıysa (ör. VACUUM) hata, sonraki bakım bitene kadar geçerlidir
                 if maintenance.run_if_due(conn) is not None:

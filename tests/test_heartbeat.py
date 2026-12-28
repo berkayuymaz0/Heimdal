@@ -4,6 +4,7 @@ import sqlite3
 import threading
 import time
 from datetime import datetime, timedelta, timezone
+from unittest import mock
 
 import pytest
 
@@ -315,3 +316,69 @@ def test_maintenance_connect_failure_does_not_fail_round(clock, monkeypatch):
     monkeypatch.setattr(db, "connect", broken_db)
     s._maybe_maintain()
     assert "OperationalError" in s.maintenance_error
+
+
+def test_connection_error_clears_when_database_is_back(clock, monkeypatch):
+    """Geçici bağlantı hatası bir sonraki turda kalkar; bakımın kendi hatası kalkmaz."""
+    s = Scanner([])
+    monkeypatch.setattr(maintenance, "run_if_due", lambda conn: None)
+    with monkeypatch.context() as m:
+        m.setattr(db, "connect", broken_db)
+        s._maybe_maintain()
+        assert s.maintenance_error
+    clock[0] += 300
+    s._maybe_maintain()
+    assert s.maintenance_error is None
+    s.maintenance_error = "OperationalError: VACUUM"
+    with monkeypatch.context() as m:
+        m.setattr(db, "connect", broken_db)
+        s._maybe_maintain()
+    s._maybe_maintain()
+    assert s.maintenance_error == "OperationalError: VACUUM"
+
+
+# ---------------- açılış ve kararlılık ----------------
+
+def test_old_backup_and_never_ok_wait_for_first_round(src, monkeypatch):
+    c, s = src
+    s.scan(force=True)
+    _age_marker(hours=25)
+    f = backup.make_backup()
+    old = time.time() - 72 * 3600
+    os.utime(f, (old, old))
+    assert keys(system.health_state(s)) == {"backup", "never_ok:src"}        # motor bu süreçte çalışmıyor
+    s2, seen = Scanner([c]), []
+    s2.thread = mock.Mock(is_alive=lambda: True)
+    monkeypatch.setattr(s2, "_maybe_backup", lambda: seen.append(keys(system.health_state(s2))))
+    monkeypatch.setattr(s2, "_maybe_maintain", lambda: None)
+    monkeypatch.setattr(s2, "round_failed", lambda res: False)
+    monkeypatch.setattr(s2._wake, "wait", lambda t: s2._stop.set())
+    s2.backup_error = "OSError: disk dolu"
+    assert keys(system.health_state(s2)) == {"backup"}                       # gerçek hata beklemez
+    s2.backup_error = None
+    s2.loop()
+    assert seen == [set()]                                                   # tur bitti, yedek daha alınmadı
+    assert keys(system.health_state(s2)) == {"backup", "never_ok:src"}
+
+
+def test_disk_warning_does_not_flap(monkeypatch):
+    gb, free = 10 ** 9, []
+    monkeypatch.setattr(maintenance, "_disk_low", False)
+    monkeypatch.setattr("shutil.disk_usage", lambda p: (100 * gb, 0, free[-1]))
+    low = []
+    for f in (10.1, 9.9, 10.1, 11.9, 12.1, 10.1, 9.9):
+        free.append(f * gb)
+        low.append(maintenance.disk_status()["low"])
+    assert low == [False, True, True, True, False, False, True]
+
+
+def test_first_error_only_for_own_sources(src):
+    c, s = src
+    conn = db.connect()
+    db.set_source_state(conn, "kaldirilmis", "error")
+    conn.commit()
+    s.scan(force=True)
+    assert [r[0] for r in conn.execute("SELECT item_key FROM feed_items WHERE item_key LIKE 'first_error:%'")] == ["first_error:src"]
+    Scanner([]).scan(force=True)                                             # başka kaynakla çalışan süreç işareti silmez
+    assert conn.execute("SELECT COUNT(*) FROM feed_items WHERE item_key LIKE 'first_error:%'").fetchone()[0] == 1
+    conn.close()

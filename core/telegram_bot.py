@@ -36,6 +36,7 @@ DIGEST_RETRY = 300         # özet hata verirse yeniden deneme arası (sn): sür
 COMMAND_MAX_AGE = 600      # bundan eski komuta cevap verilmez (sn): bot kapalıyken birikenler
 COMMANDS_PER_MINUTE = 6    # sohbet başına, kayan 60 saniyede cevaplanan komut
 BOT_NAME_RETRY = 60        # getMe başarısızsa yeniden sorma arası (sn)
+BOT_NAME_REFRESH = 3600    # başka ada yazılmış komutta (bot yeniden adlandırılmış olabilir) adı yeniden sorma arası (sn)
 CVE_RE = re.compile(r"CVE-(?:1999|20\d\d)-\d{4,}", re.I)
 COMMANDS = [("cve", "CVE sorgula: /cve CVE-2024-3400"), ("vendor", "Üretici/ürün: /vendor fortinet"),
             ("durum", "Sistem durumu ve son 24 saat"),
@@ -326,18 +327,19 @@ def _too_old(date, now: datetime) -> bool:
     return int(now.timestamp()) - date > COMMAND_MAX_AGE
 
 
-def _bot_name(cur: dict) -> str | None:
+def _bot_name(cur: dict, refresh: bool = False) -> str | None:
     """Botun kullanıcı adı. Token başına bir kez sorulur; öğrenilemezse None döner ve en erken BOT_NAME_RETRY sonra,
-    yine adla yazılmış bir komut gelince yeniden sorulur."""
+    yine adla yazılmış bir komut gelince yeniden sorulur. refresh: bilinen ad da en erken BOT_NAME_REFRESH sonra sorulur."""
     token, me = settings.get("TELEGRAM_BOT_TOKEN"), cur.get("me")
-    if me and me["token"] == token and (me["name"] or _clock() < me["retry_at"]):
+    me = me if me and me["token"] == token else None
+    if me and (_clock() < me["retry_at"] or me["name"] and not refresh):
         return me["name"]
-    name = None
+    name = me and me["name"]        # yeniden sorulamazsa bilinen ad geçerli kalır
     try:
-        name = (_api("getMe", 5).get("result") or {}).get("username")
+        name = (_api("getMe", 5).get("result") or {}).get("username") or name
     except (TelegramError, requests.RequestException) as e:
         log.warning("telegram komutları: bot adı alınamadı (%s)", type(e).__name__)   # hata metni token'lı adresi içerebilir
-    cur["me"] = {"token": token, "name": name, "retry_at": _clock() + BOT_NAME_RETRY}
+    cur["me"] = {"token": token, "name": name, "retry_at": _clock() + (BOT_NAME_REFRESH if name else BOT_NAME_RETRY)}
     return name
 
 
@@ -347,6 +349,8 @@ def _for_us(target: str | None, chat: str, cur: dict) -> bool:
     if not target:
         return True
     name = _bot_name(cur)
+    if name and target.lower() != name.lower():
+        name = _bot_name(cur, refresh=True)
     return target.lower() == name.lower() if name else not chat.startswith("-")
 
 
@@ -439,12 +443,17 @@ def start(health_fn, stop: threading.Event) -> threading.Thread:
 def loop(health_fn, stop: threading.Event) -> None:
     """Hiçbir hata (okunamayan veritabanı dahil) döngüyü bitirmez: beklenip yeniden denenir."""
     registered, backoff, warned_conflict, cur, digest_at = False, 5, False, {}, 0.0
+    polled_token = None
     while not stop.is_set():
         conn = None
         try:
             if not telegram.configured():
                 stop.wait(60)
                 continue
+            if (token := settings.get("TELEGRAM_BOT_TOKEN")) != polled_token:
+                # Yeni bot: güncellemelerini baştan numaralar (eski offset hepsini atlatırdı), komut menüsü de boştur
+                polled_token, registered = token, False
+                cur.pop("offset", None)
             conn = db.connect()
             if _clock() >= digest_at:
                 try:

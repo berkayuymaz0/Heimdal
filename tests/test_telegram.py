@@ -808,3 +808,39 @@ def test_loop_releases_write_lock_after_broken_digest(tg, tmp_path, monkeypatch)
     monkeypatch.setattr(telegram_bot, "poll_once", poll)
     telegram_bot.loop(dict, stop)
     assert wrote == [1]
+
+
+def test_new_token_starts_from_its_own_updates(tg, tmp_path, monkeypatch):
+    """Token değişince eski botun offset'i yeni botun bütün komutlarını atlatırdı; komut menüsü de yeniden kaydedilir."""
+    conn = _seed(tmp_path, monkeypatch)
+    telegram_bot._set_state(conn, "init", "1")
+    conn.close()
+    vals, stop, calls = tg[0], Stop(1), []
+    old, new = vals["TELEGRAM_BOT_TOKEN"], "987654321:" + "B" * 35
+
+    def api(method, http_timeout, /, **p):
+        calls.append((vals["TELEGRAM_BOT_TOKEN"], method, p.get("offset")))
+        if method != "getUpdates":
+            return {}
+        if len(calls) == 3:
+            vals["TELEGRAM_BOT_TOKEN"] = new
+        if len(calls) == 6:
+            stop.wait(0)
+        return {"result": [{"update_id": 900}] if vals["TELEGRAM_BOT_TOKEN"] == old else [{"update_id": 5}]}
+    monkeypatch.setattr(telegram_bot, "maybe_send_digest", lambda c: False)
+    monkeypatch.setattr(telegram_bot, "_api", api)
+    telegram_bot.loop(dict, stop)
+    assert calls == [(old, "setMyCommands", None), (old, "getUpdates", 0), (old, "getUpdates", 901),
+                     (new, "setMyCommands", None), (new, "getUpdates", 0), (new, "getUpdates", 6)]
+
+
+def test_renamed_bot_is_noticed_within_an_hour(bot):
+    assert bot.say("/help@HeimdalBot")
+    token = bot.vals["TELEGRAM_BOT_TOKEN"]
+    bot.names[token] = "YeniBot"
+    assert not bot.say("/help@YeniBot") and len(bot.asked) == 1
+    bot.t += 3600
+    assert bot.say("/help@YeniBot") and not bot.say("/help@BaskaBot") and len(bot.asked) == 2
+    bot.t += 3600
+    bot.names[token] = telegram_bot.requests.ConnectionError("x")
+    assert not bot.say("/help@BaskaBot") and bot.say("/help@YeniBot") and len(bot.asked) == 3    # sorulamazsa ad unutulmaz

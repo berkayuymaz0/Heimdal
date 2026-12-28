@@ -101,13 +101,13 @@ def _source_issues(state: dict[str, dict], first_errors: dict[str, str]) -> list
     return out
 
 
-def _backup_issue(error: str | None, public: bool) -> list[tuple[str, str]]:
+def _backup_issue(error: str | None, public: bool, settling: bool = False) -> list[tuple[str, str]]:
     from core import backup
     age = backup.last_backup_age()
     old = f"son yedek {int(age // 3600)} saat önce alındı" if age is not None and age > BACKUP_OLD_HOURS * 3600 else ""
     if error:
         return [("backup", f"Yedek alınamadı: {error_text(error, public)}" + (f" ({old})" if old else ""))]
-    return [("backup", f"Yedek eski: {old}")] if old else []
+    return [("backup", f"Yedek eski: {old}")] if old and not settling else []
 
 
 def health_state(scanner, public: bool = False) -> dict:
@@ -130,10 +130,11 @@ def health_state(scanner, public: bool = False) -> dict:
         log.warning("sağlık: veritabanı okunamadı (%r)", e)
         problems.append(("db", f"veritabanı: {type(e).__name__}"))
     engine = os.environ.get("HEIMDAL_SCANNER", "1") != "0"
+    settling = scanner.settling()       # açılıştan sonraki ilk tur bitmeden eski yedek ve never_ok uyarısı verilmez
     if engine:
         problems += scanner.issues(detail=not public)
     try:
-        warnings += _source_issues(state, first_errors)
+        warnings += _source_issues(state, {} if settling else first_errors)     # ilk hatası bilinmeyen "never_ok" olmaz
     except Exception:
         log.exception("sağlık: kaynak durumları değerlendirilemedi")
     try:
@@ -149,7 +150,7 @@ def health_state(scanner, public: bool = False) -> dict:
         disk = None
     try:
         last_backup = _last_backup_info()
-        warnings += _backup_issue(scanner.backup_error, public)
+        warnings += _backup_issue(scanner.backup_error, public, settling)
     except OSError as e:
         log.warning("sağlık: yedek klasörü okunamadı (%r)", e)
         last_backup = None

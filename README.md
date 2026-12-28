@@ -90,7 +90,9 @@ veritabanında kalmış eski değerin (ör. yerelden taşınan yedek) önüne ge
   dışarıdan bir uptime servisiyle de izlenebilir. 503 vermeyen uyarılar `warnings`'tedir (arayüzde tarama durumunun ipucunda da
   görünür): bayat kaynak, bir günden uzun süredir hata veren ve hiç başarılı olmamış kaynak, alınamayan veya 48 saatten eski
   yedek, yapılamayan bakım, az disk, Telegram gönderim hatası. Kapalı veya yapılandırılmamış kaynak uyarı vermez. `issues` hepsini
-  değişmeyen bir anahtarla (`stale:cisa_kev`, `backup` …) verir. Başarısız yedek ve bakım saatte bir yeniden denenir.
+  değişmeyen bir anahtarla (`stale:cisa_kev`, `backup` …) verir. Başarısız yedek ve bakım saatte bir yeniden denenir;
+  bakımın son adımları (`VACUUM`, `PRAGMA optimize`, WAL kesme) başarısızsa ertesi günkü bakımda. "Yedek eski" ve "hiç başarılı olmadı"
+  uyarıları açılıştan sonraki ilk tur bitmeden verilmez.
 - Tarama turu hata verirse motor durmaz; art arda hatalarda aralık 5 → 10 → 20 → 30 dakikaya uzar. Aralık tur başlangıcından
   sayılır, iki tur arasında en az 30 saniye beklenir. Çalışan kaynakların hepsi hata verirse (tam ağ kesintisi) tur başarısızdır;
   kapalı kaynaklar ve o tur ağa soracak bir şeyi olmayanlar hesaba katılmaz, "değişmedi" (304) yanıtı başarıdır. Tek bir
@@ -197,7 +199,7 @@ Günlük bakım (`core/maintenance.py`, yedekten sonra): seviyesi kanıtıyla uy
 (açılışta, ilk turdan önce de yapılır; bildirim gitmez), `PRAGMA optimize`, WAL dosyasının kesilmesi,
 60 günden eski yama-durumu işaretlerinin budanması; boş sayfalar dosyanın %15'ini aşarsa ve diskte yer varsa haftada en fazla bir `VACUUM`.
 `/api/health` → `disk` veri klasörünün boş alanını ve veritabanı/WAL boyutunu gösterir; boş alan %10'un veya 1 GB'ın
-altına inerse uyarı verir (Telegram durum mesajında da görünür).
+altına inerse uyarı verir (Telegram durum mesajında da görünür), %12'nin ve 1,2 GB'ın üstüne çıkınca uyarı kalkar.
 
 ## İstatistik
 

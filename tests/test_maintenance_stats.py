@@ -57,7 +57,7 @@ def test_vacuum_only_when_fragmented_and_space(conn, monkeypatch):
 
 def test_disk_warning_in_health(conn, monkeypatch):
     from api.routes import system
-    scanner = mock.Mock(issues=lambda detail=True: [], backup_error=None, maintenance_error=None, running_seconds=lambda: 0,
+    scanner = mock.Mock(issues=lambda detail=True: [], backup_error=None, maintenance_error=None, running_seconds=lambda: 0, settling=lambda: False,
                         status=lambda: {"running": False, "last_finished": None, "consecutive_failures": 0, "last_error": None})
     with mock.patch("shutil.disk_usage", return_value=Usage(10 * 10**9, 0, 300 * 10**6)):
         body = system.health_state(scanner)
