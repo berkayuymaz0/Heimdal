@@ -5,12 +5,11 @@ import os
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Request
-from fastapi.responses import JSONResponse
 
 from collectors import ALL
 from core import db, maintenance, telegram
 
-from . import error_text
+from . import SafeJSONResponse, error_text
 
 log = logging.getLogger("heimdal")
 router = APIRouter()
@@ -168,4 +167,4 @@ def health_state(scanner, public: bool = False) -> dict:
 def health(request: Request):
     """Sağlık: API ve veritabanı yanıt veriyor mu, tarama motoru çalışıyor mu. Sorun varsa 503."""
     body = health_state(request.app.state.scanner, request.app.state.public)
-    return JSONResponse(body, 200 if body["ok"] else 503)
+    return SafeJSONResponse(body, 200 if body["ok"] else 503)

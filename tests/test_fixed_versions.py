@@ -141,7 +141,9 @@ def test_start_equal_to_or_above_the_fix():
     assert named("Microsoft", "Microsoft Office 2019", a("19.0.0", "16.0.10417.20207")) == [(None, "16.0.10417.20207")]
     assert named("Microsoft", "Skype for Business Server 2019 CU8", a("2046.0", "7.0.2046.879")) == [(None, "7.0.2046.879")]
     assert named("Microsoft", "Windows Admin Center", a("1809.0", "2.8.1.6")) == [(None, "2.8.1.6")]
-    assert named("Microsoft", "Windows Admin Center", a("1809.0", "2.7.4")) == []
+    assert named("Microsoft", "Windows Admin Center", a("1809.0", "2.7.4")) == [(None, "2.7.4")]
+    assert named("Microsoft", "Windows Admin Center", a("2009.0", "2.7.4")) == []
+    assert named("Microsoft", "Windows Subsystem for Linux (WSL2)", a("5.0.0.0", "2.7.8")) == []
     assert named("Acme", "Office", a("19.0.0", "16.0.10417.20207")) == []
 
 
@@ -163,6 +165,11 @@ def test_windows_builds_of_different_systems():   # CVE-2021-26419, Internet Exp
     assert got(a("1.0.0", "10.0.14393.4401"), a("1.0.0", "10.0.19041.982"), a("1.0.0", "6.1.7601.24597")) == []
     assert got(a("0", "10.0.17763.5122"), a("0", "10.0.17763.5100")) == [(None, "10.0.17763.5122")]
     assert got(a("0", "6.0.6.1"), a("0", "6.1.7.3")) == [(None, "6.1.7.3")]     # Rails: Windows yapısı değil
+    # CVE-2021-26411: tek satır da olsa Windows yapısı başka Windows sürümleri için yanlıştır
+    assert named("Microsoft", "Internet Explorer 11", a("1.0.0", "10.0.17134.2087")) == []
+    assert named("Microsoft", "Internet Explorer 9", a("1.0.0", "6.0.6003.21192")) == []
+    assert named("Microsoft", "Internet Explorer 11", a("11.0.0", "11.0.220")) == [("11.0.0", "11.0.220")]
+    assert named("Microsoft", "Windows 10 Version 1803", a("10.0.17134.0", "10.0.17134.2087")) == [("10.0.17134.0", "10.0.17134.2087")]
 
 
 def test_highest_only_is_reported():
@@ -182,6 +189,19 @@ def test_description_says_still_affected(text):
     assert pairs(aff(a("0", "1.31.460"), a("2.0", "2.3")), text) == [("2.0", "2.3")]
 
 
+@pytest.mark.parametrize("fixed, text", [
+    ("R3.09.50", "CENTUM CS 3000 R3.09.50 and earlier"), ("3.09.50", "through R3.09.50"),               # CVE-2014-0781
+    ("9.2.0.006", "affecting versions 5.1.3.001-9.2.0.006."), ("9.2", "versions 5.1 – 9.2"), ("9.2", "v5.1 - v9.2")])   # CVE-2023-2868
+def test_description_prefix_and_hyphen_range(fixed, text):
+    assert pairs(aff(a("0", fixed)), text) == []
+
+
+@pytest.mark.parametrize("text", [
+    "versions 5.1-9.2.1", "versions 5.1-9.2, fixed in 9.2", "versions 5.1-9.2 (exclusive)", "CVE-2023-9.2", "build 5-9.2", "9.2-9.5"])
+def test_hyphen_that_is_not_a_range_to_the_fix(text):
+    assert pairs(aff(a("0", "9.2")), text) == [(None, "9.2")]
+
+
 @pytest.mark.parametrize("text", [
     None, "", 5, "before 2.3", "prior to 2.3", "through 2.3.2", "through 12.3", "through 2.31", "2.3.2 and earlier", "1.2.3 and earlier",
     "through 2.2, fixed in 2.3", "2.3 and later", "through 2.3-rc1", "up to 2.3 (exclusive)", "through 2.3 (excluding)",
@@ -192,7 +212,7 @@ def test_description_about_another_version(text):
 
 
 def test_description_scan_is_linear():
-    for text in ("through " * 100_000, "1." * 200_000, "2.3 and " * 100_000, "2.3" + " " * 500_000 + "and earlier", "9" * 500_000,
+    for text in ("through " * 100_000, "1.1-" * 100_000, "1.1-2.2 " * 60_000, "1.1 " + "- " * 200_000, "1." * 200_000, "2.3 and " * 100_000, "2.3" + " " * 500_000 + "and earlier", "9" * 500_000,
                  "".join(f"through {i}.1, before {i}.2 " for i in range(20_000))):
         t = time.perf_counter()
         pairs(aff(a("0", "2.3.9")), text)
@@ -255,6 +275,22 @@ def test_detail_endpoint_survives_broken_unicode(tmp_path, monkeypatch):
     assert r.status_code == 200
     assert [(i["product"], i["versions"]) for i in r.json()["fixed_versions"]["items"]] == [("P", [{"branch": None, "fixed": "37.1"}])]
     assert r.json()["poc_repos"][0]["reasons"] == ["dosya: x?.exe"]
+
+
+def test_health_and_scan_survive_broken_unicode(monkeypatch):
+    """Kendi durum koduyla dönen iki uç da varsayılan yanıt sınıfıyla aynı güvenceyi taşır."""
+    from fastapi.testclient import TestClient
+    from api import app as appmod
+    from api.routes import admin, system
+    monkeypatch.setattr(appmod.limiter, "limit", 0)
+    monkeypatch.setattr(system, "health_state", lambda *_: {"ok": False, "last_error": "x\ud800"})
+    monkeypatch.setattr(admin, "_require_local", lambda request: None)
+    monkeypatch.setenv("HEIMDAL_SCANNER", "1")
+    monkeypatch.setattr(appmod.app.state, "scanner", type("S", (), {
+        "trigger": lambda self: False, "status": lambda self: {"last_error": "x\ud800"}})())
+    c = TestClient(appmod.app, raise_server_exceptions=False)
+    for r, code in ((c.get("/api/health"), 503), (c.post("/api/scan", headers={"X-Heimdal": "1"}), 409)):
+        assert (r.status_code, r.json()["last_error"]) == (code, "x?")
 
 
 def test_many_large_products_stay_cheap():

@@ -6,9 +6,10 @@ from urllib.parse import urlsplit
 
 import requests
 from fastapi import APIRouter, Body, HTTPException, Request
-from fastapi.responses import JSONResponse
 
 from core import settings, telegram
+
+from . import SafeJSONResponse
 
 router = APIRouter()
 
@@ -149,5 +150,5 @@ def scan_now(request: Request):
     if os.environ.get("HEIMDAL_SCANNER", "1") == "0":
         raise HTTPException(503, "Tarama motoru kapalı (HEIMDAL_SCANNER=0)")
     if not scanner.trigger():
-        return JSONResponse({"started": False, "message": "Tarama zaten sürüyor", **scanner.status()}, 409)
+        return SafeJSONResponse({"started": False, "message": "Tarama zaten sürüyor", **scanner.status()}, 409)
     return {"started": True}

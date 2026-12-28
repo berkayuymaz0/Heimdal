@@ -18,11 +18,13 @@ _WILDCARD_END = re.compile(r"\.?[*x]$", re.I)
 # "version" alanına sürüm yerine ürünün adını yazan Microsoft ürünleri (Office 2019: 19.0.0 -> 16.0.10417.20207)
 _NAMED_START = re.compile(r"\boffice\b|\bskype for business\b", re.I)
 _NETSCALER = re.compile(r"citrix|netscaler", re.I)
-# Açıklamanın hâlâ etkilenen saydığı son sürüm: "through 2.3.2", "V1.31.460 and prior", "5.4.x to 5.4.9".
+# Açıklamanın hâlâ etkilenen saydığı son sürüm: "through 2.3.2", "V1.31.460 and prior", "5.4.x to 5.4.9",
+# "5.1.3.001-9.2.0.006" (noktalı iki sürüm arasında tire).
 # Yalın "up to X" sayılmaz: X'in dahil olup olmadığı belirsizdir. Bütün yinelemeler sınırlıdır (doğrusal)
-_TOKEN = r"(?<![\w.])(v?\d[\w.+~-]{0,39})(?![\w+~-]|\.\w)"
+_TOKEN = r"(?<![\w.])([vr]?\d[\w.+~-]{0,39})(?![\w+~-]|\.\w)"
 _STILL_AFFECTED = re.compile(
-    r"(?:\bthrough|\bup\s{1,3}to,?\s{1,3}(?:and,?\s{1,3})?including,?|\.x\s{1,3}to|<=|≤)\s{0,3}(?:versions?\s{1,3})?" + _TOKEN
+    r"(?:\bthrough|\bup\s{1,3}to,?\s{1,3}(?:and,?\s{1,3})?including,?|\.x\s{1,3}to|<=|≤"
+    r"|(?<![\w.-])[vr]?\d{1,6}(?:\.\d{1,6}){1,4}\s?[-–](?=\s?[vr]?\d{1,6}\.\d))\s{0,3}(?:versions?\s{1,3})?" + _TOKEN
     + r"(?!\s{0,3}\(?(?:exclu|not\s{1,3}inclu|alpha|beta|rc\b))|"
     + _TOKEN + r",?\s{1,3}\(?(?:and|or)\s{1,3}(?:all\s{1,3})?(?:versions?\s{1,3})?(?:earlier|prior|below|lower|older|previous)\b"
     r"(?!\s{1,3}to\b)", re.I)
@@ -123,9 +125,11 @@ def _fix(s: str | None) -> _Version | None:
 
 
 def _named_start(vendor: str, product: str, start: _Version, end: _Version) -> bool:
-    if vendor.casefold() != "microsoft" or len(end.release) != 4:
+    if vendor.casefold() != "microsoft":
         return False
-    return bool(_NAMED_START.search(product)) or product.casefold() == "windows admin center" and start.release == ("1809", "0")
+    if product.casefold() == "windows admin center" and start.release == ("1809", "0"):
+        return True
+    return len(end.release) == 4 and bool(_NAMED_START.search(product))
 
 
 def _range(row: int, e: dict, vendor: str = "", product: str = "") -> _Range:
@@ -183,15 +187,15 @@ def _branch_builds(entries: list[dict], vendor: str, product: str) -> list[tuple
     return [(label, end) for label, end in out if len(label) <= MAX_VERSION_LEN and re.match(r"\d+\.\d+", label, re.A)]
 
 
-def _windows_builds_differ(ranges: list[_Range]) -> bool:
-    """Aynı başlangıçtan farklı Windows sürümlerinin yapılarına giden aralıklar (Internet Explorer 11): düzeltme işletim
-    sistemine göre değişir ama kayıt hangisinin kime ait olduğunu söylemez."""
+def _windows_builds_unclear(ranges: list[_Range], product: str) -> bool:
+    """Aynı başlangıçtan farklı Windows sürümlerinin yapılarına giden aralıklar: düzeltme işletim sistemine göre değişir ama
+    kayıt hangisinin kime ait olduğunu söylemez. Internet Explorer'da tek Windows yapısı da diğer Windows'lar için yanlıştır."""
     builds: dict[_Version | None, set] = {}
     for r in ranges:
         n = r.end.release if r.end and not r.single else ()
         if len(n) == 4 and len(n[2]) >= 4 and (n[0] == "6" or n[:2] == ("10", "0")):
             builds.setdefault(r.start, set()).add(n[:3])
-    return any(len(b) > 1 for b in builds.values())
+    return any(len(b) > 1 for b in builds.values()) or bool(builds) and "internet explorer" in product.casefold()
 
 
 def _ordered_fixes(rows: list[list[dict]], vendor: str, product: str) -> tuple[list[tuple[str | None, str]], bool]:
@@ -204,7 +208,7 @@ def _ordered_fixes(rows: list[list[dict]], vendor: str, product: str) -> tuple[l
             else:
                 ranges.append(_range(i, e, vendor, product))
     ranges = list(dict.fromkeys(ranges))
-    if any(r.start is None and r.end is None for r in ranges) or _windows_builds_differ(ranges):
+    if any(r.start is None and r.end is None for r in ranges) or _windows_builds_unclear(ranges, product):
         return [], False
     # Platform/paket adı saklanmıyor: ayrı satırların çakışan aralıkları farklı bitiyorsa hangisinin kime ait olduğu bilinmez
     spans = [r for r in ranges if not r.single]
