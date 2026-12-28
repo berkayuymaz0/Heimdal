@@ -209,7 +209,8 @@ def _payloads(events: list) -> list[dict]:
     return [{
         "title": f"{len(events)} zafiyetin exploitability seviyesi yükseldi (en yüksek E{top})",
         "body": ids + (" …" if len(events) > 5 else ""),
-        "tag": "heimdal-summary", "url": telegram.events_url(events),
+        # Aynı etiketli bildirim öncekinin yerine geçer: ekranda kalan E3 özetini sonraki E1/E2 özeti kapatmasın
+        "tag": "heimdal-summary-e3" if top == 3 else "heimdal-summary", "url": telegram.events_url(events),
         "timestamp": max(_epoch_ms(e["at"]) or 0 for e in events) or None, "urgent": top == 3,
     }]
 

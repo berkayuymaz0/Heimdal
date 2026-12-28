@@ -111,7 +111,8 @@ Arayüzden girilen değer aynı adlı ortam değişkeninin önüne geçer.
   Yükselişi bildirilmemiş (ilk tarama, eski tarihli kanıt) bir CVE'de yalnızca seviyeyi düşüren kaynağın kendi kaydını
   geri eklemesi susturulur; başka bir kaynağın yükseltmesi bildirilir. Yanlış seviyeyi kaldıran onarım düşüşleri
   sayılmaz. Seviye, yükselme bildirimi gönderilmeden düşerse bildirim (varsa çelişki uyarısıyla) iptal edilir ve
-  "son yükselme" tarihi hâlâ geçerli olan önceki yükselmeye döner; iptal edilen yükselme hiç duyulmadığı için sonraki
+  "son yükselme" tarihi hâlâ geçerli olan önceki yükselmeye döner. CVE yine de başladığı seviyenin üstünde kaldıysa
+  (E0 → E3 bekliyordu, E2'ye düştü) onun yerine kalan yükselme (E0 → E2) bildirilir. İptal edilen yükselme hiç duyulmadığı için sonraki
   gerçek yükselmeyi susturmaz.
 - CVE Program'da kaydı olmayan ID'ler (👻) varsayılan listede gizlidir ("Diğer → Kaydı olmayan CVE'leri göster"),
   haftada bir yeniden kontrol edilir. 90 günden eski sosyal medya bahsetmeleri silinir.

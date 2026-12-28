@@ -340,6 +340,19 @@ def _repair_certfr_headers(conn) -> None:
     conn.execute("INSERT INTO feed_items(source, item_key, seen_at) VALUES ('heimdal', 'certfr-header:1', ?)", (now(),))
 
 
+def _repair_last_change(conn) -> None:
+    """Tek seferlik onarım: gönderilmiş yükselmesinden sonra ara seviyeye düşen CVE'nin son yükselme tarihi siliniyordu.
+    Tarih, core.exploitability._refresh_last_change ile aynı kuralla olaylardan yeniden hesaplanır (olay/bildirim yok)."""
+    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if not {"feed_items", "events"} <= tables or conn.execute(
+            "SELECT 1 FROM feed_items WHERE source='heimdal' AND item_key='last-change:1'").fetchone():
+        return
+    conn.execute("UPDATE vulns SET last_change = (SELECT MAX(at) FROM events e WHERE e.cve_id = vulns.cve_id"
+                 " AND e.kind = 'level' AND e.notified != 2 AND e.old_level < vulns.e_level)"
+                 " WHERE cve_id IN (SELECT cve_id FROM events WHERE kind = 'level')")
+    conn.execute("INSERT INTO feed_items(source, item_key, seen_at) VALUES ('heimdal', 'last-change:1', ?)", (now(),))
+
+
 def _demote_exploitdb(conn) -> None:
     """Tek seferlik (2026-12-20 güvenlik incelemesi): Exploit-DB'nin "doğrulanmış" işareti yalnızca OffSec'in exploit'i
     bir kez test ettiğini gösterir; bu kayıtlar artık E2 değil E1 (PoC). Toplayıcı ETag ile "değişmedi" dönebileceği ve
@@ -504,6 +517,7 @@ def _apply_migrations(conn: sqlite3.Connection) -> None:
     _repair_text_evidence(conn)
     _demote_exploitdb(conn)
     _repair_certfr_headers(conn)
+    _repair_last_change(conn)
     # Kaldırılan toplayıcıların son durumu Telegram'daki kaynak sayımında asılı kalmasın (kanıtları durur)
     conn.execute("DELETE FROM source_state WHERE source IN ('therecord', 'helpnetsecurity')")
     conn.execute("CREATE INDEX IF NOT EXISTS ix_sightings_author ON sightings(type, author, ts)")

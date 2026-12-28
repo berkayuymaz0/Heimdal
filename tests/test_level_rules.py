@@ -2,7 +2,7 @@
 import pytest
 
 from core import db
-from core.exploitability import already_reached, conflict_events, in_conflict, recompute
+from core.exploitability import already_reached, conflict_events, in_conflict, raised_since, recompute
 from core.provenance import group_of
 from tests.test_integrity import CVE, dbx  # noqa: F401
 
@@ -164,17 +164,87 @@ def test_sent_rise_then_drop_is_restore(dbx):
     assert events(dbx) == [("level", 0, 3, 1), ("drop", 3, 0, 1), ("restore", 0, 3, 1)]
 
 
-def test_cancelled_rise_is_not_last_change(dbx):
+@pytest.mark.parametrize("emit", [True, False])
+def test_cancelled_rise_is_not_last_change(dbx, emit):
     """İptal edilmiş E1 yükselmesi, sonraki 3→1 düşüşünde "son yükselme" olarak geri gelmez."""
     db.add_evidence(dbx, CVE, "poc_github", "poc", "p", seen_is_date=True)
     recompute(dbx, {CVE})
     dbx.execute("DELETE FROM evidence")
     recompute(dbx, {CVE})
+    dbx.execute("UPDATE events SET at = '2026-12-20T00:00:00Z'")
     _active(dbx, "cisa_kev")
     db.add_evidence(dbx, CVE, "poc_github", "poc", "p2", seen_is_date=True)
     dbx.execute("DELETE FROM evidence WHERE kind='active'")
+    recompute(dbx, {CVE}, emit_events=emit)
+    # Bildirimli turda iptal edilen E3'ün yerine şimdiki E1 yükselmesi yazılır; son yükselme odur
+    now_at = dbx.execute("SELECT at FROM events WHERE notified = 0").fetchone()
+    assert lvl(dbx) == 1 and last_change(dbx) == (now_at[0] if emit else None) != "2026-12-20T00:00:00Z"
+
+
+# ---------------- İptal edilen yükselmeden geriye kalan ----------------
+
+def _to(c, level, source="cisa_kev", emit=True, date=None):
+    """E3 kanıtını siler, alt seviyenin kanıtını bırakır ya da ekler."""
+    c.execute("DELETE FROM evidence")
+    if level:
+        db.add_evidence(c, CVE, "metasploit", {1: "poc", 2: "weaponized"}[level], "m", seen_is_date=date is None,
+                        source_date=date)
+    return recompute(c, {CVE}, emit_events=emit, source=source)
+
+
+@pytest.mark.parametrize("level", [2, 1])
+def test_remaining_rise_is_announced(dbx, level):
+    _active(dbx, "cisa_kev")
+    assert _to(dbx, level) == 1
+    assert events(dbx) == [("level", 0, 3, 2), ("drop", 3, level, 2), ("level", 0, level, 0)]
+    # Kaynak: bu seviyenin kanıtını veren (iptal edileni tetikleyen CISA değil)
+    assert dbx.execute("SELECT source FROM events WHERE notified = 0").fetchone()[0] == "metasploit"
+    assert last_change(dbx) is not None and raised_since(dbx, "2000-01-01T00:00:00Z") == {CVE: level}
+
+
+def test_remaining_rise_keeps_cancelled_source_if_it_supports_level(dbx):
+    _active(dbx, "circl")
+    db.add_evidence(dbx, CVE, "metasploit", "poc", "m", seen_is_date=True)
+    db.add_evidence(dbx, CVE, "circl", "poc", "p", seen_is_date=True)
+    dbx.execute("DELETE FROM evidence WHERE kind = 'active'")
+    recompute(dbx, {CVE}, source="circl")
+    assert dbx.execute("SELECT source FROM events WHERE notified = 0").fetchone()[0] == "circl"
+
+
+def test_remaining_rise_written_once_from_lowest_level(dbx):
+    db.add_evidence(dbx, CVE, "nuclei", "weaponized", "n", seen_is_date=True)
     recompute(dbx, {CVE})
-    assert lvl(dbx) == 1 and last_change(dbx) is None
+    _active(dbx, "cisa_kev")
+    _to(dbx, 1)
+    assert events(dbx) == [("level", 0, 2, 2), ("level", 2, 3, 2), ("drop", 3, 1, 2), ("level", 0, 1, 0)]
+
+
+def test_no_remaining_rise_at_or_below_start(dbx):
+    _to(dbx, 1)
+    dbx.execute("UPDATE events SET notified = 1")
+    _active(dbx, "cisa_kev")
+    _to(dbx, 1)
+    assert pending(dbx) == [] and lvl(dbx) == 1
+    _active(dbx, "cisa_kev")
+    _to(dbx, 0)
+    assert pending(dbx) == [] and lvl(dbx) == 0
+
+
+def test_no_remaining_rise_when_already_announced(dbx):
+    _to(dbx, 2)
+    dbx.execute("UPDATE events SET notified = 1")
+    _to(dbx, 0)
+    _active(dbx, "cisa_kev")
+    _to(dbx, 2)
+    assert pending(dbx) == [] and lvl(dbx) == 2
+
+
+@pytest.mark.parametrize("kw", [{"emit": False}, {"source": "onarım"}, {"source": "exploitdb"}, {"date": "2020-01-01"}])
+def test_no_remaining_rise_in_silent_corrective_or_old(dbx, kw):
+    """Sessiz tur, onarım/göç ve eski tarihli kanıt bildirim üretmez."""
+    _active(dbx, "cisa_kev")
+    _to(dbx, 2, **kw)
+    assert pending(dbx) == [] and lvl(dbx) == 2 and raised_since(dbx, "2000-01-01T00:00:00Z") == {}
 
 
 # ---------------- Çelişki ----------------

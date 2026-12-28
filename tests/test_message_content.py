@@ -1,4 +1,6 @@
 """Bildirim ve bot mesajlarının içeriği: doğru liste bağlantısı, güncel seviye, gündem tanımı, uyarı satırları."""
+import html
+import random
 import re
 from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qsl, urlsplit
@@ -7,8 +9,8 @@ import pytest
 
 from api import filters
 from api.routes.stats import stats
-from core import db, notifier, telegram, telegram_bot
-from core.exploitability import raised_since
+from core import db, exploitability, notifier, telegram, telegram_bot
+from core.exploitability import raised_since, recompute
 from tests.test_integrity import CVE, dbx  # noqa: F401
 from tests.test_telegram import tg  # noqa: F401
 from tests.test_telegram_queue import BAD, GOOD1, _events, out, q  # noqa: F401
@@ -42,6 +44,12 @@ def test_payload_urgent_flag():
     # Gündem bildirimi yeni bir sömürü haberi değildir, E3 için de ekranda kalmaz
     assert notifier._trend_payloads([e(1001, 3, seen_24h=9)])[0]["urgent"] is False
     assert notifier._minimal_payload([e(1001, 3, kind="trend")])[0]["urgent"] is False
+
+
+def test_urgent_summary_is_not_replaced_by_later_one():
+    """Aynı etiketli bildirim öncekinin yerine geçer: E3 özeti sonraki E1/E2 özetiyle kapanmamalı."""
+    tag = lambda lvl: notifier._payloads([e(1000 + i, lvl) for i in range(5)])[0]["tag"]
+    assert tag(3) == "heimdal-summary-e3" and tag(2) == tag(1) == "heimdal-summary"
 
 
 def test_push_trend_says_people():
@@ -110,6 +118,7 @@ def test_raised_since_uses_current_level_once(dbx):
     ([(2, 3, "level", 1), (3, 2, "drop", 1), (2, 3, "restore", 1)], 3, 3),
     ([(0, 2, "late", 1)], 2, None),                                               # eski kanıt yeni gelişme değil
     ([(0, 3, "level", 0)], 3, 3),                                                 # bildirimi bekleyen de sayılır
+    ([(0, 2, "late", 1), (2, 3, "level", 1), (3, 2, "drop", 1)], 2, None),       # E2'yi geç kanıt verdi, E3 kalmadı
     ([(2, 2, "trend", 1), (2, 3, "level", 1)], 3, 3),
 ])
 def test_raised_since_counts_only_kept_rises(dbx, steps, level, expected):
@@ -130,6 +139,93 @@ def test_raised_since_window_and_listed_only(dbx):
     vuln(dbx, CVE, 2)
     step(dbx, CVE, 3, 2, "drop", at="2026-01-03T00:00:00Z")
     assert CVE not in raised_since(dbx, "2026-01-02T00:00:00Z")
+
+
+# ---------------- Sayılan ile bağlantının açtığı liste ----------------
+
+KIND = {1: "poc", 2: "weaponized", 3: "active"}
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """recompute'un saati; testler ilerletir. Geçmişte başlar: gelecek tarihli kanıtın tarihi atılırdı."""
+    t = [datetime(2026, 1, 1, tzinfo=timezone.utc)]
+    monkeypatch.setattr(exploitability, "now", lambda: iso(t[0]))
+    return t
+
+
+def iso(t):
+    return t.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def go(conn, clock, cve, level, hours=1, source="s", emit=True, fresh=True, sent=False):
+    """CVE'nin kanıtını bu seviyeye getirip gerçek recompute'u çalıştırır; sent: bekleyen olaylar gönderildi."""
+    clock[0] += timedelta(hours=hours)
+    conn.execute("DELETE FROM evidence WHERE cve_id = ?", (cve,))
+    db.ensure_vuln(conn, cve)
+    if level:
+        db.add_evidence(conn, cve, source, KIND[level], "u", source_date=iso(clock[0])[:10] if fresh else "2020-01-01")
+    recompute(conn, {cve}, emit_events=emit, source=source)
+    if sent:
+        conn.execute("UPDATE events SET notified = 1 WHERE notified = 0")
+
+
+def linked(conn, now):
+    """Günlük özetteki bağlantının API'den getirdiği CVE'ler."""
+    url = html.unescape(re.search(r'href="([^"]+)">Yükselenleri', telegram_bot.compose_digest(conn, now, "https://h"))[1])
+    where, args, _ = filters.build(filters.parse(dict(parse_qsl(urlsplit(url).query))), now=now)
+    return {r[0] for r in conn.execute(f"SELECT v.cve_id FROM vulns v WHERE {' AND '.join(where)}", args)}
+
+
+@pytest.mark.parametrize("old,levels,expected", [
+    (0, (3, 2), 2), (0, (3, 1), 1), (1, (3, 2), 2), (0, (3, 0, 3), 3), (2, (3, 2, 3), 3),
+])
+def test_digest_link_lists_what_it_counts(dbx, clock, old, levels, expected):
+    if old:
+        go(dbx, clock, CVE, old, sent=True)
+        clock[0] += timedelta(days=3)
+    for level in levels:
+        go(dbx, clock, CVE, level, sent=True)
+    assert raised_since(dbx, iso(clock[0] - timedelta(hours=24))) == {CVE: expected}
+    assert linked(dbx, clock[0]) == {CVE}
+
+
+def test_last_change_repair_is_one_time_and_silent(dbx, clock):
+    go(dbx, clock, CVE, 3, sent=True)
+    go(dbx, clock, CVE, 2)
+    good = dbx.execute("SELECT last_change FROM vulns").fetchone()[0]
+    before = dbx.execute("SELECT COUNT(*) FROM events").fetchone()[0]
+    dbx.execute("UPDATE vulns SET last_change = NULL")
+    db._repair_last_change(dbx)                      # işaret duruyor: dokunmaz
+    assert dbx.execute("SELECT last_change FROM vulns").fetchone()[0] is None
+    dbx.execute("DELETE FROM feed_items WHERE item_key = 'last-change:1'")
+    db._repair_last_change(dbx)
+    assert dbx.execute("SELECT last_change FROM vulns").fetchone()[0] == good is not None
+    assert dbx.execute("SELECT COUNT(*) FROM events").fetchone()[0] == before
+
+
+def test_random_histories_nothing_counted_is_missing_from_list(dbx, clock):
+    # Her CVE kısa bir geçmiş yaşar: uzun geçmişte her yükselme 14 gün kuralıyla "geri yükselme" olurdu
+    rng, extras = random.Random(12), 0
+    for i in range(1500):
+        go(dbx, clock, f"CVE-2026-{4000 + i // 5}", rng.randrange(4), hours=rng.choice((0, 1, 5)), source=rng.choice("ab"),
+           emit=rng.random() < .8, fresh=rng.random() < .8, sent=rng.random() < .5)
+        since = iso(clock[0] - timedelta(hours=24))
+        counted = raised_since(dbx, since)
+        if not counted:
+            continue
+        listed = linked(dbx, clock[0])
+        assert counted.keys() <= listed
+        # Listede olup sayılmayan: dönem içinde yükselmiş ama döneme zaten o seviyede ya da üstünde başlamış
+        # (ör. E3 → E0 → başka kaynaktan E3); liste son yükselmeyi, özet dönem boyunca kazanılanı gösterir
+        for cve in listed - counted.keys():
+            extras += 1
+            was, top, level = dbx.execute(
+                "SELECT (SELECT old_level FROM events WHERE cve_id = v.cve_id AND at >= ? ORDER BY at, id LIMIT 1),"
+                " (SELECT MAX(new_level) FROM events WHERE cve_id = v.cve_id AND at >= ? AND kind = 'level'"
+                "  AND notified != 2), e_level FROM vulns v WHERE cve_id = ?", (since, since, cve)).fetchone()
+            assert was >= min(top, level)
+    assert extras
 
 
 # ---------------- Günlük özet ve /durum ----------------
@@ -183,6 +279,13 @@ def test_vulncheck_only_line(dbx):
     assert "resmî doğrulama yok" in notifier._payloads([e(1001, 3, e3_basis="VulnCheck")])[0]["body"]
     vuln(dbx, CVE, 3, e3_basis="VulnCheck")
     assert "resmî doğrulama yok" in telegram_bot.cve_reply(dbx, CVE, None)
+
+
+def test_unconfirmed_e3_does_not_claim_confirmation():
+    parts = {"label": "VulnCheck KEV", "detail": "", "more": 1}
+    text = telegram.messages([e(1001, 3, e3_basis="CIRCL, VulnCheck", why_parts=parts)])[0]
+    assert "➕ 1 kaynak daha bildiriyor" in text and "doğruluyor" not in text
+    assert "➕ 1 kaynak daha doğruluyor" in telegram.messages([e(1001, 3, why_parts=parts)])[0]
 
 
 def test_missing_record_line(dbx):

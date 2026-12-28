@@ -241,7 +241,8 @@ def _single_level(e, base: str | None) -> str:
                 body = f"<b>{_esc(label)}</b>" + (f"\n{_esc(detail)}" if detail else "")
             out.append(f"<blockquote>{body}</blockquote>")
             if p["more"] > 0:
-                out.append(f"➕ {p['more']} kaynak daha doğruluyor")
+                verb = "bildiriyor" if lvl == 3 and e.get("e3_basis") else "doğruluyor"
+                out.append(f"➕ {p['more']} kaynak daha {verb}")
         else:
             out.append(f"<blockquote>{_esc(e['why'])}</blockquote>")
     tail = [x for x in (_risk_line(e), _open_link(e["cve_id"], base)) if x]

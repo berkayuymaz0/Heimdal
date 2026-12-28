@@ -220,9 +220,8 @@ def compose_digest(conn, now: datetime | None = None, base: str | None = None) -
     now = now or datetime.now(timezone.utc)
     since = (now - timedelta(hours=24)).strftime("%Y-%m-%dT%H:%M:%SZ")
     raised = raised_since(conn, since)
-    rows = _rows(conn, "v.e_level >= 2 AND v.cve_id IN (SELECT value FROM json_each(?))",
-                 (json.dumps([c for c, lvl in raised.items() if lvl >= 2]),))
-    top = sorted(rows, key=lambda r: (-r["lvl"], -(r["epss"] or 0)))
+    rows = _rows(conn, "v.cve_id IN (SELECT value FROM json_each(?))", (json.dumps(list(raised)),))
+    top = sorted((r for r in rows if raised[r["cve_id"]] >= 2), key=lambda r: (-r["lvl"], -(r["epss"] or 0)))
     internet = [r for r in top if r["exposure"]]
     other = [r for r in top if not r["exposure"]]
 
@@ -248,7 +247,8 @@ def compose_digest(conn, now: datetime | None = None, base: str | None = None) -
         f"SELECT e_level, COUNT(*) FROM vulns WHERE e_level >= 2 AND {db.LISTED} GROUP BY e_level")}
     out += ["", f"📊 Toplam: 🔴 E3 {_fmt(total.get(3, 0))} · 🟠 E2 {_fmt(total.get(2, 0))}"]
     if base:
-        url, label = ((base + telegram.summary_url(raised.values()), "Yükselenleri Heimdal'da gör") if raised
+        # Liste güncel seviyeye göre süzer (yükselmeden sonra geç kanıtla daha da çıkmış olabilir)
+        url, label = ((base + telegram.summary_url(r["lvl"] for r in rows), "Yükselenleri Heimdal'da gör") if rows
                       else (base, "Heimdal'da aç"))
         out.append(f'🔗 <a href="{html.escape(url)}">{label}</a>')
     return "\n".join(out)
