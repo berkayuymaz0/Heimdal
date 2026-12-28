@@ -10,13 +10,15 @@ import ssl
 import tarfile
 import threading
 import time
+from concurrent.futures import Future
+from types import SimpleNamespace
 
 import pytest
 import requests
 
 import collectors
 from api.routes import system
-from collectors import cvelist, vulnrichment
+from collectors import cvelist, patchstatus, vulnrichment
 from collectors import poctrust as pt
 from collectors.base import Collector
 from collectors.patchstatus import PatchStatusCollector
@@ -190,17 +192,78 @@ def test_five_minute_source_runs_in_every_round(dbx, monkeypatch):  # noqa: F811
     assert order == ["x", "x"]
 
 
+class _SimulatedTime:
+    """Sahte saat. İşçi havuzunun her işçisinin kendi saati vardır; her an yalnızca saati en geride olan işçi ilerler, havuz son işçi
+    bitince biter. Gerçek iş parçacıklarının sırası sonucu etkilemez: ortak bir saatte işçiler birbirinin süresini tüketir, tur
+    yüke göre dakikalarca farklı çıkardı."""
+
+    def __init__(self):
+        self.main, self._local = time.time(), threading.local()
+
+    def now(self):
+        worker = getattr(self._local, "worker", None)
+        return worker.clock if worker else self.main
+
+    def sleep(self, seconds):
+        if worker := getattr(self._local, "worker", None):
+            worker.clock += seconds
+            worker.paused.set()
+            worker.go.wait()
+            worker.go.clear()
+        else:
+            self.main += seconds
+
+    def pool(self, max_workers):
+        return _SimulatedPool(self, max_workers)
+
+
+class _SimulatedPool:
+    def __init__(self, sim, max_workers):
+        self.sim, self.max_workers = sim, max_workers
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def map(self, fn, items):
+        jobs = [(i, item) for i, item in enumerate(items)][::-1]
+        futures = [Future() for _ in jobs]
+        workers = [SimpleNamespace(clock=self.sim.main, go=threading.Event(), paused=threading.Event(), done=False)
+                   for _ in range(min(self.max_workers, len(jobs)))]
+
+        def run(worker):
+            self.sim._local.worker = worker
+            worker.go.wait()
+            worker.go.clear()
+            while jobs:
+                i, item = jobs.pop()
+                try:
+                    futures[i].set_result(fn(item))
+                except Exception as e:
+                    futures[i].set_exception(e)
+            worker.done = True
+            worker.paused.set()
+        for w in workers:
+            threading.Thread(target=run, args=(w,), daemon=True).start()
+        while waiting := [w for w in workers if not w.done]:
+            w = min(waiting, key=lambda w: w.clock)
+            w.go.set()
+            assert w.paused.wait(30), "işçi ilerlemiyor"
+            w.paused.clear()
+        self.sim.main = max([self.sim.main, *(w.clock for w in workers)])
+        return [f.result() for f in futures]
+
+
 @pytest.mark.parametrize("addresses", [1, 2, 4, 8])
 def test_round_of_all_sources_in_a_silent_outage_stays_under_the_watchdog(dbx, monkeypatch, addresses):  # noqa: F811
     """Paketler düşürülüyor (bağlantı reddedilmez, zaman aşımına uğrar). Bağlantı sınırı sunucunun her adresi için ayrı
-    işler. Gerçek toplayıcılar, sahte saat; 8 işçili kaynakta bekleme işçilere bölünür."""
-    main, clock = threading.get_ident(), [time.time()]
-
-    def advance(seconds):
-        clock[0] += seconds if threading.get_ident() == main else seconds / PatchStatusCollector.workers
+    işler. Gerçek toplayıcılar, sahte saat."""
+    sim = _SimulatedTime()
 
     def connect(address, timeout=None, *a, **kw):
-        advance(timeout * addresses)
+        sim.sleep(timeout * addresses)
         raise socket.timeout("timed out")
     for token in ("GITHUB_TOKEN", "VULNCHECK_API_TOKEN"):
         monkeypatch.setenv(token, "t")
@@ -212,12 +275,14 @@ def test_round_of_all_sources_in_a_silent_outage_stays_under_the_watchdog(dbx, m
     s = Scanner(collectors.ALL)
     with monkeypatch.context() as m:
         m.setattr("urllib3.connection.connection.create_connection", connect)
-        m.setattr(time, "time", lambda: clock[0])
-        m.setattr(time, "monotonic", lambda: clock[0])
-        m.setattr(time, "sleep", advance)
-        t0 = clock[0]
+        m.setattr(time, "time", sim.now)
+        m.setattr(time, "monotonic", sim.now)
+        m.setattr(time, "sleep", sim.sleep)
+        m.setattr(patchstatus, "ThreadPoolExecutor", sim.pool)
+        m.setattr(cvelist, "ThreadPoolExecutor", sim.pool)
+        t0 = sim.main
         res = s.scan(force=True)
-        minutes = (clock[0] - t0) / 60
+        minutes = (sim.main - t0) / 60
     assert s.round_failed(res) is True and len(res) == len(collectors.ALL) + 1
     assert minutes * 60 < scanner_mod.STALL_SECONDS < scanner_mod.WATCHDOG_SECONDS, f"{minutes:.0f} dakika"
 
