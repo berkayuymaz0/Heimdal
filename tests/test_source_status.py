@@ -155,6 +155,81 @@ def test_certfr_keeps_warning_when_both_feeds_unchanged(dbx, monkeypatch):
     assert c.run(dbx).get("unchanged") and tuple(state(dbx, "certfr")) == before
 
 
+@pytest.fixture
+def certfr(dbx, monkeypatch):
+    """İki CERT-FR beslemesi: pages[tür] değişince besleme yenidir, yoksa 304. Belgenin CVE'leri `cves`'ten gelir."""
+    db.set_source_state(dbx, "certfr", "ok")
+    site = mock.Mock(pages={}, cves={})
+
+    def item(link, cve):
+        return (f"<item><title>x {cve}</title><link>{link}</link><guid>{link}</guid><pubDate>{ago(days=3)[:10]}</pubDate></item>")
+
+    def publish(kind, *nums):
+        links = [f"https://www.cert.cyber.gouv.fr/{kind}/CERTFR-2026-{kind[:3].upper()}-{n:03}/" for n in nums]
+        body = "".join(item(link, f"CVE-2026-{1000 + n}") for link, n in zip(links, nums))
+        site.pages[kind] = f"<rss><channel>{body}</channel></rss>".encode()
+        return links
+    site.publish = publish
+    site.fresh = set()
+
+    def fetch(url, **kw):
+        kind = url.split("/")[3]
+        if kind not in site.fresh:
+            raise http.NotModified(url)
+        site.fresh.discard(kind)
+        return mock.Mock(content=site.pages[kind])
+
+    def get(url, **kw):
+        if url.endswith("/feed/"):
+            return mock.Mock(content=site.pages[url.split("/")[3]])
+        names = [{"name": c} for c in site.cves.get(url.removesuffix("json/"), [])]
+        return mock.Mock(json=lambda: _certfr_doc("x") | {"cves": names, "content": ""})
+    monkeypatch.setattr(feeds.http, "get", get)
+
+    def run(*fresh):
+        site.fresh = set(fresh)
+        c = feeds.CertFrCollector()
+        monkeypatch.setattr(c, "fetch", fetch)
+        c.run(dbx)
+        return tuple(state(dbx, "certfr"))
+    site.run = run
+    return site
+
+
+def test_certfr_unchanged_feed_keeps_its_unread_items(dbx, certfr):
+    """Bir besleme 304, diğeri yeni: 304 verenin okunamayan öğesi uyarıda kalır, kendi beslemesi değişince biter."""
+    alert, = certfr.publish("alerte", 1)
+    good = certfr.publish("avis", 2, 3)
+    certfr.cves = {u: ["CVE-2026-0002"] for u in good}
+    status, msg = certfr.run("avis", "alerte")
+    assert status == "warn" and "1 öğede CVE okunamadı" in msg
+    certfr.publish("avis", 2, 3, 4)                                            # 4. bildirim de okunamıyor
+    assert "2 öğede CVE okunamadı" in certfr.run("avis")[1]
+    assert "2 öğede CVE okunamadı" in certfr.run()[1]
+    certfr.publish("avis", 2, 3)
+    status, msg = certfr.run("avis")
+    assert status == "warn" and "1 öğede CVE okunamadı" in msg
+    certfr.publish("alerte", 5)
+    certfr.cves["https://www.cert.cyber.gouv.fr/alerte/CERTFR-2026-ALE-005/"] = ["CVE-2026-0005"]
+    assert certfr.run("alerte")[0] == "ok" and certfr.run()[0] == "ok"
+
+
+def test_certfr_unread_item_repaired_on_reread_ends_warning(dbx, certfr):
+    """Besleme aylarca değişmeyebilir: yeniden okunan bildirim artık okunabiliyorsa uyarı beslemeyi beklemez."""
+    alert, = certfr.publish("alerte", 1)
+    certfr.publish("avis", 2)
+    certfr.cves = {"https://www.cert.cyber.gouv.fr/avis/CERTFR-2026-AVI-002/": ["CVE-2026-0002"]}
+    assert certfr.run("avis", "alerte")[0] == "warn"
+
+    def reread():
+        dbx.execute("UPDATE feed_items SET item_key = 'reread:2026-01-01T00:00:00Z' WHERE item_key LIKE 'reread:%'")
+        dbx.commit()
+        return certfr.run()
+    assert "1 öğede CVE okunamadı" in reread()[1]
+    certfr.cves[alert] = ["CVE-2026-0001"]
+    assert reread()[0] == "ok" and certfr.run()[0] == "ok"
+
+
 # ---------------- Kanıt sayıları ----------------
 
 def test_sources_count_includes_derived_sources(dbx):
@@ -177,6 +252,12 @@ def test_every_evidence_source_is_counted_once():
     names = [s for c in ALL for s in c.evidence_sources]
     assert len(names) == len(set(names)) and {"cisa_ssvc", "cna_exploits", "shadowserver", "circl_kev"} <= set(names)
     assert BY_NAME["exploitdb"].evidence_sources == ("exploitdb",)
+
+
+def test_patchstatus_declares_its_own_evidence_sources():
+    import inspect
+    from collectors import patchstatus
+    assert "evidence_sources = ()" in inspect.getsource(patchstatus.PatchStatusCollector)
 
 
 # ---------------- CVE Program: deltaLog ----------------
@@ -369,6 +450,110 @@ def test_empty_deltalog_is_an_error(dbx, monkeypatch, program, body):
     cursor(dbx, ago(hours=1))
     Site(monkeypatch, body)
     assert cvelist.CveListCollector().run(dbx)["status"] == "error"
+
+
+@pytest.fixture
+def refresh_three(dbx, monkeypatch):
+    track(dbx, cves(9), "2026-10-01")
+    cursor(dbx, ago(hours=1))
+    monkeypatch.setattr(cvelist.CveListCollector, "refresh_limit", 3)
+    return Site(monkeypatch, delta_log((ago(days=30), [])))
+
+
+def test_refresh_pauses_for_one_round_after_throttling(dbx, program, refresh_three):
+    """429'dan sonraki tur eski kayıtları yenilemez (yeni nesne: yeniden başlatma); değişen kayıtlar yine okunur."""
+    program.answer = lambda c: (c, None, "429") if c == "CVE-2026-1001" else _ok(c)
+    cvelist.CveListCollector().run(dbx)
+    assert len(program.asked) == 3
+    program.asked.clear()
+    program.answer = _ok
+    refresh_three.body = delta_log((ago(minutes=1), [CVE]), (ago(days=30), []))
+    cvelist.CveListCollector().run(dbx)
+    assert program.asked == [CVE]
+    cvelist.CveListCollector().run(dbx)
+    assert len(program.asked) == 4
+
+
+def test_throttled_deltalog_also_pauses_refresh(dbx, monkeypatch, program, refresh_three):
+    error = requests.HTTPError("429", response=mock.Mock(status_code=429))
+    with monkeypatch.context() as m:
+        m.setattr(cvelist.http, "get_conditional", mock.Mock(side_effect=error))
+        assert cvelist.CveListCollector().run(dbx)["status"] == "error"
+    cvelist.CveListCollector().run(dbx)
+    assert program.asked == []
+    cvelist.CveListCollector().run(dbx)
+    assert len(program.asked) == 3
+
+
+@pytest.mark.parametrize("status, err", [(429, "429"), (404, "404"), (500, "x")])
+def test_fetch_reports_the_status(monkeypatch, status, err):
+    monkeypatch.setattr(cvelist, "http_get", mock.Mock(side_effect=requests.HTTPError("x", response=mock.Mock(status_code=status))))
+    assert cvelist._fetch(CVE) == (CVE, None, err)
+
+
+def _body(content):
+    r = requests.Response()
+    r.status_code, r._content = 200, content
+    return r
+
+
+@pytest.mark.parametrize("content", [b"<html>", b"{", b"\xff\xfe\x00", b"null", b"[]", b""])
+@pytest.mark.parametrize("broken_net", [False, True])
+def test_undecodable_record_leaves_the_refresh_queue_but_unreachable_stays(dbx, monkeypatch, refresh_three, content, broken_net):
+    asked = []
+
+    def get(url, **kw):
+        cve = url.rsplit("/", 1)[1].removesuffix(".json")
+        asked.append(cve)
+        if cve > "CVE-2026-1002":
+            return _body(json.dumps(_ok(cve)[1]).encode())
+        if broken_net:
+            raise requests.ConnectionError("yok")
+        return _body(content)
+    monkeypatch.setattr(cvelist, "http_get", get)
+    for _ in range(2):
+        cvelist.CveListCollector().run(dbx)
+    assert sorted(asked[:3]) == cves(3) and sorted(asked[3:]) == (cves(3) if broken_net else cves(3, 1003))
+
+
+def test_undecodable_record_does_not_prolong_gap_and_changed_one_is_retried(dbx, monkeypatch, small_rounds):
+    track(dbx, cves(2), ago(hours=1))
+    cursor(dbx, ago(days=45))
+    Site(monkeypatch, delta_log((ago(hours=1), [CVE]), (ago(days=30), [])))
+    monkeypatch.setattr(cvelist, "http_get", lambda url, **kw: _body(b"<html>"))
+    assert [cvelist.CveListCollector().run(dbx)["status"] for _ in range(2)] == ["warn", "ok"]
+    assert dbx.execute("SELECT item_key FROM feed_items WHERE item_key LIKE 'retry:%'").fetchall()[0][0] == f"retry:{CVE}"
+
+
+BAD_TIMES = ["yok", "", None, 5, "2026-12-28", "2026-13-45T00:00:00.000Z", "2026-1-2T03:04:05.000Z"]
+
+
+def stored_cursor(c):
+    return [r[0][6:] for r in c.execute("SELECT item_key FROM feed_items WHERE source='cvelist' AND item_key LIKE 'delta:%'")]
+
+
+@pytest.mark.parametrize("bad", BAD_TIMES)
+def test_unparsable_fetch_time_is_ignored(dbx, monkeypatch, program, bad):
+    track(dbx, cves(2), ago(hours=1))
+    cursor(dbx, ago(hours=2))
+    newest = ago(minutes=5)
+    Site(monkeypatch, delta_log((newest, [CVE]), (bad, ["CVE-2026-9000"]), (ago(days=30), [])))
+    assert cvelist.CveListCollector().run(dbx)["status"] == "ok"
+    assert program.asked == [CVE] and stored_cursor(dbx) == [newest] and gap_key(dbx) is None
+    Site(monkeypatch, delta_log((bad, [CVE])))
+    assert cvelist.CveListCollector().run(dbx)["status"] == "error" and stored_cursor(dbx) == [newest]
+
+
+@pytest.mark.parametrize("bad", ["yok", "", "2026-13-45T00:00:00.000Z"])
+def test_unparsable_stored_cursor_recovers(dbx, monkeypatch, program, bad):
+    """Eski sürümün sakladığı bozuk imleç yerine son başarılı tur kullanılır."""
+    track(dbx, cves(2), ago(hours=1))
+    cursor(dbx, bad)
+    dbx.execute("UPDATE source_state SET last_ok = ?", (ago(hours=3),))
+    newest = ago(minutes=5)
+    Site(monkeypatch, delta_log((newest, [CVE]), (ago(hours=9), ["CVE-2026-9000"]), (ago(days=30), [])))
+    assert cvelist.CveListCollector().run(dbx)["status"] == "ok"
+    assert program.asked == [CVE] and stored_cursor(dbx) == [newest] and gap_key(dbx) is None
 
 
 # ---------------- EPSS ----------------

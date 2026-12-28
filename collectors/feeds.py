@@ -160,6 +160,8 @@ class FeedCollector(Collector):
             "SELECT substr(item_key, 7) FROM feed_items WHERE source = ? AND item_key LIKE 'retry:%'", (self.name,))}
         self._failed_again: set[str] = set()
         self._superseded: set[str] = set()
+        self._missed: dict[str, bool] = {}       # bu tur okunan öğeler: CVE'si var ama okunamadı mı
+        self._newly_missed: set[str] = set()     # onlardan ilk kez okunanlar (yenilenen öğe yeni uyarı başlatmaz)
         return super().run(conn)
 
     def _marked(self, conn, key: str) -> bool:
@@ -195,6 +197,7 @@ class FeedCollector(Collector):
         try:
             return self.fetch(self.feed_url).content
         except NotModified:
+            self._feed_unchanged = True
             # Besleme değişmedi ama bültenlerin kendisi değişmiş, okunamayan bülten kalmış ya da ilk geçiş bitmemiş olabilir
             if not (self._reread or self._retry or self._first_pass):
                 raise
@@ -246,8 +249,10 @@ class FeedCollector(Collector):
                 self._failed_again.add(key)
             return
         self._done.append(key)
-        if not again and self._missed_cves(item, cves):      # yenilemede sayılmaz: ilk okunuşunda bildirildi
+        self._missed[key] = self._missed_cves(item, cves)
+        if not again and self._missed[key]:      # yenilemede sayılmaz: ilk okunuşunda bildirildi
             self._unread_items = getattr(self, "_unread_items", 0) + 1
+            self._newly_missed.add(key)
             log.warning("%s: %s metninde CVE var ama okunamadı", self.name, item.get("link") or key)
         # process() CVE başına sonuç da döndürebilir: kind = {cve: (kind, snippet)}
         # Değerler (kind, cümle) ya da (kind, cümle, güven) olabilir (ör. Rapid7: kendi gözlemi yüksek güven)
@@ -689,8 +694,16 @@ _NOT_EXPLOITED = re.compile(
     rf"(?:encore |été |activement ){{0,3}}{_SEEN}(?!.*\bavant\b))", re.I)
 
 # Yadsıma yalnızca kapsamı daraltıyor ("N'a pas été exploitée massivement, mais une exploitation ciblée a été constatée").
-# Kapalı liste: karşıtlıktan hücre sonuna kadar yalnızca nitelikli, gerçekleşmiş bir sömürü cümlesi olmalı. Koşul, başka bir
-# açık, laboratuvar, ikinci bir olumsuzluk gibi her ek söz hücreyi olumsuz bırakır (yanlış E3, kaçırılandan kötüdür)
+# Kapalı liste: yadsıma ile karşıtlık arasında yalnızca kapsam ve zaman sözleri (_SCOPE), karşıtlıktan hücre sonuna kadar
+# yalnızca nitelikli, gerçekleşmiş bir sömürü cümlesi olmalı. Koşul, başka bir açık, laboratuvar, ikinci bir olumsuzluk gibi
+# her ek söz hücreyi olumsuz bırakır (yanlış E3, kaçırılandan kötüdür)
+_SCOPE = re.compile(
+    r"[\s*_]{0,3}(?:(?:cas d['’]|campagnes? d['’])?exploitations?|campagnes?|attaques?)?"
+    r"(?:,? (?:massive(?:s|ment)?|massifs?|généralisée?s?|(?:à|de) (?:grande|large) échelle|(?:de|en) masse|largement|étendue?s?"
+    r"|publi(?:c|que)s?|publiquement|actives?|activement|initialement|au départ|à l['’]origine|jusqu['’](?:ici|à présent)"
+    rf"|(?:de (?:manière|façon) )(?:massive|généralisée|étendue)|{_YET}"
+    r"|avant (?:le correctif|la publication(?: du correctif)?|la divulgation)|(?:n['’](?:a|ont) (?:pas |jamais |encore )?été )?"
+    rf"{_SEEN})){{0,6}}[\s*_]{{0,3}}", re.I)
 _CONTRAST = re.compile(r"[\s,;.(]{1,5}(?:mais|toutefois|cependant|néanmoins),? ")
 _HOW = r"(?:ciblée|active|limitée|ponctuelle|isolée|restreinte|sporadique)s?"
 _WHEN = (r"(?:(?: (?:le|en|depuis(?: le)?))? (?:\d{1,2}(?:er)?[ /.-])?(?:\d{1,2}[/.-]|(?:janvier|février|mars|avril|mai|juin|juillet"
@@ -706,8 +719,9 @@ _BUT_EXPLOITED = re.compile(
 def _denies_exploitation(cell: str) -> bool:
     """Hücre sömürünün olmadığını söylüyor ve ardından gerçekleşmiş bir sömürü bildirmiyor mu?"""
     m = _NOT_EXPLOITED.match(cell)
-    but = m and _CONTRAST.search(cell, m.end() - 1)
-    return bool(m) and not (but and _BUT_EXPLOITED.fullmatch(cell, but.end()))
+    but = m and _CONTRAST.search(cell, m.end())
+    return bool(m) and not (but and _SCOPE.fullmatch(cell, m.end(), but.start())
+                            and _BUT_EXPLOITED.fullmatch(cell, but.end()))
 
 
 def certfr_row_kind(row: str, below: str = "") -> str | None:
@@ -774,15 +788,19 @@ class CertFrCollector(FeedCollector):
         # İki besleme: biri değişmemişse (NotModified) diğeri yine işlenir; ikisi de değişmediyse tur "değişiklik yok"tur
         done, mentions, unchanged = [], {}, 0
         self._context = []
+        self._unread_marks: list[str] = []
         for self.feed_url in self.feeds:
-            self._done, self._mentions = [], {}
+            self._done, self._mentions, self._missed, self._newly_missed = [], {}, {}, set()
+            self._feed_unchanged = False
             try:
                 yield from super().collect()
             except NotModified:
                 unchanged += 1
+            self._unread_marks += self._unread_of_feed()
             done += self._done
             mentions.update(self._mentions)
         self._done, self._mentions = done, mentions
+        self._unread_items = len(self._unread_marks)
         # Onarımın kanıtını değiştirdiği bildirimler (core/db.py _repair_certfr_headers): beslemeden düşmüş olabilirler
         recheck = self._conn.execute("SELECT item_key FROM feed_items WHERE source = ? AND item_key LIKE 'recheck:%'"
                                      " LIMIT ?", (self.name, self.max_silent)).fetchall()
@@ -792,10 +810,23 @@ class CertFrCollector(FeedCollector):
             url = key.removeprefix("recheck:")
             yield from self._read({"guid": url, "link": url}, key, seen=True, silent=True)
 
+    def _unread_of_feed(self) -> list[str]:
+        """Beslemenin CVE'si okunamayan öğelerinin işaretleri ('missed:<besleme>|<öğe>'). Besleme 304 verdiyse öncekiler
+        durur (uyarı diğer besleme değişti diye kaybolmaz); yalnızca yeniden okunup CVE'si çıkarılabilen kalkar."""
+        prefix = f"missed:{self.feed_url}|"
+        before = {r[0] for r in self._conn.execute(
+            "SELECT item_key FROM feed_items WHERE source = ? AND substr(item_key, 1, ?) = ?",
+            (self.name, len(prefix), prefix))} if self._feed_unchanged else set()
+        return sorted({m for m in before if self._missed.get(m.removeprefix(prefix), True)}
+                      | {prefix + k for k in self._newly_missed})
+
     def after_sync(self, conn, records):
         touched = super().after_sync(conn, records)
         conn.executemany("DELETE FROM feed_items WHERE source = ? AND item_key = ?",
                          [(self.name, k) for k in self._done if k.startswith("recheck:")])
+        conn.execute("DELETE FROM feed_items WHERE source = ? AND item_key LIKE 'missed:%'", (self.name,))
+        conn.executemany("INSERT INTO feed_items(source, item_key, seen_at) VALUES (?,?,?)",
+                         [(self.name, k, db.now()) for k in self._unread_marks])
         return touched
 
     def claim_date(self, cve, url, doc_date, kind="active", confidence="high"):

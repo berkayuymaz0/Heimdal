@@ -114,6 +114,38 @@ NEGATED_ROWS += [f"Exploitation | {c} | CERT-FR | Validé" for c in (
     "Pas d'exploitation massive, mais une exploitation ciblée aurait été constatée",
     "Pas d'exploitation massive, mais une exploitation ciblée a été constatée, mais non confirmée",
     "Pas d'exploitation massive, mais son exploitation a été confirmée", "Pas d'exploitation massive ni ciblée constatée")]
+# Yadsıma ile karşıtlık arasında kapsam ve zaman sözlerinden başka bir şey var: beyan başka bir şey hakkında olabilir
+NEGATED_ROWS += [f"Exploitation | {c} | CERT-FR | Validé" for c in (
+    "Aucune exploitation connue. La faille voisine est corrigée, mais elle est activement exploitée",
+    "Aucune exploitation connue. Une autre vulnérabilité du produit est corrigée, mais une exploitation ciblée a été constatée",
+    "Aucune exploitation connue de cette faille. La CVE-2023-1234 est ancienne, mais une exploitation active a été confirmée",
+    "Pas d'exploitation connue ; tests en laboratoire uniquement, mais une exploitation active a été constatée",
+    "Aucune exploitation connue. Si le module est actif, le risque existe, mais une exploitation ciblée a été constatée",
+    "Aucune exploitation. Des rumeurs non vérifiées circulent, mais une exploitation active a été rapportée",
+    "Pas d'exploitation connue (faux positif : l'annonce de mai a été retirée), mais une exploitation active a été signalée",
+    "Aucune exploitation connue, contrairement à CVE-2023-1234, mais des attaques ciblées ont été observées",
+    "Aucune exploitation connue pour la version 9 (la version 8 n'est pas concernée), mais la vulnérabilité est activement exploitée",
+    "Aucune exploitation confirmée par l'éditeur ; un chercheur affirme le contraire, mais une exploitation active a été signalée",
+    "N'a pas été exploitée dans nos tests, mais une exploitation active a été signalée",
+    "Aucune vulnérabilité connue, mais une exploitation active a été signalée")]
+STATED_ROWS += [f"Exploitation | {c} | CERT-FR | Validé" for c in (
+    "Pas d'exploitation généralisée, mais des attaques ciblées ont été observées",
+    "Aucune exploitation de masse, cependant des cas d'exploitation ciblée ont été signalés par la CISA",
+    "N'est pas exploitée à grande échelle, mais elle est activement exploitée",
+    "Aucune exploitation connue avant le correctif, mais une exploitation ciblée a été constatée depuis le 4 mai 2026",
+    "Aucune exploitation connue à ce jour. Néanmoins, la vulnérabilité est exploitée activement",
+    "Pas d'exploitation connue à l'origine, mais une exploitation active a été détectée le 3 juin 2026",
+    "Aucune exploitation massive n'a été constatée à ce jour, mais une exploitation ciblée a été signalée",
+    "Aucune, mais une exploitation ciblée a été constatée")]
+
+
+@pytest.mark.parametrize("cell", [
+    "Aucune exploitation" + " connue" * 30000 + ", mais une exploitation ciblée a été constatée", "Aucune" + " massive, à ce jour" * 10000,
+    "Aucune exploitation" + " " * 100000 + "mais", "Aucune" + ", mais" * 30000, "Aucune exploitation n'a " + "été " * 40000 + ", mais x"])
+def test_certfr_hostile_cell_is_read_in_linear_time(cell):
+    started = time.perf_counter()
+    feeds.certfr_row_kind(f"| Exploitation | {cell} |")
+    assert time.perf_counter() - started < 0.5
 
 
 @pytest.mark.parametrize("row,active", [(r, False) for r in EMPTY_ROWS + NEGATED_ROWS] + [(r, True) for r in STATED_ROWS])

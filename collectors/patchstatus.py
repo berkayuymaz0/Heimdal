@@ -228,6 +228,7 @@ class PatchStatusCollector(Collector):
     name = "patchstatus"
     label = "Linux yama durumu (Red Hat, Ubuntu, Debian)"
     interval_minutes = 60
+    evidence_sources = ()        # yalnızca bağlam yazar
     snapshot = False
     slow = True
     per_run = 400

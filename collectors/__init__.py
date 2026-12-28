@@ -26,8 +26,6 @@ from .ycombinator import YcombinatorCollector
 from .zdi import ZdiCollector
 from .zeroday_itw import ZeroDayItwCollector
 
-PatchStatusCollector.evidence_sources = ()      # yalnızca bağlam yazar
-
 # Sıra önemli: önce evidence kaynakları; sonra yavaşlar (Collector.slow, bildirimler onlardan önce de gönderilir): PoC güven
 # analizi, CVE kayıtları, SSVC arşivi ve NVD, ardından yama durumu (güncel seviyeye göre seçer); en son EPSS (o tur
 # izlemeye giren her CVE'nin skorunu yazar)
