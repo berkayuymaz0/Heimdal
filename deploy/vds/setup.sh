@@ -43,6 +43,12 @@ $DOMAIN {
 	}
 }
 CADDY
+  # www kaydi da bu sunucuyu gosteriyorsa ana adrese yonlendir
+  apex_ip="$(getent ahostsv4 "$DOMAIN" | awk 'NR==1{print $1}' || true)"
+  www_ip="$(getent ahostsv4 "www.$DOMAIN" | awk 'NR==1{print $1}' || true)"
+  if [[ "$DOMAIN" != *.sslip.io ]] && [ -n "$www_ip" ] && [ "$www_ip" = "$apex_ip" ]; then
+    printf '\nwww.%s {\n\tredir https://%s{uri} permanent\n}\n' "$DOMAIN" "$DOMAIN" >> /etc/caddy/Caddyfile
+  fi
   caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
   systemctl enable caddy
   systemctl restart caddy
