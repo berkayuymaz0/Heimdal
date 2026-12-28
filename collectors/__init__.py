@@ -7,8 +7,8 @@ from .exploitdb import ExploitDbCollector
 from .android import AndroidCollector
 from .apple import AppleCollector
 from .feeds import (BleepingComputerCollector, CertCcCollector, CertFrCollector, ChromeCollector, CiscoCollector,
-                    CisaIcsCollector, FortinetCollector, HackerNewsCollector, HelpNetCollector, IvantiCollector,
-                    JpcertCollector, PaloAltoCollector, SecurityWeekCollector, TheRecordCollector)
+                    CisaIcsCollector, FortinetCollector, HackerNewsCollector, IvantiCollector,
+                    JpcertCollector, PaloAltoCollector, SecurityWeekCollector)
 from .kev import KevCollector
 from .metasploit import MetasploitCollector
 from .msrc import MsrcCollector
@@ -33,8 +33,8 @@ ALL = [
     ZeroDayItwCollector(), CertCcCollector(), JpcertCollector(), CertFrCollector(), CisaIcsCollector(),
     Rapid7Collector(),
     MetasploitCollector(), NucleiCollector(), ExploitDbCollector(), PocGithubCollector(), TrickestCollector(),
-    HackerNewsCollector(), BleepingComputerCollector(), SecurityWeekCollector(), TheRecordCollector(),
-    HelpNetCollector(), CirclCollector(), YcombinatorCollector(), CvemonCollector(), PocTrustCollector(), ZdiCollector(),
+    HackerNewsCollector(), BleepingComputerCollector(), SecurityWeekCollector(),
+    CirclCollector(), YcombinatorCollector(), CvemonCollector(), PocTrustCollector(), ZdiCollector(),
     CveListCollector(), VulnrichmentCollector(), NvdCollector(), PatchStatusCollector(), EpssCollector(),
 ]
 BY_NAME = {c.name: c for c in ALL}

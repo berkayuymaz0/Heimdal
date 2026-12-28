@@ -12,7 +12,7 @@ bir *kanıt seviyesi* (E-level) ve bu seviyeyi doğuran kanıtlar tutulur.
 
 \* `VULNCHECK_API_TOKEN` ile açılır (ücretsiz community hesabı).
 
-**Düşük güvenli** kanıtlar detayda gösterilir ama seviyeyi yükseltmez: The Hacker News ve BleepingComputer
+**Düşük güvenli** kanıtlar detayda gösterilir ama seviyeyi yükseltmez: The Hacker News, BleepingComputer ve SecurityWeek
 haber çıkarımları (belirsiz cümleler — "reportedly", "could be", "according to" — iddia sayılmaz), Rapid7'nin başkasından aktardığı sömürü/PoC bilgisi, CIRCL'deki ticari/topluluk KEV katalogları (Previdian, SiberKapan), Telegram/blog sömürü
 bildirimleri ve **şüpheli veya kaldırılmış PoC depoları**. EPSS, CVSS, SSVC Automatable ve ransomware bilgisi
 yalnızca sıralama/bağlam içindir.
@@ -37,7 +37,9 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 Sunucu açılır açılmaz tarama motoru başlar ve **5 dakikada bir** tarar (`HEIMDAL_SCAN_INTERVAL`, saniye).
 Her kaynak kendi en kısa periyoduna uyar (EUVD/MSRC 30 dk; EPSS, VulnCheck, CERT'ler, vendor blogları, Rapid7, ZDI ve Linux yama durumu 60 dk;
 NVD 2 sa; Apple 3 sa; Android 6 sa; Trickest 12 sa; diğerleri 5 dk).
-Haber kaynakları (The Hacker News, BleepingComputer, SecurityWeek, The Record, Help Net Security) yalnızca düşük güvenli kanıt üretir.
+Haber kaynakları (The Hacker News, BleepingComputer, SecurityWeek) yalnızca düşük güvenli kanıt üretir. BleepingComputer ve SecurityWeek
+özetlerinde CVE vermez: başlığı sömürü, 0-day veya KEV'den söz eden yazının sayfası okunur (yalnızca sitenin kendi alan adından). Site sayfayı
+vermezse (ör. bot denetimi) kaynak o tur "warn" durumuna geçer ("N haber sayfası okunamadı") ve yazı özetiyle işlenmiş sayılır.
 NVD kanıt üretmez; CVE kaydında eksik olan CVSS puanını/vektörünü ve "n/a" olan vendor/ürün bilgisini (NVD'nin CPE eşleşmesinden) tamamlar. CNA'nın verdiği değerin üzerine yazmaz.
 Bir bültenin ham metninde (bağlantı adresleri dahil) CVE olduğu hâlde hiç CVE çıkarılamazsa kaynak o tur "warn" durumuna geçer ("N öğede CVE okunamadı");
 uydurma numaralar, toplayıcının bilerek atladığı öğeler ve haber/Rapid7 yazılarında yalnızca bağlantıda geçen CVE'ler sayılmaz.
@@ -90,8 +92,9 @@ Arayüzden girilen değer aynı adlı ortam değişkeninin önüne geçer.
   veya iptal edilmiş abonelikler silinir.
   Bildirim olayın gerçekleştiği zamanı taşır (gecikmeli teslimde varış anını değil); 24 saatten eski olaylar
   (ör. uzun kesinti veya yedekten geri yükleme sonrası) bildirilmez.
-- Seviye yükselmesi olayı yalnızca kanıt gerçekten yeni olduğunda üretilir: bir kaynağın ilk taraması ve CVE Program'ın
-  birikmiş kayıtlarının ilk okunuşu seviyeyi sessizce günceller. Her olay onu tetikleyen kaynağı saklar (`/api/events`).
+- Seviye yükselmesi olayı yalnızca kanıt gerçekten yeni olduğunda üretilir: bir kaynağın ilk taraması, CVE Program'ın
+  birikmiş kayıtlarının ilk okunuşu ve önceki sürümün okuduğu bültenlerin yükseltmeden sonraki ilk yeniden okunuşu
+  (turda kaynak başına en fazla 40 bülten) seviyeyi sessizce günceller. Her olay onu tetikleyen kaynağı saklar (`/api/events`).
 - Son 14 günde aynı veya daha yüksek bir seviyeye yükselişi bildirilmiş bir CVE'nin geri yükselmesi bildirilmez.
   Yükselişi bildirilmemiş (ilk tarama, eski tarihli kanıt) bir CVE'de yalnızca seviyeyi düşüren kaynağın kendi kaydını
   geri eklemesi susturulur; başka bir kaynağın yükseltmesi bildirilir. Yanlış seviyeyi kaldıran onarım düşüşleri
@@ -148,12 +151,16 @@ Her grafiğin altında tablo görünümü vardır.
   - Kataloglar: KEV `dateAdded`, EUVD `exploitedSince`, VulnCheck `date_added`, Exploit-DB yayın tarihi,
     Project Zero keşif tarihi, CIRCL bildirim zamanı.
   - RSS/Atom bültenleri ve haberler (Cisco, Fortinet, Palo Alto, Chrome, Ivanti, CERT/CC, JPCERT, CERT-FR, Rapid7,
-    haber siteleri): öğenin yayın tarihi; güncellenen bülten yeni sürümüyle yeniden okunduğu için o sürümün tarihi.
-    CISA ICS: CSAF sürüm tarihi.
+    haber siteleri): öğenin yayın tarihi. Bülten güncellenirse (sürümü, tarihi veya beslemedeki metni değişirse) yeniden
+    okunur; sonradan eklenen sömürü/PoC beyanı Heimdal'ın gördüğü gün sayılır. CISA ICS: CSAF sürüm tarihi.
+  - CERT-FR ve JPCERT bülten değişse de beslemesini değiştirmez: son 30 günün bültenleri 6 saatte bir yeniden okunur.
+    CERT-FR'de sonradan eklenen beyan, onu anan (yoksa en son) revizyonun tarihini alır.
   - CISA SSVC: kararın zaman damgası; CNA exploit beyanı: CNA kaydının güncellenme tarihi. Değer yükselirse
     (poc → active) yükselmenin tarihi.
-  - MSRC: revizyon notu sömürüden söz ediyorsa ("Exploitation Detected") o revizyon; yoksa açığın ilk yayını.
-  - Sürekli yeniden okunan bültenler (MSRC, Apple, Android): ilk taramada bültenin yayın tarihi; sonraki turlarda
+  - MSRC: revizyon notu sömürüden söz ediyorsa ("Exploitation Detected") o revizyon; yoksa açığın ilk yayını. Her turda
+    son 3 ayın belgeleri denetlenir, son 30 günde güncellenmiş diğer aylar sırayla okunur (turda toplam en fazla 6 belge).
+    Microsoft beyanı geri çekerse (`Exploited:No`) MSRC kanıtı silinir ve seviye kalan kanıta göre düşer.
+  - Sürekli yeniden okunan bültenler (MSRC; Apple'ın son 45 günü, 25-80 bülten; Android'in son 6 ayı): ilk taramada bültenin yayın tarihi; sonraki turlarda
     yeni beliren sömürü notu Heimdal'ın gördüğü gün (not iki okuma arasında eklenmiştir). Sayfanın "son güncelleme"
     tarihi kullanılmaz: Android Mart bülteni Aralık'ta güncellenmiş görünür ama sömürü notu Mart'tan beri oradadır.
   - Tarih vermeyen kaynaklar (Metasploit, Nuclei, GitHub PoC, Trickest): ilk taramadan sonra gelen kanıtın görüldüğü

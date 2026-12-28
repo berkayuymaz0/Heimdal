@@ -1,12 +1,18 @@
 """RSS tabanlı kaynaklar: vendor PSIRT bültenleri ve güvenlik haberleri.
 
-Her RSS öğesi (guid + sürüm/tarih) bir kez işlenir. Vendor bültenleri için advisory'nin
+Her RSS öğesi (guid + sürüm/tarih + gövde özeti) bir kez işlenir; `reread_days` veren kaynakların son bültenleri
+(değişiklik beslemede görünmediği için) 6 saatte bir yeniden okunur. Vendor bültenleri için advisory'nin
 makine okunur detayı (CSAF / CVE JSON) çekilir ve resmi exploitation ifadesi sınıflanır.
 Vendor ifadeleri yüksek güvenli, haber çıkarımları düşük güvenlidir (seviyeyi yükseltmez).
 """
+import hashlib
 import logging
 import re
 import xml.etree.ElementTree as ET
+from datetime import datetime, timedelta, timezone
+from urllib.parse import urljoin, urlsplit
+
+import requests
 
 from core import db, http
 from core.http import NotModified
@@ -94,6 +100,13 @@ def csaf_workarounds(doc: dict) -> dict[str, str]:
     return out
 
 
+REREAD_HOURS = 6
+
+
+def _ago(**delta) -> str:
+    return (datetime.now(timezone.utc) - timedelta(**delta)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 class FeedCollector(Collector):
     snapshot = False
     feed_url = ""
@@ -109,8 +122,36 @@ class FeedCollector(Collector):
     # Yalnızca bazı CVE'ler için karar verildiyse (Ivanti) onlar; yalanlama da aynı kümeye bakar. None: hepsi
     _subjects = None
 
+    # Yayımlandıktan sonraki bu kadar gün boyunca bülten, beslemede değişmese de 6 saatte bir yeniden okunur (0: kapalı)
+    reread_days = 0
+    # Eski sürümün okuduğu öğelerden bir turda en fazla bu kadarı yeniden okunur; kalanı sonraki tura kalır
+    max_silent = 40
+
     def item_key(self, item: dict) -> str:
+        body = hashlib.sha256((item.get("description") or "").encode()).hexdigest()[:12]
+        return f"{self._old_key(item)}|{body}"
+
+    @staticmethod
+    def _old_key(item: dict) -> str:
+        """Gövde özeti eklenmeden önceki sürümlerin anahtarı."""
         return f"{item.get('guid') or item.get('link')}|{item.get('pubVersion') or item.get('pubDate') or ''}"
+
+    def _seen_keys(self, item: dict) -> set[str]:
+        """Öğenin (aynı guid) daha önce işlenmiş bütün sürümlerinin anahtarları."""
+        guid = str(item.get("guid") or item.get("link"))
+        return {r[0] for r in self._conn.execute(      # '}' ASCII'de '|' karakterinden hemen sonra gelir
+            "SELECT item_key FROM feed_items WHERE source = ? AND item_key >= ? AND item_key < ?",
+            (self.name, f"{guid}|", f"{guid}}}"))}
+
+    def _last_reread(self) -> str:
+        """Son yeniden okuma turunun zamanı; hiç yapılmadıysa boş."""
+        key = self._conn.execute("SELECT MAX(item_key) FROM feed_items WHERE source = ? AND item_key LIKE 'reread:%'",
+                                 (self.name,)).fetchone()[0]
+        return (key or "").removeprefix("reread:")
+
+    def run(self, conn):
+        self._silent_reads, self._postponed, self._reread = 0, set(), False
+        return super().run(conn)
 
     def process(self, item: dict) -> tuple[set[str], str | None, str | None, str]:
         """(cve'ler, kind, kanıt cümlesi, url) döner."""
@@ -138,8 +179,18 @@ class FeedCollector(Collector):
         self._context = getattr(self, "_context", [])
         self._context += [(cve, "workaround", text, url, date) for cve, text in csaf_workarounds(csaf).items()]
 
+    def _feed(self) -> bytes:
+        try:
+            return self.fetch(self.feed_url).content
+        except NotModified:
+            if not self._reread:
+                raise
+            return http.get(self.feed_url).content     # besleme değişmedi ama bültenlerin kendisi değişmiş olabilir
+
     def collect(self):
-        items = rss_items(self.fetch(self.feed_url).content)
+        self._reread = bool(self.reread_days) and self._last_reread() <= _ago(hours=REREAD_HOURS)
+        recent = _ago(days=self.reread_days)[:10]
+        items = rss_items(self._feed())
         if not items:  # beslemeler her zaman öğe içerir; boşsa adres/biçim değişmiştir
             raise RuntimeError(f"beslemede öğe yok, biçim değişmiş olabilir: {self.feed_url}")
         self._done, self._mentions = [], {}
@@ -147,51 +198,72 @@ class FeedCollector(Collector):
         self._own = getattr(self, "_own", set())
         self._affirmed = getattr(self, "_affirmed", set())
         for item in items:
-            key = self.item_key(item)
-            if self._conn.execute("SELECT 1 FROM feed_items WHERE source=? AND item_key=?",
-                                  (self.name, key)).fetchone():
+            key, old, seen = self.item_key(item), self._old_key(item), self._seen_keys(item)
+            if key in seen:
+                if self._reread and (_rss_date(item.get("pubDate")) or "") >= recent:
+                    yield from self._read(item, key, seen=True, again=True)
                 continue
-            self._text, self._skipped, self._subjects = None, False, None
-            try:
-                cves, kind, snippet, url = self.process(item)
-            except Exception as e:  # tek bozuk advisory tüm kaynağı kilitlemesin
-                if self.item_failed(item.get("link") or key, e):
-                    self._done.append(key)
+            # Bu sürümü gövde özeti tutmayan eski Heimdal okumuş: ne zaman değiştiği bilinmiyor, bildirim üretmez
+            silent = old in seen and not any(k.startswith(f"{old}|") for k in seen)
+            if silent and self._silent_reads >= self.max_silent:
+                self._postponed.add(self.feed_url)
                 continue
-            self._done.append(key)
-            if self._missed_cves(item, cves):
-                self._unread_items = getattr(self, "_unread_items", 0) + 1
-                log.warning("%s: %s metninde CVE var ama okunamadı", self.name, item.get("link") or key)
-            # process() CVE başına sonuç da döndürebilir: kind = {cve: (kind, snippet)}
-            # Değerler (kind, cümle) ya da (kind, cümle, güven) olabilir (ör. Rapid7: kendi gözlemi yüksek güven)
-            per = kind if isinstance(kind, dict) else {c: (kind, snippet) for c in cves}
-            # Tek konulu advisory (en fazla 3 CVE) veya başlıkta adı geçen CVE kaynağın kendi ürünü sayılır;
-            # "PAN-OS'ta OSS CVE'leri" gibi çok CVE'li etki bültenleri yabancı CVE'lere vendor adı yazmaz
-            title_cves = {norm_cve(c) for c in CVE_RE.findall(item.get("title") or "")}
-            for cve in cves:
-                self._mentions.setdefault(cve, item.get("title"))
-                if len(cves) <= 3 or cve in title_cves:
-                    self._own.add(cve)
-                k, snip, *conf = per.get(cve, (None, None))
-                if k == "active" and (conf[0] if conf else self.confidence) == "high":
-                    self._affirmed.add(cve)
-                if k:
-                    # Kanıt tarihi: öğenin yayın tarihi; güncellenen bülten yeni sürümüyle (yeni item_key) yeniden
-                    # işlendiğinden o sürümün tarihi olur. Heimdal'ın gördüğü an değil, kaynağın yayımladığı an.
-                    r = {"cve": cve, "kind": k, "url": url, "detail": f"{item.get('title', '')[:160]} — “{snip}”",
-                         "source_date": _rss_date(item.get("pubDate"))}
-                    if conf:
-                        r["confidence"] = conf[0]
-                    yield r
-            if self.records_denials and self.confidence == "high" and self._text and cves:
-                denied = classify_own(self._text, self._subjects or cves, page_level=self.page_level, fn=denial)
-                for cve, (dk, dsnip) in denied.items():
-                    if dk and per.get(cve, (None,))[0] != "active" and self._speaks_for(cve):
-                        self._context.append((cve, dk, f"{item.get('title', '')[:160]} — “{dsnip}”", url,
-                                              item.get("pubDate")))
+            self._silent_reads += silent
+            yield from self._read(item, key, seen=bool(seen), silent=silent)
+        if self.feed_url in self._postponed:
+            self._pending.pop(self.feed_url, None)     # ETag kaydedilmez: sonraki tur kalan öğeleri görsün
+
+    def _read(self, item: dict, key: str, seen: bool = False, silent: bool = False, again: bool = False):
+        """Tek öğeyi işler ve kanıt kayıtlarını üretir. seen: öğe (bu ya da önceki sürümü) daha önce okunmuştu;
+        again: aynı sürüm yenileniyor; silent: bulunan yenilikler bildirilmez."""
+        self._text, self._skipped, self._subjects = None, False, None
+        try:
+            cves, kind, snippet, url = self.process(item)
+        except Exception as e:  # tek bozuk advisory tüm kaynağı kilitlemesin
+            if self.item_failed(item.get("link") or key, e, again=again):
+                self._done.append(key)
+            return
+        self._done.append(key)
+        if not again and self._missed_cves(item, cves):      # yenilemede sayılmaz: ilk okunuşunda bildirildi
+            self._unread_items = getattr(self, "_unread_items", 0) + 1
+            log.warning("%s: %s metninde CVE var ama okunamadı", self.name, item.get("link") or key)
+        # process() CVE başına sonuç da döndürebilir: kind = {cve: (kind, snippet)}
+        # Değerler (kind, cümle) ya da (kind, cümle, güven) olabilir (ör. Rapid7: kendi gözlemi yüksek güven)
+        per = kind if isinstance(kind, dict) else {c: (kind, snippet) for c in cves}
+        # Tek konulu advisory (en fazla 3 CVE) veya başlıkta adı geçen CVE kaynağın kendi ürünü sayılır;
+        # "PAN-OS'ta OSS CVE'leri" gibi çok CVE'li etki bültenleri yabancı CVE'lere vendor adı yazmaz
+        title_cves = {norm_cve(c) for c in CVE_RE.findall(item.get("title") or "")}
+        for cve in cves:
+            self._mentions.setdefault(cve, item.get("title"))
+            if len(cves) <= 3 or cve in title_cves:
+                self._own.add(cve)
+            k, snip, *conf = per.get(cve, (None, None))
+            if k == "active" and (conf[0] if conf else self.confidence) == "high":
+                self._affirmed.add(cve)
+            if k:
+                # Kanıt tarihi: öğenin yayın tarihi (Heimdal'ın gördüğü an değil, kaynağın yayımladığı an). Daha önce
+                # okunmuş öğede yeni beliren beyan yayın gününde yoktu: claim_date eklendiği günü verir.
+                date = _rss_date(item.get("pubDate"))
+                if seen:
+                    date = self.claim_date(cve, url, date, k, conf[0] if conf else self.confidence)
+                r = {"cve": cve, "kind": k, "url": url, "detail": f"{item.get('title', '')[:160]} — “{snip}”",
+                     "source_date": date, "silent": silent}
+                if conf:
+                    r["confidence"] = conf[0]
+                yield r
+        if self.records_denials and self.confidence == "high" and self._text and cves:
+            denied = classify_own(self._text, self._subjects or cves, page_level=self.page_level, fn=denial)
+            for cve, (dk, dsnip) in denied.items():
+                if dk and per.get(cve, (None,))[0] != "active" and self._speaks_for(cve):
+                    self._context.append((cve, dk, f"{item.get('title', '')[:160]} — “{dsnip}”", url,
+                                          item.get("pubDate"), silent))
 
     def after_sync(self, conn, records):
         ts = db.now()
+        if self._reread:
+            conn.execute("DELETE FROM feed_items WHERE source = ? AND item_key LIKE 'reread:%'", (self.name,))
+            self._done.append(f"reread:{ts}")
+        conn.executemany("DELETE FROM http_cache WHERE url = ?", [(u,) for u in self._postponed])
         conn.executemany("INSERT OR IGNORE INTO feed_items(source, item_key, seen_at) VALUES (?,?,?)",
                          [(self.name, k, ts) for k in self._done])
         own = getattr(self, "_own", set())
@@ -204,8 +276,9 @@ class FeedCollector(Collector):
             conn.execute("DELETE FROM context WHERE cve_id = ? AND source = ? AND kind = 'denial'", (cve, self.name))
         self._own, self._affirmed = set(), set()
         new = set()
-        for cve, kind, value, url, date in getattr(self, "_context", []):
-            if db.add_context(conn, cve, self.name, kind, value, url, _rss_date(date)) and kind in ("denial", "correction"):
+        for cve, kind, value, url, date, *silent in getattr(self, "_context", []):
+            if (db.add_context(conn, cve, self.name, kind, value, url, _rss_date(date))
+                    and kind in ("denial", "correction") and not any(silent)):
                 new.add(cve)
         self._context = []
         conflict_events(conn, new, self.name, emit=db.source_has_run(conn, self.name))
@@ -313,13 +386,53 @@ def news_claim(sentence: str) -> tuple[str | None, str | None]:
     return classify(sentence, hedge=True)
 
 
+def own_site_page(url: str, site: str) -> str | None:
+    """Sayfayı yalnızca `site` alan adından (ve alt alanlarından) indirir. Yönlendirmeler tek tek denetlenir: başka bir
+    siteye çıkan adrese hiç istek yapılmaz, None döner."""
+    for _ in range(5):
+        parts = urlsplit(url)
+        host = parts.netloc.lower()                     # kullanıcı adı ya da kapı içeren adres de eşleşmez
+        if parts.scheme != "https" or not (host == site or host.endswith(f".{site}")) or "\\" in url:
+            return None
+        r = http.get(url, timeout=60, max_bytes=http.ITEM_MAX_BYTES, allow_redirects=False)
+        if not r.is_redirect:
+            return r.content.decode("utf-8", "replace")
+        url = urljoin(url, r.headers["Location"])
+    return None
+
+
 class NewsCollector(FeedCollector):
     confidence = "low"
     records_denials = False
+    # Özetinde CVE vermeyen sitelerde (site dolu) yalnızca başlığı buna uyan yazıların sayfası okunur
+    page_title = re.compile(r"exploit|zero[- ]day|0-day|KEV", re.I)
+    site = ""
+
+    def _article(self, url: str) -> str:
+        """Yazının gövdesi. Site sayfayı vermiyorsa (403, bot denetimi) boş: öğe özetiyle işlenmiş sayılır ve kaynak o tur
+        uyarı verir. Yalnızca geçici hata yükselir, öğe sonraki turda yeniden denenir."""
+        try:
+            page = own_site_page(url, self.site) or ""
+        except (requests.RequestException, http.ResponseTooLarge, ValueError) as e:
+            status = getattr(getattr(e, "response", None), "status_code", None)
+            if (isinstance(e, requests.RequestException) and not isinstance(e, ValueError)
+                    and (status is None or status == 429 or status >= 500)):
+                raise
+            log.warning("%s: %s sayfası okunamadı (%s)", self.name, url, e)
+            page = ""
+        start = page.find("<article")
+        end = page.find("</article>", start)
+        if start < 0 or end < 0:
+            self._warnings["haber sayfası okunamadı"] += 1
+            return ""
+        return strip_html(re.split(r'<\w+ [^>]*?class="[^">]*\brelated\b', page[start:end], maxsplit=1)[0])
 
     def process(self, item):
         text = strip_html(f"{item.get('title', '')}. {item.get('description', '')}")
         cves = {norm_cve(c) for c in CVE_RE.findall(text)}
+        if not cves and self.site and self.page_title.search(item.get("title") or ""):
+            text = f"{text}\n{self._article(item.get('link', ''))}"
+            cves = {norm_cve(c) for c in CVE_RE.findall(text)}
         self._skipped = not cves      # yalnızca bağlantı adresinde geçen CVE yazının konusu değildir ("ilgili yazılar")
         return cves, classify_per_cve(text, cves, fn=news_claim), None, item.get("link", "")
 
@@ -339,6 +452,7 @@ class BleepingComputerCollector(NewsCollector):
     name = "bleepingcomputer"
     label = "BleepingComputer"
     feed_url = "https://www.bleepingcomputer.com/feed/"
+    site = "bleepingcomputer.com"
 
 
 # ---------------- Ulusal CERT'ler (yüksek güven) ----------------
@@ -363,6 +477,7 @@ class JpcertCollector(FeedCollector):
     label = "JPCERT/CC"
     interval_minutes = 60
     feed_url = "https://www.jpcert.or.jp/english/rss/jpcert-en.rdf"
+    reread_days = 30
 
     def process(self, item):
         url = item.get("link", "")
@@ -571,6 +686,10 @@ def certfr_table(content: str, cves: set[str] | None = None) -> dict[str, tuple[
     return out
 
 
+_REVISION_NOTE = {"active": re.compile(r"(?<!code d['’])exploit", re.I),
+                  "poc": re.compile(r"preuves? de concept|code d['’]exploitation|\bpoc\b", re.I)}
+
+
 def _certfr_claim(sentence: str) -> tuple[str | None, str | None]:
     """CVE numarası olmayan yeni açıklar hakkındaki cümle ("de nouvelles vulnérabilités, sans identifiants CVE, … sont
     activement exploitées") bildirimdeki CVE'lerin hiçbirine ait değildir."""
@@ -579,9 +698,11 @@ def _certfr_claim(sentence: str) -> tuple[str | None, str | None]:
 
 class CertFrCollector(FeedCollector):
     """CERT-FR (ANSSI) avis ve alertes. Bildirimin JSON hali okunur: CVE listesi, Fransızca metindeki
-    "activement exploitée" / "preuve de concept" ifadeleri ve zaman çizelgesi tablosu."""
+    "activement exploitée" / "preuve de concept" ifadeleri ve zaman çizelgesi tablosu. Bildirimler sonradan güncellenir
+    ama besleme değişmez: son 30 günün bildirimleri düzenli yeniden okunur."""
     name = "certfr"
     label = "CERT-FR (ANSSI)"
+    reread_days = 30
     interval_minutes = 60
     feed_url = "https://www.cert.cyber.gouv.fr/avis/feed/"
     feeds = ("https://www.cert.cyber.gouv.fr/avis/feed/", "https://www.cert.cyber.gouv.fr/alerte/feed/")
@@ -599,6 +720,29 @@ class CertFrCollector(FeedCollector):
             done += self._done
             mentions.update(self._mentions)
         self._done, self._mentions = done, mentions
+        # Onarımın kanıtını değiştirdiği bildirimler (core/db.py _repair_certfr_headers): beslemeden düşmüş olabilirler
+        for (key,) in self._conn.execute("SELECT item_key FROM feed_items WHERE source = ? AND item_key LIKE 'recheck:%'"
+                                         " LIMIT ?", (self.name, self.max_silent)).fetchall():
+            url = key.removeprefix("recheck:")
+            yield from self._read({"guid": url, "link": url}, key, seen=True, silent=True)
+
+    def after_sync(self, conn, records):
+        touched = super().after_sync(conn, records)
+        conn.executemany("DELETE FROM feed_items WHERE source = ? AND item_key = ?",
+                         [(self.name, k) for k in self._done if k.startswith("recheck:")])
+        return touched
+
+    def claim_date(self, cve, url, doc_date, kind="active", confidence="high"):
+        return super().claim_date(cve, url, doc_date, kind, confidence) or self._revision_date(kind)
+
+    def _revision_date(self, kind: str) -> str | None:
+        """Yeniden okunan bildirimde yeni beliren beyanın revizyonu: son yeniden okumadan beri yapılanlardan, notu bu beyanı
+        anan en yenisi; hiçbiri anmıyorsa en yenisi (beyan bundan geç eklenmiş olamaz)."""
+        last = self._last_reread()[:10]
+        since = str(datetime.fromisoformat(last).date() - timedelta(days=1)) if last else ""
+        pool = [r for r in self._revisions if r[0] >= since] or self._revisions
+        noted = [r for r in pool if _REVISION_NOTE[kind].search(r[1])]
+        return max(noted or pool)[0] if pool else None
 
     def process(self, item):
         url = item.get("link", "")
@@ -607,6 +751,12 @@ class CertFrCollector(FeedCollector):
             return set(), None, None, url
         self.page_level = 99 if "/alerte/" in url else 3      # uyarı (alerte) tek konuludur, avis birçok açığı toplar
         d = http.get(url.rstrip("/") + "/json/", timeout=60, max_bytes=http.ITEM_MAX_BYTES).json()
+        self._revisions = [(date, r.get("description") or "") for r in d.get("revisions") or []
+                           if (date := db.norm_date(r.get("revision_date")))]
+        # Onarımın yeniden okuttuğu bildirimin besleme öğesi yoktur: başlık ve ilk yayın tarihi JSON'dan alınır
+        item.setdefault("title", d.get("title") or "")
+        if self._revisions:
+            item.setdefault("pubDate", min(self._revisions)[0])
         content = d.get("content") or ""
         # Markdown tabloları (CVSS ve zaman çizelgesi) cümle sınıflamasına girmez: satır sonları silinince tablo tek
         # "cümle" olur ve bir CVE'nin PoC satırı tablodaki diğer CVE'lere de yazılırdı. Tablo certfr_table ile okunur.
@@ -629,15 +779,4 @@ class SecurityWeekCollector(NewsCollector):
     name = "securityweek"
     label = "SecurityWeek"
     feed_url = "https://www.securityweek.com/feed/"
-
-
-class TheRecordCollector(NewsCollector):
-    name = "therecord"
-    label = "The Record"
-    feed_url = "https://therecord.media/feed"
-
-
-class HelpNetCollector(NewsCollector):
-    name = "helpnetsecurity"
-    label = "Help Net Security"
-    feed_url = "https://www.helpnetsecurity.com/feed/"
+    site = "securityweek.com"

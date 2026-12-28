@@ -2,9 +2,10 @@
 
 Liste sayfasından (support.apple.com/100100) son bültenlerin linkleri alınır. Her bülten "Impact:" ile
 başlayan bloklardan oluşur; sömürü notu bloğun Impact cümlesindedir ve o bloğun CVE'leri için geçerlidir.
-Apple notu sonradan da ekleyebildiği için son bültenler her turda yeniden okunur (kanıt tekrarlanmaz).
+Apple notu sonradan da ekleyebildiği için son 45 günün bültenleri (25-80 arası) her turda yeniden okunur (kanıt tekrarlanmaz).
 """
 import re
+from datetime import datetime, timedelta, timezone
 
 from core import db, http
 from core.textclass import classify_per_cve, strip_html
@@ -13,13 +14,14 @@ from .base import CVE_RE, Collector, norm_cve
 INDEX = "https://support.apple.com/en-us/100100"
 ROW = re.compile(r"<tr>(.*?)</tr>", re.S)
 LINK = re.compile(r'href="(https://support\.apple\.com/(?:en-us/)?\d{5,7})"')
-RECENT = 25   # her turda okunan en yeni bülten sayısı
+RECENT = 25   # her turda okunan en az bülten sayısı
+RECENT_DAYS = 45   # bu kadar günün bültenleri her turda okunur (yoğun haftada 25 bülten 7 günü kapsıyordu)
+RECENT_MAX = 80
 BACKFILL = 120   # ilk çalıştırmada (geçmiş sömürü notları için)
 
 
 def release_date(s: str) -> str | None:
     """Dizindeki "14 Dec 2026" biçimli yayın tarihini 'YYYY-MM-DD'ye çevirir."""
-    from datetime import datetime
     for fmt in ("%d %b %Y", "%d %B %Y", "%B %d, %Y", "%b %d, %Y"):
         try:
             return datetime.strptime(s.strip(), fmt).strftime("%Y-%m-%d")
@@ -28,8 +30,10 @@ def release_date(s: str) -> str | None:
     return None
 
 
-def bulletin_links(index_html: str, limit: int = RECENT) -> list[tuple[str, str]]:
-    """(url, bülten adı, yayın tarihi) — tablo sırasıyla (en yeni önce), CVE yayımlanmayan satırlar (linksiz) atlanır."""
+def bulletin_links(index_html: str, limit: int = RECENT) -> list[tuple[str, str, str | None]]:
+    """(url, bülten adı, yayın tarihi) — tablo sırasıyla (en yeni önce), CVE yayımlanmayan satırlar (linksiz) atlanır.
+    İlk `limit` bülten ve en fazla RECENT_MAX'a kadar son RECENT_DAYS günün bültenleri."""
+    since = str((datetime.now(timezone.utc) - timedelta(days=RECENT_DAYS)).date())
     out, seen = [], set()
     for row in ROW.findall(index_html):
         m = LINK.search(row)
@@ -37,9 +41,10 @@ def bulletin_links(index_html: str, limit: int = RECENT) -> list[tuple[str, str]
             continue
         seen.add(m.group(1))
         cells = [c for c in (strip_html(x) for x in re.findall(r"<td[^>]*>(.*?)</td>", row, re.S)) if c]
-        out.append((m.group(1), cells[0] if cells else "", release_date(cells[-1]) if cells else None))
-        if len(out) >= limit:
+        released = release_date(cells[-1]) if cells else None
+        if len(out) >= limit and (len(out) >= RECENT_MAX or (released or "") < since):
             break
+        out.append((m.group(1), cells[0] if cells else "", released))
     return out
 
 

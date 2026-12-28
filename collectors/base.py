@@ -1,6 +1,7 @@
 """Collector temel sınıfı."""
 import logging
 import re
+from collections import Counter
 
 from core import db, http
 from core.exploitability import recompute, refresh_speed
@@ -158,16 +159,19 @@ class Collector:
         """Kaynak yapılandırılmamışsa (ör. token yok) açıklama döner."""
         return None
 
-    def item_failed(self, what: str, exc: Exception) -> bool:
+    def item_failed(self, what: str, exc: Exception, again: bool = False) -> bool:
         """Tek bir öğe (bülten sayfası, advisory JSON) okunamadı: logla, say, diğer öğelerle devam et.
 
         True dönerse hata kalıcıdır (404/410): öğe işlenmiş sayılabilir, her turda yeniden denenmez.
         Geçici hatalarda öğe sonraki turda yeniden denenir; kaynak o tur 'warn' durumuna geçer.
+        again: daha önce okunmuş öğenin yenilenmesiydi; sıradaki yeniden okumayı bekler (ETag yine kaydedilir).
         """
         status = getattr(getattr(exc, "response", None), "status_code", None)
         permanent = status in (404, 410)
         log.warning("%s: %s okunamadı (%s)%s", self.name, what, exc, " — atlanıyor" if permanent else "")
-        if not permanent:
+        if again and not permanent:
+            self._warnings["bülten yeniden okunamadı"] += 1
+        elif not permanent:
             self._item_errors = getattr(self, "_item_errors", 0) + 1
         return permanent
 
@@ -175,18 +179,21 @@ class Collector:
         """Koşullu GET: değişmemişse NotModified fırlatır."""
         return http.get_conditional(self._conn, url, self._pending, **kw)
 
-    def claim_date(self, cve: str, url: str, doc_date: str | None) -> str | None:
-        """Her turda yeniden okunan (sonradan güncellenebilen) bültendeki sömürü notunun tarihi.
+    def claim_date(self, cve: str, url: str, doc_date: str | None, kind: str = "active",
+                   confidence: str = "high") -> str | None:
+        """Yeniden okunan (sonradan güncellenebilen) bültendeki beyanın tarihi.
 
         İlk çalıştırmada (geçmiş bültenler taranırken) ya da not zaten kayıtlıysa (boş tarihi doldurmak için):
-        bültenin yayın tarihi. Sonraki turlarda yeni beliren not: None, yani Heimdal'ın gördüğü gün; bültenler
+        bültenin yayın tarihi. Sonraki turlarda yeni beliren ya da güçlenen (PoC iken sömürü, düşük güvenli iken yüksek)
+        not: None, yani Heimdal'ın gördüğü gün; bültenler
         sık okunduğundan not son iki okuma arasında eklenmiştir (yeni bültende de yayın günüyle aynıdır).
         Sayfanın "son güncelleme" tarihi kullanılmaz: Android Mart bülteni Aralık'ta güncellenmiş görünür ama
         sömürü notu Mart'tan beri oradadır."""
-        if not db.source_has_run(self._conn, self.name) or self._conn.execute(
-                "SELECT 1 FROM evidence WHERE cve_id = ? AND source = ? AND url = ?", (cve, self.name, url)).fetchone():
+        if not db.source_has_run(self._conn, self.name):
             return doc_date
-        return None
+        old = self._conn.execute("SELECT kind, confidence FROM evidence WHERE cve_id = ? AND source = ? AND url = ?",
+                                 (cve, self.name, url)).fetchone()
+        return doc_date if old and not db.outranks(kind, confidence, old) else None
 
     def collect(self):  # pragma: no cover - alt sınıfta
         raise NotImplementedError
@@ -208,6 +215,7 @@ class Collector:
         first_run = not db.source_has_run(conn, self.name)
         self._conn, self._pending, self._item_errors = conn, {}, 0
         self._unread_items = 0       # ham metninde CVE olup hiç CVE çıkarılamayan öğeler (FeedCollector)
+        self._warnings = Counter()   # öğe başına diğer uyarılar: {açıklama: sayı}
         try:
             records = list(self.collect())
         except NotModified:
@@ -234,18 +242,24 @@ class Collector:
         conn.commit()
         return {"source": self.name, "status": "error", "error": str(e)}
 
+    def _add(self, conn, r: dict, first_run: bool) -> bool:
+        return db.add_evidence(conn, r["cve"], self.name, r["kind"], r.get("url", ""), r.get("detail"),
+                               r.get("confidence", self.confidence), source_date=r.get("source_date"),
+                               seen_is_date=not first_run)
+
     def _store(self, conn, records, first_run) -> dict:
-        """Toplanan kayıtları yazar ve seviyeleri hesaplar; commit'i çağıran yapar."""
+        """Toplanan kayıtları yazar ve seviyeleri hesaplar; commit'i çağıran yapar.
+
+        "silent" kayıtlar (yükseltmeden sonra yeniden okunan eski öğeler) en son ve ayrı hesaplanır: olay üretmezler,
+        ama aynı turda aynı CVE'ye gelen gerçekten yeni kanıtın bildirimini de susturmazlar."""
         touched: set[str] = set()
         keep: set[tuple[str, str]] = set()
         new = 0
         for r in records:
-            cve, kind, url, detail = r["cve"], r["kind"], r.get("url", ""), r.get("detail")
-            keep.add((cve, url or ""))
-            if db.add_evidence(conn, cve, self.name, kind, url, detail, r.get("confidence", self.confidence),
-                               source_date=r.get("source_date"), seen_is_date=not first_run):
+            keep.add((r["cve"], r.get("url") or ""))
+            if not r.get("silent") and self._add(conn, r, first_run):
                 new += 1
-                touched.add(cve)
+                touched.add(r["cve"])
         status, note = "ok", ""
         short = len(records) < self.min_records
         if short:
@@ -266,11 +280,17 @@ class Collector:
         if self._unread_items:
             status = "warn"
             note += f" · {self._unread_items} öğede CVE okunamadı"
+        for what, n in self._warnings.items():
+            status = "warn"
+            note += f" · {n} {what}"
         touched |= self.after_sync(conn, records)
         note = getattr(self, "_note", "") + note
         # İlk çalıştırmada (bootstrap) geçmiş kayıtlar için bildirim olayı üretme
         events = recompute(conn, touched, emit_events=not first_run, source=self.name)
-        refresh_speed(conn, touched | {r["cve"] for r in records if r.get("source_date")})
+        silent = [r["cve"] for r in records if r.get("silent") and self._add(conn, r, first_run)]
+        recompute(conn, silent, emit_events=False, source=self.name)
+        new += len(silent)
+        refresh_speed(conn, touched | set(silent) | {r["cve"] for r in records if r.get("source_date")})
         # Okunamayan öğe varsa ETag kaydedilmez: yoksa sonraki tur 304 alır ve o öğe hiç yeniden denenmez
         if not self._item_errors:
             http.save_validators(conn, self._pending)

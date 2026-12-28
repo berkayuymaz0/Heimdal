@@ -90,7 +90,7 @@ CREATE TABLE IF NOT EXISTS telegram_outbox (   -- gönderilemeyen Telegram mesaj
 );
 CREATE TABLE IF NOT EXISTS feed_items (
     source TEXT NOT NULL,
-    item_key TEXT NOT NULL,      -- guid + sürüm/tarih: advisory güncellenirse yeniden işlenir
+    item_key TEXT NOT NULL,      -- guid + sürüm/tarih + gövde özeti: advisory güncellenirse yeniden işlenir
     seen_at TEXT NOT NULL,
     PRIMARY KEY (source, item_key)
 );
@@ -297,7 +297,8 @@ def certfr_header_verdict(cve: str, detail: str | None) -> str | None:
 def _repair_certfr_headers(conn) -> None:
     """Tek seferlik onarım (2026-12-28 denetimi, B1): CERT-FR zaman çizelgesinin sütun başlığı "aktif sömürü" sayılıp
     yanlış E3 üretiyordu. Yalnızca başlıktan (ya da boş/olumsuz satırdan) doğduğu belli olan kanıt silinir; düşüşler iz
-    bırakır, bildirim gitmez.
+    bırakır, bildirim gitmez. Kanıtı değişen bildirimde gerçek bir PoC satırı da olabilir: "recheck:<url>" işaretiyle
+    CertFrCollector onu (yaşına ve beslemede kalıp kalmadığına bakmadan) bir kez sessizce yeniden okur.
     Ayrıca bağımsız kaynak grupları değişen kurallarla (Rapid7'nin kendi gözlemi, CISA'yı anan üretici bülteni) bir kez
     yeniden hesaplanır."""
     tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
@@ -317,6 +318,8 @@ def _repair_certfr_headers(conn) -> None:
             conn.execute("UPDATE evidence SET kind = ? WHERE cve_id = ? AND source = 'certfr' AND url = ?", (v, cve, url))
         if v:
             touched.add(cve)
+            conn.execute("INSERT OR IGNORE INTO feed_items(source, item_key, seen_at) VALUES ('certfr', ?, ?)",
+                         (f"recheck:{url}", now()))
             log.info("onarım: %s CERT-FR tablo başlığı kanıtı -> %s", cve, v)
     if touched:
         # E3'teki CVE yalnızca düşebilir (iz kalır). Seviyesi kanıtından geride kalmış CVE yükselebilir: sessizce
@@ -493,6 +496,8 @@ def _apply_migrations(conn: sqlite3.Connection) -> None:
     _repair_text_evidence(conn)
     _demote_exploitdb(conn)
     _repair_certfr_headers(conn)
+    # Kaldırılan toplayıcıların son durumu Telegram'daki kaynak sayımında asılı kalmasın (kanıtları durur)
+    conn.execute("DELETE FROM source_state WHERE source IN ('therecord', 'helpnetsecurity')")
     conn.execute("CREATE INDEX IF NOT EXISTS ix_sightings_author ON sightings(type, author, ts)")
     conn.execute("CREATE INDEX IF NOT EXISTS ix_vulns_last_change ON vulns(e_level, last_change)")
     conn.execute("CREATE INDEX IF NOT EXISTS ix_vulns_last_change2 ON vulns(last_change)")
@@ -613,8 +618,7 @@ def add_evidence(conn, cve_id: str, source: str, kind: str, url: str = "", detai
     # PoC'ta güven yükseltilmez: düşük güven depo analizinin kararıdır, liste her turda geri almamalı.
     old = conn.execute("SELECT kind, confidence FROM evidence WHERE cve_id = ? AND source = ? AND url = ?",
                        (cve_id, source, url or "")).fetchone()
-    if old and confidence == "high" and (_KIND_RANK.get(kind, 0) > _KIND_RANK.get(old[0], 0)
-                                         or (kind == old[0] == "active" and old[1] == "low")):
+    if old and outranks(kind, confidence, old):
         conn.execute("UPDATE evidence SET kind = ?, detail = ?, confidence = 'high', first_seen = ?,"
                      " source_date = ? WHERE cve_id = ? AND source = ? AND url = ?",
                      (kind, detail, ts, sd or (ts[:10] if seen_is_date else None), cve_id, source, url or ""))
@@ -626,6 +630,12 @@ def add_evidence(conn, cve_id: str, source: str, kind: str, url: str = "", detai
 
 
 _KIND_RANK = {"active": 3, "weaponized": 2, "poc": 1}
+
+
+def outranks(kind: str, confidence: str, old) -> bool:
+    """Yeni gelen kanıt, kayıtlı (tür, güven) çiftini yükseltir mi? Kurallar add_evidence'ta açıklanır."""
+    return confidence == "high" and (_KIND_RANK.get(kind, 0) > _KIND_RANK.get(old[0], 0)
+                                     or (kind == old[0] == "active" and old[1] == "low"))
 
 
 def add_context(conn, cve_id: str, source: str, kind: str, value: str | None, url: str = "",

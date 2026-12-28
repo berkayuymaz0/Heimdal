@@ -1,6 +1,7 @@
 """Android Güvenlik Bülteni: "There are indications that CVE-… may be under limited, targeted exploitation" -> E3.
 
-Bülten listesi asb-overview sayfasından okunur (adresler /docs/security/bulletin/YYYY/YYYY-MM-01).
+Bülten listesi asb-overview sayfasından okunur (adresler /docs/security/bulletin/YYYY/YYYY-MM-01; 2025 ve öncesinde
+yıl klasörü yok: /docs/security/bulletin/YYYY-MM-01).
 Not genellikle bültenin başında tek cümlede ve yalnızca ilgili CVE'leri sayar; bu yüzden yalnızca
 sömürü cümlesinde geçen CVE'ler işaretlenir. Google notu sonradan güncelleyebildiği için son bültenler
 her turda yeniden okunur.
@@ -13,14 +14,14 @@ from .base import CVE_RE, Collector, norm_cve
 
 BASE = "https://source.android.com"
 INDEX = f"{BASE}/docs/security/bulletin/asb-overview"
-LINK = re.compile(r'href="(/docs/security/bulletin/(\d{4})/(\d{4}-\d{2}-01))"')
+LINK = re.compile(r'href="(/docs/security/bulletin/(?:\d{4}/)?(\d{4}-\d{2}-01))"')
 RECENT = 6
 BACKFILL = 24   # ilk çalıştırmada son iki yıl
 
 
 def bulletin_links(index_html: str, limit: int = RECENT) -> list[str]:
-    found = sorted({m.group(1) for m in LINK.finditer(index_html)}, reverse=True)
-    return [BASE + p for p in found[:limit]]
+    months = {m.group(2): m.group(1) for m in LINK.finditer(index_html)}      # ay başına tek adres
+    return [BASE + months[m] for m in sorted(months, reverse=True)[:limit]]
 
 
 PUBLISHED = re.compile(r"\bPublished\s+([A-Z][a-z]+ \d{1,2}, \d{4})")

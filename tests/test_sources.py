@@ -235,6 +235,7 @@ def test_feed_item_error_does_not_block_source(conn, status, state, a_done):
     keys = {k for (k,) in conn.execute("SELECT item_key FROM feed_items WHERE source='fake_feed'")}
     assert r["status"] == state
     assert conn.execute("SELECT 1 FROM evidence WHERE cve_id='CVE-2026-0007' AND source='fake_feed'").fetchone()
+    keys = {k.rsplit("|", 1)[0] for k in keys}         # sondaki gövde özeti
     assert ("a|" in keys) is a_done and "b|" in keys   # geçici hata: yeniden denenir; 404: atlanır
 
 

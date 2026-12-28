@@ -66,7 +66,7 @@ def _vendor_feed(items):
 
         def fetch(self, url, **kw):
             body = "".join(f"<item><guid>{g}</guid><link>https://x/{g}</link><title>T{g}</title>"
-                           f"<pubDate>{d}</pubDate></item>" for g, d, _ in items)
+                           f"<pubDate>{d}</pubDate><description><![CDATA[{t}]]></description></item>" for g, d, t in items)
             return type("R", (), {"content": f"<rss><channel>{body}</channel></rss>".encode()})()
 
         def process(self, item):
