@@ -261,3 +261,9 @@ def test_repair_promoted_circl_reports(tmp_path, monkeypatch):
     assert conn.execute("SELECT e_level FROM vulns WHERE cve_id=?", (cve,)).fetchone()[0] == 2
     assert conn.execute("SELECT e_level FROM vulns WHERE cve_id='CVE-2024-0001'").fetchone()[0] == 3   # KEV dokunulmaz
     assert [tuple(r) for r in conn.execute("SELECT kind, notified FROM events WHERE cve_id=?", (cve,))] == [("drop", 1)]
+    # Onarım düşüşü CIRCL'in kendi düşüşü değildir: 14 gün içindeki gerçek CIRCL yükselmesi susturulmaz
+    db.add_evidence(conn, cve, "circl", "active", "https://vulnerability.circl.lu/x", "KEV kataloğu: CISA (CIRCL)",
+                    source_date=db.now()[:10])
+    recompute(conn, {cve}, source="circl")
+    assert [tuple(r) for r in conn.execute("SELECT kind, source, notified FROM events WHERE cve_id=? ORDER BY id", (cve,))] == [
+        ("drop", "onarım", 1), ("level", "circl", 0)]

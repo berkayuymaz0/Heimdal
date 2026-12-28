@@ -371,7 +371,8 @@ def _fix_promoted_circl_reports(conn) -> None:
     conn.execute(f"UPDATE evidence SET confidence = 'low' WHERE {where}")
     from core.exploitability import recompute, refresh_speed
     # Güven yalnızca düştüğü için yalnızca 'drop' olayı oluşur (notified=1): bildirim gitmez, zaman çizelgesinde görünür
-    recompute(conn, cves, emit_events=True, source="circl")
+    # Kaynak "onarım": "circl" yazılsaydı 14 gün içindeki gerçek bir CIRCL yükselmesi "geri yükseldi" sayılıp susardı
+    recompute(conn, cves, emit_events=True, source="onarım")
     refresh_speed(conn, cves)
     log.info("CIRCL sömürü bildirimi güveni düzeltildi: %d CVE", len(cves))
 
