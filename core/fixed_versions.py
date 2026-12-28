@@ -19,15 +19,16 @@ _WILDCARD_END = re.compile(r"\.?[*x]$", re.I)
 _NAMED_START = re.compile(r"\boffice\b|\bskype for business\b", re.I)
 _NETSCALER = re.compile(r"citrix|netscaler", re.I)
 # Açıklamanın hâlâ etkilenen saydığı son sürüm: "through 2.3.2", "V1.31.460 and prior", "5.4.x to 5.4.9",
-# "5.1.3.001-9.2.0.006" (noktalı iki sürüm arasında tire).
+# "5.1.3.001-9.2.0.006" (noktalı iki sürüm arasında tire). İki kalıp ayrı aranır: "7.0.2-12.5 and earlier" ekli tek sürüm de
+# aralık da olabilir, ikisi de elenir.
 # Yalın "up to X" sayılmaz: X'in dahil olup olmadığı belirsizdir. Bütün yinelemeler sınırlıdır (doğrusal)
 _TOKEN = r"(?<![\w.])([vr]?\d[\w.+~-]{0,39})(?![\w+~-]|\.\w)"
-_STILL_AFFECTED = re.compile(
+_STILL_AFFECTED = (re.compile(
     r"(?:\bthrough|\bup\s{1,3}to,?\s{1,3}(?:and,?\s{1,3})?including,?|\.x\s{1,3}to|<=|≤"
     r"|(?<![\w.-])[vr]?\d{1,6}(?:\.\d{1,6}){1,4}\s?[-–](?=\s?[vr]?\d{1,6}\.\d))\s{0,3}(?:versions?\s{1,3})?" + _TOKEN
-    + r"(?!\s{0,3}\(?(?:exclu|not\s{1,3}inclu|alpha|beta|rc\b))|"
-    + _TOKEN + r",?\s{1,3}\(?(?:and|or)\s{1,3}(?:all\s{1,3})?(?:versions?\s{1,3})?(?:earlier|prior|below|lower|older|previous)\b"
-    r"(?!\s{1,3}to\b)", re.I)
+    + r"(?!\s{0,3}\(?(?:exclu|not\s{1,3}inclu|alpha|beta|rc\b))", re.I),
+    re.compile(_TOKEN + r",?\s{1,3}\(?(?:and|or)\s{1,3}(?:all\s{1,3})?(?:versions?\s{1,3})?(?:earlier|prior|below|lower|older|previous)\b"
+    r"(?!\s{1,3}to\b)", re.I))
 # Aynı açıklama sürümü düzeltme olarak da anıyorsa ("prior to 2.2.3, and older", "patched in 1.28.1") kayıt geçerlidir
 _FIXED_IN = re.compile(r"\b(?:before|(?:prior|earlier|older|lower)\s{1,3}(?:to|than)|(?:fixed|patched|resolved|addressed)\s{1,3}(?:in|by|with))"
                        r"\s{1,3}(?:versions?\s{1,3})?" + _TOKEN, re.I)
@@ -309,10 +310,10 @@ def _still_affected(description) -> set[tuple]:
     if not isinstance(description, str):
         return set()
 
-    def versions(pattern: re.Pattern) -> set[tuple]:
-        found = (_version(m[m.lastindex].rstrip(".+~-")) for m in pattern.finditer(description))
+    def versions(*patterns: re.Pattern) -> set[tuple]:
+        found = (_version(m[1].rstrip(".+~-")) for p in patterns for m in p.finditer(description))
         return {_same(v) for v in found if v and not v.wildcard}
-    return versions(_STILL_AFFECTED) - versions(_FIXED_IN)
+    return versions(*_STILL_AFFECTED) - versions(_FIXED_IN)
 
 
 def fixed_versions(affected: list[dict], description: str | None = None) -> dict:

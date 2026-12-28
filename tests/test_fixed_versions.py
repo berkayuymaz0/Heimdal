@@ -310,3 +310,15 @@ def test_malformed_rows_and_long_text():
     # Aşırı büyük kayıt sunucuyu oyalamaz
     assert got(*(a(f"{i}.0", f"{i}.5") for i in range(1, 5000))) == []
     assert got(a("1.0", "9.0", **fixed_at(*(f"2.{i}" for i in range(5000))))) == []
+
+
+@pytest.mark.parametrize("text,gone,kept", [
+    ("kernel 2.6.32-754.35.1.el6 and earlier", ["2.6.32-754.35.1.el6"], "2.6.32-754.35.2.el6"),
+    ("versions 7.0.2-12.5 and earlier", ["7.0.2-12.5", "12.5"], "7.0.2-12.6"),        # sürüm eki mi aralık mı belirsiz: ikisi de
+    ("affecting versions 5.1.3.001-9.2.0.006.", ["9.2.0.006"], "5.1.3.001"),
+])
+def test_hyphen_in_still_affected_version(text, gone, kept):
+    def shown(v):
+        rows = [{"vendor": "A", "product": "B", "versions": json.dumps([{"version": "0", "lessThan": v, "status": "affected"}])}]
+        return bool(fixed_versions(rows, text)["items"])
+    assert not any(map(shown, gone)) and shown(kept)
