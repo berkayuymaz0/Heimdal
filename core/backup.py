@@ -29,6 +29,8 @@ KEEP = int(os.environ.get("HEIMDAL_BACKUP_KEEP", "7"))     # en az 1 (max(1, KEE
 KEEP_SAFETY = 2                # geri yüklemeden önceki veritabanının saklanan kopyası
 INTERVAL_SECONDS = 24 * 3600
 BACKUP_WAIT = 300              # süren başka bir yedekleme bu kadar beklenir (sn)
+LOCK_WAIT = 10                 # başka bir sürecin kilitlediği veritabanı bu kadar beklenir (sn)
+IN_USE = "veritabanını başka bir süreç kullanıyor; onu kapatıp yeniden deneyin"
 DB_SUFFIX, KEY_SUFFIX = ".db.gz", ".vapid.pem"
 SIDE_FILES = ("-wal", "-shm", "-journal")
 HEIMDAL_TABLES = {"vulns", "evidence", "events", "source_state", "feed_items"}
@@ -161,7 +163,7 @@ def restore(path: Path | str, once: bool = False) -> Path | None:
     her yeniden başlatmada yeni veriyi ezmez. Yapılamıyorsa hata verir ve mevcut veritabanına dokunmaz; veritabanı değiştikten sonraki
     aksaklıklar (eski kopyaların silinmesi, işaret dosyası) yalnızca günlüğe yazılır."""
     path, target = Path(path), Path(db.DB_PATH)
-    if once and _matches(_read_marker(), path, target):
+    if once and _marker_proves(path, target):
         log.info("%s daha önce geri yüklenmiş, atlandı", path.name)
         return None
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -170,7 +172,7 @@ def restore(path: Path | str, once: bool = False) -> Path | None:
         target = target.resolve()
         target.parent.mkdir(parents=True, exist_ok=True)
         _check_owner(target.parent)
-    if once and _matches(mark := _read_record(target), path, target):
+    if once and _matches(mark := _last_restored(target), path, target):
         log.info("%s daha önce geri yüklenmiş, atlandı", path.name)
         _write_marker(mark)         # yazılamamış ya da silinmiş işaret dosyası
         return None
@@ -180,7 +182,7 @@ def restore(path: Path | str, once: bool = False) -> Path | None:
         raise RuntimeError("yedek olarak çalışan veritabanının kendisi verildi")
     with _heimdal_stopped():
         # Elle geri yükleme, başlatma komutunda kalmış --restore-once'ın "yüklendi" bilgisini unutturmaz
-        mark = _mark_of(path) if once else _read_marker() or _read_record(target)
+        mark = _mark_of(path) if once else _last_restored(target)
         saved = _replace_database(path, target, mark)
         if once:
             _write_marker(mark)
@@ -305,24 +307,44 @@ def _copy_private(src: Path, dst: Path) -> None:
         os.fsync(fo.fileno())
 
 
+def _code(e: sqlite3.Error) -> int:
+    return getattr(e, "sqlite_errorcode", 0) & 0xFF
+
+
+def _is_locked(e: sqlite3.Error) -> bool:
+    return _code(e) in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
+
+
+def _copy_database(src: sqlite3.Connection, dst: sqlite3.Connection) -> None:
+    """backup() kilitli veritabanını sınırsız bekler: LOCK_WAIT sonunda hata verir."""
+    deadline = time.monotonic() + LOCK_WAIT
+
+    def check(status, remaining, total):
+        if status in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED) and time.monotonic() >= deadline:
+            raise RuntimeError(IN_USE)
+    src.backup(dst, progress=check)
+
+
 def _safety_copy(target: Path, copying: Path) -> tuple[Path, bool]:
     """Mevcut veritabanının WAL'daki son yazıları da içeren kopyası ve veritabanının sağlam olup olmadığı. Veritabanı bozuksa ana dosya ve -wal olduğu gibi
     kopyalanır (<kopya> ve <kopya>-wal: SQLite ikisini birlikte açar)."""
     saved = _with_suffix(target, f".before-restore-{datetime.now():%Y%m%d%H%M%S%f}")
     db.open_private(copying).close()
     try:
-        src, dst = sqlite3.connect(target), sqlite3.connect(copying)
+        src, dst = sqlite3.connect(target, timeout=min(5, LOCK_WAIT)), sqlite3.connect(copying)
         try:
             # Bozuk çıkarsa -wal aşağıda kopyalanacak: kapanışta silinmesin
             src.setconfig(sqlite3.SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, True)
-            src.backup(dst)
+            _copy_database(src, dst)
             sound = verify(dst) == "ok"
         finally:
             dst.close()
             src.close()
     except sqlite3.DatabaseError as e:
-        if (getattr(e, "sqlite_errorcode", 0) & 0xFF) in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED, sqlite3.SQLITE_FULL):
-            raise       # bozuk değil: kilitli ya da disk dolu
+        if _is_locked(e):
+            raise RuntimeError(IN_USE) from e
+        if _code(e) == sqlite3.SQLITE_FULL:
+            raise       # bozuk değil: disk dolu
         sound = False
     if sound:
         _sync(copying)
@@ -343,13 +365,13 @@ def _drop_side_files(target: Path, sound: bool) -> None:
     """Eski veritabanının -wal dosyası yenisinin yanında kalırsa SQLite onu yeni dosyaya uygular ve bozar. Silmeden önce içeriği
     ana dosyaya işlenir: tam bu anda kesilirse eski veritabanı eksiksizdir. Bozuk veritabanında işlenemez; tam hâli kopyadadır."""
     if sound:
-        conn = sqlite3.connect(target, timeout=10)
+        conn = sqlite3.connect(target, timeout=LOCK_WAIT)
         try:
             busy = conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]
         finally:
             conn.close()
         if busy:
-            raise RuntimeError("veritabanını başka bir süreç kullanıyor; onu kapatıp yeniden deneyin")
+            raise RuntimeError(IN_USE)
     for suffix in SIDE_FILES:
         _with_suffix(target, suffix).unlink(missing_ok=True)
 
@@ -416,15 +438,36 @@ def _read_marker() -> dict:
 
 
 def _read_record(target: Path) -> dict:
+    """Veritabanındaki kayıt; yoksa ya da veritabanı bozuksa boş. Kilitliyse kaydın olup olmadığı bilinmez: RuntimeError."""
     if not target.exists():
         return {}
     try:
-        with contextlib.closing(sqlite3.connect(target, timeout=10)) as conn:
+        with contextlib.closing(sqlite3.connect(target, timeout=LOCK_WAIT)) as conn:
             conn.setconfig(sqlite3.SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, True)      # bozuk veritabanının -wal'ı kopyalanana kadar dursun
             row = conn.execute("SELECT item_key FROM feed_items WHERE source = 'heimdal' AND item_key LIKE ?", (RECORD + "%",)).fetchone()
-    except sqlite3.DatabaseError:       # bozuk veritabanı: geri yükleme zaten bunun için
-        return {}
+    except sqlite3.DatabaseError as e:
+        if _is_locked(e):
+            raise RuntimeError(IN_USE) from e
+        return {}                       # bozuk veritabanı: geri yükleme zaten bunun için
     return _parse_mark(row[0].removeprefix(RECORD)) if row else {}
+
+
+def _last_restored(target: Path) -> dict:
+    """Son geri yüklemenin kaydı: işaret dosyası ile veritabanındakinden yeni olanı, eşitse veritabanındaki. İşaret dosyası ne
+    yazılabildiyse ne silinebildiyse önceki geri yüklemeyi gösterir."""
+    marker, record = _read_marker(), _read_record(target)
+    return record if record and str(record.get("at") or "") >= str(marker.get("at") or "") else marker
+
+
+def _marker_proves(path: Path, target: Path) -> bool:
+    """İşaret dosyası bu yedeğin yüklendiğini söylüyor ve veritabanındaki daha yeni bir kayıt bunu çürütmüyor mu? Veritabanı
+    kilitliyse işaret yeter: geri yüklemeyi atlamak veri kaybettirmez."""
+    if not _matches(_read_marker(), path, target):
+        return False
+    try:
+        return _matches(_last_restored(target), path, target)
+    except RuntimeError:
+        return True
 
 
 def _write_record(conn, mark: dict) -> None:
@@ -457,7 +500,12 @@ def _matches(mark: dict, path: Path, target: Path) -> bool:
 def _follow_restored(final: Path) -> None:
     """Geri yüklenen dosyanın üzerine aynı adla yeni yedek yazıldı (aynı gün --backup-now): yeni boyutuyla yine "geri yüklenmiş"
     sayılır, yoksa sonraki yeniden başlatma onu geri yükleyip arada yazılanları silerdi."""
-    if (_read_marker() or _read_record(Path(db.DB_PATH))).get("file") != final.name:
+    try:
+        last = _last_restored(Path(db.DB_PATH))
+    except RuntimeError as e:           # yedek alındı, bu yüzden başarısız sayılmaz
+        log.warning("geri yükleme kaydı okunamadı (%s)", e)
+        last = _read_marker()
+    if last.get("file") != final.name:
         return
     mark = _mark_of(final)
     _write_marker(mark)

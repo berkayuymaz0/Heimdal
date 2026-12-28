@@ -251,6 +251,7 @@ kesilirse kesilsin yerinde ya eski ya yeni veritabanı durur. Diskte yedeğin a�
 yer gerekir.
 
 - Heimdal çalışırken geri yükleme reddedilir: önce sunucuyu ve `scheduler.py`'yi durdur. Geri yükleme sürerken de Heimdal açılmaz.
+  Veritabanını başka bir program (ör. açık bir `sqlite3`) kilitli tutuyorsa komut sonsuza dek beklemez, hata verir ve hiçbir şeyi değiştirmez.
 - Komut, veri klasörünün sahibi olan kullanıcıyla çalıştırılmalıdır; değilse hangi `sudo -u …` ile çalışacağını söyleyip çıkar.
 - VAPID anahtarı yalnızca yerinde anahtar yoksa yedekten konur; olan anahtarın üzerine yazılmaz. Yeni bir makineye taşırken iki
   dosyayı aynı klasöre koy, yoksa mevcut push abonelikleri geçersizleşir.

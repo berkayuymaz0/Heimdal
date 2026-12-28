@@ -456,6 +456,87 @@ def test_restored_record_survives_other_restores_and_backups(home):
     assert backup.restore(saved, once=True) is None and cves() == {CVES[0], CVES[2]}
 
 
+@pytest.mark.parametrize("once", [False, True])
+def test_stale_marker_file_does_not_beat_a_newer_record(home, monkeypatch, once):
+    """`.restored` ne yazılabildi ne silinebildi: eski dosyayı gösterir. Son geri yükleme veritabanındaki kayıttır."""
+    first = backup.make_backup(datetime(2026, 12, 1, tzinfo=timezone.utc))
+    add(CVES[1])
+    second = backup.make_backup(datetime(2026, 12, 2, tzinfo=timezone.utc))
+    backup.restore(first, once=True)
+    stale = (home / ".restored").read_text()
+    monkeypatch.setattr(db, "now", lambda: "2099-01-01T00:00:00Z")
+    backup.restore(second, once=True)
+    (home / ".restored").write_text(stale)
+    add(CVES[2])
+    if once:                                                            # eski dosya "zaten yüklü" sayılmaz
+        assert backup.restore(first, once=True) == db.DB_PATH and cves() == {CVES[0]}
+    else:                                                               # elle yükleme son kaydı taşır, eskisini değil
+        backup.restore(first)
+        (home / ".restored").write_text(stale)
+        assert backup.restore(second, once=True) is None and cves() == {CVES[0]}
+        assert json.loads((home / ".restored").read_text())["file"] == second.name
+
+
+LOCKED = textwrap.dedent("""
+    import sqlite3, sys
+    from core import backup, db
+    backup.LOCK_WAIT = 0.5
+    def lock(path):
+        conn = sqlite3.connect(path, isolation_level=None)
+        conn.execute("PRAGMA locking_mode=EXCLUSIVE")
+        conn.execute("BEGIN EXCLUSIVE")
+        return conn
+    real = backup._safety_copy
+    def lock_then_copy(target, copying):
+        holder = lock(target)
+        try:
+            return real(target, copying)
+        finally:
+            holder.close()
+    path, command, when = sys.argv[1:]
+    if when == "copy":                # kayıt okunduktan sonra
+        backup._safety_copy = lock_then_copy
+    else:
+        holder = lock(db.DB_PATH)
+    try:
+        print("sonuç", backup.restore(path, once=command == "once"))
+    except RuntimeError as e:
+        print(e)
+""")
+
+
+def _restore_locked(home, saved, command, when="start"):
+    return subprocess.run([sys.executable, "-c", LOCKED, str(saved), command, when], env=_env(home), capture_output=True,
+                          text=True, timeout=20).stdout
+
+
+def test_locked_database_is_not_a_missing_record(home):
+    saved = backup.make_backup()
+    backup.restore(saved, once=True)
+    add(CVES[1])
+    before = copies(home)
+    assert "sonuç None" in _restore_locked(home, saved, "once")         # işaret dosyası yeter: atlamak veri kaybettirmez
+    (home / ".restored").unlink()
+    for command in ("once", "manual"):
+        assert "başka bir süreç" in _restore_locked(home, saved, command)
+    assert cves() == {CVES[0], CVES[1]} and leftovers(home) == [] and copies(home) == before
+    assert backup.restore(saved, once=True) is None
+
+
+def test_safety_copy_does_not_wait_forever_for_a_lock(home):
+    saved = backup.make_backup()
+    add(CVES[1])
+    assert "başka bir süreç" in _restore_locked(home, saved, "manual", when="copy")
+    assert cves() == {CVES[0], CVES[1]} and leftovers(home) == [] and copies(home) == []
+
+
+def test_locked_record_does_not_fail_a_backup(home, monkeypatch, caplog):
+    def fail(target):
+        raise RuntimeError(backup.IN_USE)
+    monkeypatch.setattr(backup, "_read_record", fail)
+    assert backup.make_backup().exists() and "geri yükleme kaydı okunamadı" in caplog.text
+
+
 def test_deleted_database_is_restored_again(home):
     saved = backup.make_backup()
     backup.restore(saved, once=True)
