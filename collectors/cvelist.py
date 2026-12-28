@@ -225,13 +225,32 @@ def store_parsed(conn, p: dict, fresh: bool = False) -> None:
         _sync_single(conn, cve, "cna_exploits", existing, kind, url, detail, p.get("cna_at"), fresh)
     # CNA'nın sömürü yalanlaması ("Juniper SIRT is not aware of any malicious exploitation"): bağlam kaydı
     dk, dsnip = (None, None) if kind else classify_own(p.get("cna_exploits") or "", {cve}, fn=denial)[cve]
-    conn.execute("DELETE FROM context WHERE cve_id=? AND source='cna_exploits' AND kind IN ('denial', 'correction')"
-                 + (" AND kind != ?" if dk else ""), (cve, dk) if dk else (cve,))
-    if dk:
-        if db.add_context(conn, cve, "cna_exploits", dk, f"{p.get('cna_name') or 'CNA'} beyanı — “{dsnip}”", url,
-                          (p.get("updated") or "")[:10] or None) and fresh:
-            from core.exploitability import conflict_events
-            conflict_events(conn, {cve}, "cvelist")
+    _store_denial(conn, p, dk, f"{p.get('cna_name') or 'CNA'} beyanı — “{dsnip}”", url, fresh)
+
+
+def _statement(value: str | None) -> str:
+    """Saklanan beyanın cümlesi, boşluk farkları olmadan (CNA'nın adı değişse de aynı beyandır)."""
+    return " ".join((value or "").split(" — “", 1)[-1].split())
+
+
+def _store_denial(conn, p: dict, kind: str | None, value: str, url: str, fresh: bool) -> None:
+    """CNA'nın yalanlaması ya da düzeltmesi (kind None: kayıtta yok ya da CNA sömürüyü doğruluyor). Tarihi CNA kapsayıcısının
+    tarihidir, yoksa kaydın yayın günü. Kaydın `updated` tarihi kullanılmaz: ADP'nin eklediği bir alanla da kayar ve
+    sömürüden önceki beyanı sonradan yapılmış gösterirdi. CNA toplu düzenlemede kendi tarihini de kaydırır: cümle aynıysa
+    ilk tarih kalır."""
+    cve = p["cve_id"]
+    old = conn.execute("SELECT kind, value, source_date FROM context WHERE cve_id = ? AND source = 'cna_exploits'"
+                       " AND kind IN ('denial', 'correction')", (cve,)).fetchone()
+    if old and old["kind"] != kind:
+        conn.execute("DELETE FROM context WHERE cve_id = ? AND source = 'cna_exploits' AND kind = ?", (cve, old["kind"]))
+    if kind is None:
+        return
+    same = old is not None and _statement(old["value"]) == _statement(value)
+    date = (old["source_date"] if same else None) or db.norm_date(p.get("cna_at")) or db.norm_date(p.get("published"))
+    added = db.add_context(conn, cve, "cna_exploits", kind, value, url, date)
+    if fresh and (added or not same):
+        from core.exploitability import conflict_events
+        conflict_events(conn, {cve}, "cvelist")
 
 
 def _time(value) -> datetime | None:

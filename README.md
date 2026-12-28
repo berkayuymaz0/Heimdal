@@ -395,7 +395,8 @@ Vulnrichment arşivinden okunan SSVC `active`/`poc` kararı ise kanıttır. Bu �
 - **⚖ Çelişkili kanıt**: Resmî kaynakların (vendor PSIRT, CERT, CVE kaydındaki CNA beyanı) "sömürüden haberdar değiliz" ve
   "sömürü raporları yanlıştı" cümleleri `context` tablosuna kaydedilir. Aşağıdaki iki durumda CVE çelişkili sayılır:
   - CVE E3'tür ve yalanlama ilk aktif sömürü kanıtından **sonra** tarihlidir. Sömürü başlamadan önceki "henüz sömürü yok"
-    beyanı yalnızca detayda görünür.
+    beyanı yalnızca detayda görünür. CNA beyanı, CNA'nın kayıttaki tarihiyle (yoksa yayın günüyle) saklanır; cümle aynı kaldıkça
+    kaydın sonraki güncellemeleri tarihi değiştirmez.
   - CVE E3'tür ve resmî bir düzeltme yayımlanmıştır (tarihine bakılmaz).
 
   Vendor PSIRT'leri yalnızca kendi ürünleri için konuşur: başka üreticinin CVE'si hakkındaki etki bülteni yalanlama sayılmaz.

@@ -504,6 +504,26 @@ def _recheck_patchstatus(conn) -> None:
     conn.execute("INSERT INTO feed_items(source, item_key, seen_at) VALUES ('heimdal', 'patchstatus-rules:1', ?)", (now(),))
 
 
+def _repair_cna_denial_dates(conn) -> None:
+    """Tek seferlik onarım: CVE kaydındaki "sömürüden haberdar değiliz" beyanı, kaydın son dokunulduğu günle tarihlenip sahte
+    çelişki üretiyordu. CNA'nın kendi tarihi saklanmadığından yayın günü yazılır. Artık çelişkili olmayan CVE'nin çelişki
+    olayı sahtedir: silinir (bekleyen gönderilmez, ileride gerçek bir çelişki yine bildirilebilir). Bildirim üretmez."""
+    if conn.execute("SELECT 1 FROM feed_items WHERE source='heimdal' AND item_key='cna-denial-date:1'").fetchone():
+        return
+    from core.exploitability import in_conflict
+    denials = "source = 'cna_exploits' AND kind IN ('denial', 'correction')"
+    cves = [r[0] for r in conn.execute(f"SELECT DISTINCT cve_id FROM context WHERE {denials}")]
+    disputed = [cve for cve in cves if in_conflict(conn, cve)]
+    if cves:
+        conn.execute("UPDATE context SET source_date = COALESCE((SELECT substr(v.published, 1, 10) FROM vulns v"
+                     f" WHERE v.cve_id = context.cve_id), source_date) WHERE {denials}")
+    false = [cve for cve in disputed if not in_conflict(conn, cve)]
+    conn.executemany("DELETE FROM events WHERE cve_id = ? AND kind = 'conflict'", [(cve,) for cve in false])
+    conn.execute("INSERT INTO feed_items(source, item_key, seen_at) VALUES ('heimdal', 'cna-denial-date:1', ?)", (now(),))
+    if cves:
+        log.info("CNA yalanlamalarının tarihi düzeltildi: %d kayıt, %d sahte çelişki kaldırıldı", len(cves), len(false))
+
+
 def _demote_exploitdb(conn) -> None:
     """Tek seferlik (2026-12-20 güvenlik incelemesi): Exploit-DB'nin "doğrulanmış" işareti yalnızca OffSec'in exploit'i
     bir kez test ettiğini gösterir; bu kayıtlar artık E2 değil E1 (PoC). Toplayıcı ETag ile "değişmedi" dönebileceği ve
@@ -700,6 +720,7 @@ def _apply_migrations(conn: sqlite3.Connection) -> None:
     _demote_msf_dos(conn)
     _clear_vendor_placeholders(conn)
     _recheck_patchstatus(conn)
+    _repair_cna_denial_dates(conn)
     # Kaldırılan toplayıcıların son durumu Telegram'daki kaynak sayımında asılı kalmasın (kanıtları durur)
     conn.execute("DELETE FROM source_state WHERE source IN ('therecord', 'helpnetsecurity')")
     # Depo kararını (poc_repos) o depoya dayanan kanıtlarla eşler; onarımdan sonra kurulur, satırlar tek tek taşınmasın
