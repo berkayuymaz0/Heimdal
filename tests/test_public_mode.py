@@ -1,4 +1,5 @@
 """Herkese açık modda yönetim uç noktaları tanımlı olmamalı."""
+import base64
 import importlib
 
 import pytest
@@ -6,6 +7,8 @@ import pytest
 pytest.importorskip("httpx2")
 from fastapi.testclient import TestClient  # noqa: E402
 
+K = base64.urlsafe_b64encode(b"\x04" + b"k" * 64).rstrip(b"=").decode()
+AU = base64.urlsafe_b64encode(b"a" * 16).rstrip(b"=").decode()
 
 
 def _load(monkeypatch, tmp_path, **env):
@@ -41,7 +44,8 @@ def test_public_hides_admin(monkeypatch, tmp_path, env):
 def test_public_subscription_cap(monkeypatch, tmp_path):
     m = _load(monkeypatch, tmp_path, HEIMDAL_PUBLIC="1", HEIMDAL_MAX_SUBSCRIPTIONS="1")
     c = TestClient(m.app)
-    sub = lambda n: {"subscription": {"endpoint": f"https://fcm.googleapis.com/fcm/send/{n}", "keys": {"p256dh": "p", "auth": "a"}}}
+    sub = lambda n: {"subscription": {"endpoint": f"https://fcm.googleapis.com/fcm/send/{n}",
+                                      "keys": {"p256dh": K, "auth": AU}}}
     assert c.post("/api/push/subscribe", json=sub(1)).status_code == 200
     assert c.post("/api/push/subscribe", json=sub(1)).status_code == 200  # mevcut abonelik güncellenebilir
     assert c.post("/api/push/subscribe", json=sub(2)).status_code == 503

@@ -1,4 +1,5 @@
 """2026-12-20 güvenlik incelemesi: push SSRF, yerel uç noktalar, Exploit-DB seviyesi, PoC kuyruğu, derleyici E3."""
+import base64
 from unittest import mock
 
 import pytest
@@ -35,7 +36,8 @@ def test_push_endpoint_allowlist(url, ok):
 
 
 def test_subscribe_rejects_foreign_host(conn):
-    keys = {"p256dh": "p", "auth": "a"}
+    keys = {"p256dh": base64.urlsafe_b64encode(b"\x04" + b"k" * 64).decode(),
+            "auth": base64.urlsafe_b64encode(b"a" * 16).decode()}
     with pytest.raises(ValueError):
         notifier.subscribe(conn, {"endpoint": "https://evil.example/x", "keys": keys}, 3)
     notifier.subscribe(conn, {"endpoint": "https://fcm.googleapis.com/fcm/send/1", "keys": keys}, 3)

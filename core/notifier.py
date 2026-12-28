@@ -6,14 +6,18 @@ import base64
 import json
 import logging
 import os
+import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
+import requests
 from cryptography.hazmat.primitives import serialization
 from py_vapid import Vapid
 from pywebpush import WebPushException, webpush
+from requests.adapters import HTTPAdapter
+from urllib3.util import parse_url
 
 from core import db, exposure, settings, telegram
 from core.exploitability import LEVEL_LABEL
@@ -30,18 +34,71 @@ STALE_HOURS = 24  # bundan eski olaylar bildirilmez (ör. uzun kesinti veya yede
 # keyfi hostlara istek atan bir araca (SSRF) çevirir ve abonelik kotası sahte kayıtlarla doldurulabilir.
 PUSH_HOSTS = ("fcm.googleapis.com", "android.googleapis.com", "web.push.apple.com")
 PUSH_HOST_SUFFIXES = (".push.services.mozilla.com", ".notify.windows.com", ".push.apple.com")
+MAX_ENDPOINT = 2048
+# Ters bölü, boşluk, denetim karakteri ve ASCII dışı yok (tarayıcılar adresi zaten yüzde kodlamasıyla verir)
+_ENDPOINT_CHARS = re.compile(r"[!-\[\]-~]+")
+_HOST = re.compile(r"[a-z0-9.-]+")
+_B64URL = re.compile(r"[A-Za-z0-9_-]+={0,2}")
+
+
+class _NoRedirectSession(requests.Session):
+    """Yönlendirme izlemez: izin verilen bir push adresi isteği başka (ör. iç ağdaki) bir hosta taşıyamaz."""
+
+    def request(self, method, url, **kw):
+        kw["allow_redirects"] = False
+        return super().request(method, url, **kw)
+
+
+_PUSH_SESSION = _NoRedirectSession()
+_PUSH_SESSION.mount("https://", HTTPAdapter(pool_maxsize=SEND_WORKERS))
 
 
 def allowed_endpoint(endpoint) -> bool:
+    if not isinstance(endpoint, str) or not _ENDPOINT_CHARS.fullmatch(endpoint):
+        return False
     try:
-        u = urlsplit(endpoint) if isinstance(endpoint, str) else None
-        port = u.port if u else None
+        u = urlsplit(endpoint)
+        port = u.port
+        # İsteği urllib3 atar; iki ayrıştırıcı aynı sunucu adını görmüyorsa denetim aşılabilir
+        sent_to = parse_url(endpoint).host
     except ValueError:
         return False
-    if not u or u.scheme != "https" or port is not None or u.username or u.password:
+    if u.scheme != "https" or port is not None or "@" in u.netloc:
         return False
     host = (u.hostname or "").lower()
+    if not _HOST.fullmatch(host) or sent_to != host:
+        return False
     return host in PUSH_HOSTS or host.endswith(PUSH_HOST_SUFFIXES)
+
+
+def _push_key(value, size: int) -> tuple[str, bytes]:
+    """base64url anahtar -> (dolgusuz metin, çözülmüş baytlar). Dolgu ('=') olabilir de olmayabilir de."""
+    if not isinstance(value, str) or not _B64URL.fullmatch(value):
+        raise ValueError("geçersiz abonelik")
+    text = value.rstrip("=")
+    try:
+        raw = base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+    except ValueError:
+        raw = b""
+    if len(raw) != size:
+        raise ValueError("geçersiz abonelik")
+    return text, raw
+
+
+def valid_subscription(sub) -> tuple[str, str, str]:
+    """Tarayıcının verdiği abonelikten (adres, p256dh, auth); biçim bozuksa ValueError."""
+    keys = sub.get("keys") if isinstance(sub, dict) else None
+    if not isinstance(keys, dict):
+        raise ValueError("geçersiz abonelik")
+    endpoint = sub.get("endpoint")
+    if not isinstance(endpoint, str) or len(endpoint) > MAX_ENDPOINT:
+        raise ValueError("geçersiz abonelik")
+    if not allowed_endpoint(endpoint):
+        raise ValueError("desteklenmeyen push servisi")
+    p256dh, point = _push_key(keys.get("p256dh"), 65)   # sıkıştırılmamış P-256 noktası
+    if point[0] != 4:
+        raise ValueError("geçersiz abonelik")
+    return endpoint, p256dh, _push_key(keys.get("auth"), 16)[0]
 
 
 def _epoch_ms(at: str) -> int | None:
@@ -69,17 +126,13 @@ def public_key() -> str:
 
 
 def subscribe(conn, sub: dict, min_level: int, notify_trending: bool = False) -> None:
-    keys = sub.get("keys") or {}
-    if not isinstance(keys, dict) or not keys.get("p256dh") or not keys.get("auth"):
-        raise ValueError("geçersiz abonelik")
-    if not allowed_endpoint(sub.get("endpoint")):
-        raise ValueError("desteklenmeyen push servisi")
+    endpoint, p256dh, auth = valid_subscription(sub)
     conn.execute(
         "INSERT INTO push_subscriptions(endpoint, p256dh, auth, min_level, notify_trending, created)"
         " VALUES (?,?,?,?,?,?)"
         " ON CONFLICT(endpoint) DO UPDATE SET p256dh=excluded.p256dh, auth=excluded.auth,"
         " min_level=excluded.min_level, notify_trending=excluded.notify_trending, fail_count=0",
-        (sub["endpoint"], keys["p256dh"], keys["auth"], min_level, int(bool(notify_trending)), db.now()),
+        (endpoint, p256dh, auth, min_level, int(bool(notify_trending)), db.now()),
     )
     conn.commit()
 
@@ -95,9 +148,11 @@ def _push(sub_row, payload: dict) -> tuple[bool, int | None]:
         return False, 410   # eski sürümden kalan geçersiz kayıt: istek atmadan silinsin
     info = {"endpoint": sub_row["endpoint"], "keys": {"p256dh": sub_row["p256dh"], "auth": sub_row["auth"]}}
     try:
+        valid_subscription(info)   # eski sürümden kalan bozuk anahtar: istek atılmaz, başarısız gönderim sayılır
         webpush(info, json.dumps(payload), vapid_private_key=str(KEY_PATH),
                 # Push servisleri (özellikle Apple) geçerli görünen bir iletişim adresi ister
-                vapid_claims={"sub": settings.get("HEIMDAL_VAPID_SUB")}, ttl=24 * 3600, timeout=SEND_TIMEOUT)
+                vapid_claims={"sub": settings.get("HEIMDAL_VAPID_SUB")}, ttl=24 * 3600, timeout=SEND_TIMEOUT,
+                requests_session=_PUSH_SESSION)
         return True, None
     except WebPushException as e:
         status = getattr(e.response, "status_code", None)

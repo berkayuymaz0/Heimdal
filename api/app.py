@@ -11,6 +11,8 @@ Herkese açık mod (HEIMDAL_PUBLIC=1; Railway'de varsayılan olarak açık):
   - /docs, /redoc ve /openapi.json kapalıdır,
   - push aboneliği sayısı sınırlanır, test bildirimi abonelik başına dakikada bire düşürülür.
 
+/api/ altındaki istek gövdeleri her iki modda da MAX_BODY ile sınırlıdır (aşınca 413).
+
 Bu modül yalnızca uygulamayı kurar (middleware, router'lar, statik dosyalar); uç noktalar api/routes/ altındadır.
 Uygulama durumu `app.state` üzerinden paylaşılır: `public` (herkese açık mod) ve `scanner` (tarama motoru).
 """
@@ -20,6 +22,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
@@ -106,6 +109,68 @@ async def guard(request: Request, call_next):
     if remaining is not None:
         resp.headers["X-RateLimit-Remaining"] = str(remaining)
     return resp
+
+
+# ---------------- İstek gövdesi sınırı ----------------
+MAX_BODY = 16 * 1024
+
+
+class _BodyTooLarge(Exception):
+    pass
+
+
+class BodyLimit:
+    """/api/ altında MAX_BODY'yi aşan gövdeye 413 döner. Gövdeyi biriktirmez, yalnızca geçen baytları sayar;
+    Content-Length sınırı aşıyorsa gövde hiç okunmaz. Yanıt başladıysa artık karışmaz."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or not scope["path"].startswith("/api/"):
+            return await self.app(scope, receive, send)
+        reject = JSONResponse({"detail": "İstek çok büyük"}, 413)
+        try:
+            declared = int(dict(scope["headers"]).get(b"content-length", 0))
+        except ValueError:
+            declared = 0   # bozuk başlık: gövde zaten sayılıyor
+        if declared > MAX_BODY:
+            return await reject(scope, receive, send)
+        size, started, too_large = 0, False, False
+
+        async def counted_receive():
+            nonlocal size, too_large
+            message = await receive()
+            if message["type"] == "http.request" and not started:
+                size += len(message.get("body", b""))
+                if size > MAX_BODY:
+                    too_large = True
+                    raise _BodyTooLarge
+            return message
+
+        async def guarded_send(message):
+            nonlocal started
+            if too_large:
+                return   # uygulamanın kesilen gövdeye verdiği yanıtın yerine 413 gider
+            started = True
+            await send(message)
+
+        try:
+            await self.app(scope, counted_receive, guarded_send)
+        except Exception:
+            if not too_large:
+                raise
+        if too_large:
+            await reject(scope, receive, send)
+
+
+app.add_middleware(BodyLimit)   # guard'ın dışında: önbellekten dönen yanıtlar da sınıra tabidir
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(_request: Request, exc: RequestValidationError):
+    """Hatalı girdi yanıtta yinelenmez: NaN veya yarım Unicode karakteri JSON'a yazılamaz, 422 yerine 500 dönerdi."""
+    return JSONResponse({"detail": [{k: e[k] for k in ("type", "loc", "msg")} for e in exc.errors()]}, 422)
 
 
 # ---------------- Güvenlik başlıkları ----------------

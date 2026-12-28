@@ -38,6 +38,9 @@ if [ -n "$DOMAIN" ]; then
   cat > /etc/caddy/Caddyfile <<CADDY
 $DOMAIN {
 	encode zstd gzip
+	request_body {
+		max_size 64KB
+	}
 	reverse_proxy 127.0.0.1:8000 {
 		header_up X-Real-IP {remote_host}
 	}

@@ -297,6 +297,7 @@ Web Push yalnızca **HTTPS veya localhost** üzerinde çalışır. Sunucuyu ağd
 TLS sonlandıran bir ters vekil (Caddy, nginx) koyun. VAPID anahtarı `data/vapid_private.pem`
 dosyasındadır; silinirse mevcut abonelikler geçersizleşir. Abonelik yalnızca tarayıcıların push servislerine
 (FCM, Mozilla, Apple, Windows) kabul edilir; başka adres sunucuyu keyfi hostlara istek atan bir araca çevirirdi.
+Aynı nedenle gönderimde yönlendirme izlenmez (başarısız sayılır); anahtarları bozuk abonelik kaydedilmez.
 
 ## Yapı
 
@@ -374,6 +375,7 @@ Railway'de (`RAILWAY_ENVIRONMENT` tanımlıyken) veya `HEIMDAL_PUBLIC=1` ile ça
 - Elle tarama (`POST /api/scan`) ve "⟳ Şimdi tara" butonu kapalıdır. Otomatik tarama 5 dakikada bir sürer.
 - `/docs`, `/redoc` ve `/openapi.json` kapalıdır.
 - Push aboneliği sayısı sınırlıdır (`HEIMDAL_MAX_SUBSCRIPTIONS`, varsayılan 2000) ve test bildirimi abonelik başına dakikada birle sınırlanır.
+- İstek gövdesi `/api/` altında 16 KB ile sınırlıdır, aşınca 413 döner (yerelde de geçerli).
 
 Yerelde bu özellikler açık kalır; Railway'de açmak istersen `HEIMDAL_PUBLIC=0` ver (önerilmez).
 

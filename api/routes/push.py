@@ -1,6 +1,7 @@
 """Web Push uçları. Herkese açık modda abonelik sayısı sınırlı, test bildirimi abonelik başına dakikada bir."""
 import os
 import time
+from typing import Annotated
 
 from fastapi import APIRouter, Body, HTTPException, Request
 
@@ -8,6 +9,8 @@ from core import db, notifier
 
 router = APIRouter()
 _last_test: dict[str, float] = {}
+# Kayıtlı aboneliği arayan uçlar: ASCII dışı (ör. yarım Unicode) metin veritabanına hiç gitmeden 422 alır
+Endpoint = Annotated[str, Body(embed=True, pattern=r"^[!-~]+$")]
 
 
 def max_public_subscriptions() -> int:
@@ -24,8 +27,8 @@ def push_subscribe(request: Request, subscription: dict = Body(...), min_level: 
                    notify_trending: bool = Body(False)):
     conn = db.connect()
     try:
+        endpoint = notifier.valid_subscription(subscription)[0]
         if request.app.state.public:
-            endpoint = subscription.get("endpoint") if isinstance(subscription, dict) else None
             known = conn.execute("SELECT 1 FROM push_subscriptions WHERE endpoint = ?", (endpoint,)).fetchone()
             total = conn.execute("SELECT COUNT(*) FROM push_subscriptions").fetchone()[0]
             if not known and total >= max_public_subscriptions():
@@ -39,7 +42,7 @@ def push_subscribe(request: Request, subscription: dict = Body(...), min_level: 
 
 
 @router.post("/api/push/unsubscribe")
-def push_unsubscribe(endpoint: str = Body(..., embed=True)):
+def push_unsubscribe(endpoint: Endpoint):
     conn = db.connect()
     notifier.unsubscribe(conn, endpoint)
     conn.close()
@@ -47,7 +50,7 @@ def push_unsubscribe(endpoint: str = Body(..., embed=True)):
 
 
 @router.post("/api/push/test")
-def push_test(request: Request, endpoint: str = Body(..., embed=True)):
+def push_test(request: Request, endpoint: Endpoint):
     if request.app.state.public:
         now = time.monotonic()
         if now - _last_test.get(endpoint, -1e9) < 60:
