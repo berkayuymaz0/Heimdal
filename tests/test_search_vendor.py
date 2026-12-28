@@ -327,3 +327,31 @@ def test_separator_free_match_does_not_add_noise(api):
     conn.execute("UPDATE vulns SET vendor = 'Acer' WHERE cve_id = 'CVE-2026-0002'")
     conn.commit()
     assert [v["vendor"] for v in c.get("/api/facets/vendors", params={"q": "ac"}).json()] == ["Acer"]
+
+
+@pytest.mark.parametrize("q", ["ışçğöü", "palo-alto", "bulunmayan"])
+def test_separator_free_search_costs_per_name_not_per_record(conn, q):  # noqa: F811
+    """Ayraçlar her kayıtta ve her karşılaştırmada yeniden atılırsa tek istemci küçük bir sunucunun işlemcisini doldurur."""
+    from api.routes.vulns import _vendor_counts
+    conn.executemany("INSERT INTO vulns(cve_id, first_seen, vendor, e_level) VALUES (?, 'x', ?, 1)",
+                     [(f"CVE-2025-{10000 + i}", f"Firma {i % 5}") for i in range(500)])
+    calls = []
+    conn.create_function("replace", 3, lambda s, a, b: calls.append(1) or s.replace(a, b), deterministic=True)
+    assert _vendor_counts(conn, q, 5) == []
+    names = conn.execute("SELECT COUNT(DISTINCT vendor) FROM vulns").fetchone()[0]
+    assert names < 12 and len(calls) == 4 * names          # ad başına dört ayraç
+
+
+@pytest.mark.parametrize("q,stored,found", [
+    ("a-b", "GitLab", False), ("GM-OD", "Beijing Zhongqing Modern Technology", False), ("a c", "NVIDIA Corporation", False),
+    ("a-b", "N-able", True), ("free-desk", "[freedesktop.org]", True), ("alto-net", "Palo Alto Networks", True),
+    ("TÜBİ-TAK", "TÜBİTAK BİLGEM", True), ("soft corp", "Microsoft Corporation", True), ("soft", "Microsoft Corporation", True),
+    ("alto n", "Palo Alto Networks", True)])
+def test_suggestion_starts_at_a_word(api, q, stored, found):
+    """Kelimeler birleştirilince ortadan eşleşme ilgisiz adlar verir. "Acer" ve "Able", "a c" ve "a-b" için uygun adlardır."""
+    c, conn = api  # noqa: F811
+    for cve, vendor in (("CVE-2026-0001", stored), ("CVE-2026-0002", "Acer"), ("CVE-2026-0003", "Able"), ("CVE-2026-0004", "X")):
+        conn.execute("UPDATE vulns SET vendor = ? WHERE cve_id = ?", (vendor, cve))
+    conn.commit()
+    assert (stored in _list(c, vendor=q)["suggestions"]) == found
+    assert (stored in [v["vendor"] for v in c.get("/api/facets/vendors", params={"q": q}).json()]) == found

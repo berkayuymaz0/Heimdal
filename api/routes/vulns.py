@@ -1,5 +1,6 @@
 """Zafiyet listesi ve detayı: /api/vulns, /api/vulns/{cve_id}, /api/facets/vendors, /api/events."""
 import json
+import re
 
 from fastapi import APIRouter, HTTPException, Query, Request
 
@@ -29,24 +30,51 @@ def _pairs(s: str | None) -> dict[str, int]:
     return {k: int(n) for k, n in (p.rsplit(":", 1) for p in (s or "").split(",") if p)}
 
 
+_SEPARATORS = " -_,"
+_WORD_START = re.compile(r"(?:^|(?<=[ \-_,])|(?<![^\W_])(?=[^\W_])).")
+
+
+def _join(s: str) -> str:
+    return s.translate(dict.fromkeys(map(ord, _SEPARATORS)))
+
+
+def _joined_at_word(name: str, joined: str) -> bool:
+    """Ayraçları atılmış metin, adın bir kelimesinin başından mı başlıyor? ("a c": "NVIDIA Corporation" hayır)"""
+    name = db.fold(name)
+    return any(_join(name[m.start():]).startswith(joined) for m in _WORD_START.finditer(name))
+
+
 def _vendor_counts(conn, q: str, limit: int) -> list[dict]:
     """Adında q geçen üreticiler, E1+ kayıt sayısına göre; ad en çok kaydı olan yazımdır. Sayı, üretici filtresi gibi bütün
-    yazımları kapsar. Hiçbiri yoksa boşluk, "-", "_" ve virgül atılarak yeniden aranır ("palo-alto" -> "Palo Alto Networks");
-    baştan öyle aransaydı iki kelimenin birleştiği yer de eşleşirdi. Gruplama SQL'dedir: binlerce ad Python'a alınmaz."""
-    def find(cond: str, args: list) -> list[dict]:
+    yazımları kapsar. Hiçbiri yoksa boşluk, "-", "_" ve virgül atılarak yeniden aranır ("palo-alto" -> "Palo Alto Networks").
+    Birden çok kelimede önce, ayraçsız aramada her zaman eşleşme bir kelimenin başından başlamalıdır ("a c", "NVIDIA Corporation"
+    demek değildir). Gruplama SQL'dedir: binlerce ad Python'a alınmaz."""
+    def find(cond: str, args: list, name: str = "vendor") -> list[dict]:
+        # name ve koşul kayıt başına değil ad başına bir kez hesaplanır: LIMIT -1, SQLite'ın iç sorguları dışarıyla birleştirmesini önler
         rows = conn.execute(
             "SELECT trim(vendor) AS vendor, SUM(n) AS count, MAX(n) FROM"      # MAX: vendor, n'si en büyük satırdan gelir
             f" (SELECT vendor_key, vendor, COUNT(*) n FROM vulns WHERE e_level >= 1 AND {db.LISTED} AND vendor_key IN"
-            f"  (SELECT vendor_key FROM vulns WHERE {cond}) GROUP BY vendor_key, vendor)"
+            f"  (SELECT vendor_key FROM (SELECT vendor_key, vendor, {name} AS name FROM"
+            "    (SELECT DISTINCT vendor_key, vendor FROM vulns WHERE vendor_key IS NOT NULL LIMIT -1) LIMIT -1)"
+            f"  WHERE {cond}) GROUP BY vendor_key, vendor)"
             " GROUP BY vendor_key ORDER BY count DESC, vendor_key LIMIT ?", (*args, limit)).fetchall()
         return [{"vendor": r["vendor"], "count": r["count"]} for r in rows]
 
-    cond, args = filters.contains("vendor", db.fold(q))
-    found = find(f"vendor_key = ? OR {cond}", [vendor_key(q), *args])
-    joined, name = db.fold(q), "vendor"
-    for sep in " -_,":
-        joined, name = joined.replace(sep, ""), f"replace({name}, '{sep}', '')"
-    return found or (find(*filters.contains(name, joined)) if joined else [])
+    conn.create_function("joined_at_word", 2, _joined_at_word, deterministic=True)
+    word = db.fold(q)
+    joined = _join(word)
+    several = joined != word.strip(_SEPARATORS)
+    cond, args = filters.contains("name", word)
+    plain = (f"vendor_key = ? OR {cond}", [vendor_key(q), *args])
+    found = find(f"{plain[0]} AND joined_at_word(vendor, ?)", [*plain[1], joined]) if several else find(*plain)
+    if found or not joined:
+        return found
+    name = "vendor"
+    for sep in _SEPARATORS:
+        name = f"replace({name}, '{sep}', '')"
+    cond, args = filters.contains("name", joined)
+    found = find(f"{cond} AND joined_at_word(vendor, ?)", [*args, joined], name)
+    return found or (find(*plain) if several else [])      # son çare: kelime ortasından başlayan yazım ("soft corp")
 
 
 def _exact_note(conn, cve_id: str) -> str | None:
