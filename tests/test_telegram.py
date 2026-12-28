@@ -432,6 +432,18 @@ def test_product_line_prominent():
     assert "🏢" not in na
 
 
+def test_cancelled_rise_is_not_counted(tg, tmp_path, monkeypatch):
+    """Gönderilmeden iptal edilen yükselme (notified=2) özet, durum ve üretici yanıtında yükselme sayılmaz."""
+    conn = _seed(tmp_path, monkeypatch)
+    conn.execute("UPDATE events SET notified = 2 WHERE cve_id = 'CVE-2026-0001'")
+    conn.execute("UPDATE vulns SET e_level = 0 WHERE cve_id = 'CVE-2026-0001'")
+    t = telegram_bot.compose_digest(conn, NOW, "https://h")
+    assert "aktif sömürü" not in t and "CVE-2026-0001" not in t and "🟠 1 silahlanmış" in t
+    assert telegram_bot._level_counts_24h(conn, NOW) == {2: 1}
+    v = telegram_bot.vendor_reply(conn, "acme", "https://h", NOW)
+    assert "CVE-2026-0001" not in v and "CVE-2026-0002" in v
+
+
 def test_vendor_reply(tg, tmp_path, monkeypatch):
     conn = _seed(tmp_path, monkeypatch)        # Acme · Gate: 0001 E3 🌐, 0002 E2, 0003 REJECTED E3 🌐
     t = telegram_bot.vendor_reply(conn, "acme", "https://h", NOW)

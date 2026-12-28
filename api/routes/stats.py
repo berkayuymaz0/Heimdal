@@ -29,7 +29,7 @@ def stats():
     since = iso_since(24)
     levels = {r[0]: r[1] for r in conn.execute(f"SELECT e_level, COUNT(*) FROM vulns WHERE {db.LISTED} GROUP BY e_level")}
     ev24 = {r[0]: r[1] for r in conn.execute(
-        "SELECT new_level, COUNT(DISTINCT cve_id) FROM events WHERE at >= ? AND kind = 'level' GROUP BY new_level",
+        "SELECT new_level, COUNT(DISTINCT cve_id) FROM events WHERE at >= ? AND kind = 'level' AND notified != 2 GROUP BY new_level",
         (since,))}
     trending = conn.execute(f"SELECT COUNT(*) FROM vulns WHERE (trending_at >= ? OR hype_at >= ?) AND {db.LISTED}",
         (iso_since(48), iso_since(48))).fetchone()[0]
@@ -131,7 +131,7 @@ def stats_series(days: int = Query(90, ge=7, le=365)):
     try:
         ups = conn.execute(
             "SELECT substr(at, 1, 10) d, new_level, COUNT(DISTINCT cve_id) FROM events WHERE kind = 'level'"
-            f" AND at >= ? AND cve_id NOT IN (SELECT cve_id FROM vulns WHERE record_status = 'rejected')"
+            f" AND notified != 2 AND at >= ? AND cve_id NOT IN (SELECT cve_id FROM vulns WHERE record_status = 'rejected')"
             " GROUP BY d, new_level", (since,)).fetchall()
         kev = conn.execute(f"SELECT kev_date, COUNT(*) FROM vulns WHERE kev_date >= ? AND {db.NOT_REJECTED} GROUP BY kev_date",
                            (since[:10],)).fetchall()

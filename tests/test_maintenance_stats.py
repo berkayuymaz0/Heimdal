@@ -99,6 +99,22 @@ def test_stats_series_has_kev_lead(conn):
     assert d["kev_lead"] == {"total": 0, "earlier": 0, "median_days": None, "by_source": [], "items": []}
 
 
+def test_cancelled_rise_is_not_counted(conn):
+    pytest.importorskip("httpx2")
+    from fastapi.testclient import TestClient
+    from api.app import app, scanner
+    scanner.generation += 1
+    now = db.now()
+    for cve, notified in (("CVE-2026-2000", 1), ("CVE-2026-2001", 2)):
+        db.ensure_vuln(conn, cve)
+        conn.execute("INSERT INTO events(cve_id, old_level, new_level, at, kind, notified) VALUES (?, 0, 3, ?, 'level', ?)",
+                     (cve, now, notified))
+    conn.commit()
+    c = TestClient(app)
+    assert c.get("/api/stats").json()["events_24h"]["3"] == 1
+    assert [d["3"] for d in c.get("/api/stats/series?days=30").json()["daily"]] == [1]
+
+
 def test_card_counts_match_list(conn):
     """Sayaç kartları, tıklanınca açılan listeyle aynı kayıtları sayar (CVE kaydı olmayanlar ve geri çekilenler hariç)."""
     pytest.importorskip("httpx2")

@@ -133,7 +133,7 @@ def vendor_reply(conn, arg: str, base: str | None, now: datetime | None = None) 
         f"SELECT v.vendor FROM vulns v WHERE {match} GROUP BY lower(v.vendor) ORDER BY COUNT(*) DESC LIMIT 3", (like, like))]
     rows = [dict(r) for r in conn.execute(
         f"SELECT {cols}, MAX(ev.at) at FROM events ev JOIN vulns v USING (cve_id)"
-        f" WHERE ev.kind = 'level' AND ev.new_level >= 2 AND ev.at >= ? AND {match} GROUP BY v.cve_id",
+        f" WHERE ev.kind = 'level' AND ev.notified != 2 AND ev.new_level >= 2 AND ev.at >= ? AND {match} GROUP BY v.cve_id",
         (since, like, like))]
     expo = 0
     for r in conn.execute(f"SELECT v.cvss_vector, v.ssvc_automatable, EXISTS (SELECT 1 FROM evidence hx WHERE"
@@ -179,7 +179,7 @@ def _level_counts_24h(conn, now: datetime) -> dict[int, int]:
     since = (now - timedelta(hours=24)).strftime("%Y-%m-%dT%H:%M:%SZ")
     rows = conn.execute(
         "SELECT lvl, COUNT(*) FROM (SELECT ev.cve_id, MAX(ev.new_level) lvl FROM events ev JOIN vulns v USING (cve_id)"
-        f" WHERE ev.kind = 'level' AND ev.at >= ? AND {db.NOT_REJECTED.replace('record_status', 'v.record_status')}"
+        f" WHERE ev.kind = 'level' AND ev.notified != 2 AND ev.at >= ? AND {db.NOT_REJECTED.replace('record_status', 'v.record_status')}"
         " GROUP BY ev.cve_id) GROUP BY lvl", (since,)).fetchall()
     return {r[0]: r[1] for r in rows}
 
@@ -209,7 +209,7 @@ def compose_digest(conn, now: datetime | None = None, base: str | None = None) -
     rows = [dict(r) for r in conn.execute(
         "SELECT v.cve_id, MAX(ev.new_level) lvl, v.vendor, v.product, v.epss, v.cvss_vector, v.ssvc_automatable,"
         " EXISTS (SELECT 1 FROM evidence hx WHERE hx.cve_id = v.cve_id AND hx.source = 'shadowserver') honeypot"
-        f" FROM events ev JOIN vulns v USING (cve_id) WHERE ev.kind = 'level' AND ev.at >= ? AND {nr}"
+        f" FROM events ev JOIN vulns v USING (cve_id) WHERE ev.kind = 'level' AND ev.notified != 2 AND ev.at >= ? AND {nr}"
         " GROUP BY v.cve_id", (since,))]
     counts: dict[int, int] = {}
     for r in rows:
