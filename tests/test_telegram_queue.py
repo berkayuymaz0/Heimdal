@@ -23,6 +23,7 @@ def q(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "get", lambda k: vals.get(k))
     monkeypatch.setattr(telegram, "last_error", None)
     monkeypatch.setattr(telegram, "_setting_changed", threading.Event())
+    monkeypatch.setattr(telegram, "_suspect", None, raising=False)
     return c
 
 
@@ -594,3 +595,109 @@ def test_failed_startup_message_logged(q, monkeypatch, caplog):
     monkeypatch.setattr(heartbeat, "source_counts", dict)
     heartbeat.loop(dict, stop, first_wait=0)
     assert "bot was kicked" in caplog.text
+
+
+# ---------------- tanınmayan 400: suç mesajda mı sohbette mi ----------------
+
+UNKNOWN = SendResult(False, "Bad Request: yeni hata", 400, None)
+
+
+def _sender(monkeypatch, answer):
+    """answer(metin) -> SendResult; istek atılan metinleri (düz metin denemesi hariç) döner."""
+    calls = []
+
+    def send(t, **k):
+        if k.get("parse_mode", "HTML"):
+            calls.append(t)
+        return answer(t)
+    monkeypatch.setattr(telegram, "send_text", send)
+    return calls
+
+
+def test_unknown_400_rejected_when_next_delivered(q, monkeypatch, caplog):
+    _queue(q, f"kötü {CVE}", "b", "c")
+    calls = _sender(monkeypatch, lambda t: UNKNOWN if "kötü" in t else OK)
+    assert telegram.flush(q) == 2 and waiting(q) == 0
+    assert calls == [f"kötü {CVE}", "b", "c"] and CVE in caplog.text and "silindi" in caplog.text
+
+
+def test_unknown_400_rejection_sets_last_error(q, monkeypatch):
+    _queue(q, "kötü", "b")
+    _sender(monkeypatch, lambda t: UNKNOWN if t == "kötü" else OK)
+    assert telegram.flush(q) == 1 and telegram.last_error == UNKNOWN.reason
+
+
+@pytest.mark.parametrize("second", [UNKNOWN, SendResult(False, "Bad Request: chat not found", 400, None)])
+def test_two_unknown_400s_pause_queue(q, monkeypatch, second):
+    _queue(q, "a", "b", "c")
+    calls = _sender(monkeypatch, lambda t: UNKNOWN if t == "a" else second)
+    telegram.flush(q)
+    telegram.flush(q)
+    assert waiting(q) == 3 and calls == ["a", "b"]
+
+
+def test_single_unknown_400_then_new_good_message(q, monkeypatch):
+    _queue(q, "kötü")
+    calls = _sender(monkeypatch, lambda t: UNKNOWN if t == "kötü" else OK)
+    telegram.flush(q)
+    telegram.flush(q)
+    assert waiting(q) == 1 and calls == ["kötü"]
+    _queue(q, "b")
+    assert telegram.flush(q) == 1 and waiting(q) == 0       # beklemenin bitmesi gerekmedi
+
+
+def test_repaired_chat_delivers_suspect_too(q, monkeypatch):
+    """Bekleme sırasında sohbet düzeldiyse yeni mesajın gitmesi eskisinin suçlu olduğunu göstermez: o da gider."""
+    broken = [True]
+    _queue(q, "a")
+    _sender(monkeypatch, lambda t: UNKNOWN if broken[0] else OK)
+    telegram.flush(q)
+    broken[0] = False
+    _queue(q, "b")
+    assert telegram.flush(q) == 2 and waiting(q) == 0
+
+
+def test_broken_chat_gets_one_probe_per_new_message(q, monkeypatch):
+    _queue(q, "a")
+    calls = _sender(monkeypatch, lambda t: UNKNOWN)
+    telegram.flush(q)
+    _queue(q, "b", "c")
+    for _ in range(4):
+        telegram.flush(q)
+    assert calls == ["a", "b"] and waiting(q) == 3
+    _queue(q, "d")
+    for _ in range(2):
+        telegram.flush(q)
+    assert calls == ["a", "b", "d"] and waiting(q) == 4
+
+
+@pytest.mark.parametrize("res", [SendResult(False, "Too Many Requests", 429, 600), SendResult(False, "ConnectionError", None, None),
+                                 SendResult(False, "Bad Request: chat not found", 400, None)])
+def test_known_problems_never_probe(q, monkeypatch, res):
+    _queue(q, "a", "b")
+    calls = _sender(monkeypatch, lambda t: res)
+    telegram.flush(q)
+    _queue(q, "c")
+    telegram.flush(q)
+    assert calls == ["a"] and waiting(q) == 3
+
+
+def test_rate_limited_probe_ends_probing(q, monkeypatch):
+    """Karşılaştırma mesajı 429 alırsa Telegram'ın istediği süre geçerlidir; yeni mesaj bunu delmez."""
+    _queue(q, "a", "b")
+    calls = _sender(monkeypatch, lambda t: UNKNOWN if t == "a" else SendResult(False, "429", 429, 600))
+    telegram.flush(q)
+    _queue(q, "c")
+    telegram.flush(q)
+    telegram.flush(q, datetime.now(timezone.utc) + timedelta(minutes=5))
+    assert calls == ["a", "b"] and waiting(q) == 3
+
+
+def test_restart_waits_for_pause_then_compares(q, monkeypatch):
+    _queue(q, "kötü")
+    calls = _sender(monkeypatch, lambda t: UNKNOWN if t == "kötü" else OK)
+    telegram.flush(q)
+    monkeypatch.setattr(telegram, "_suspect", None)         # süreç yeniden başladı
+    _queue(q, "b")
+    assert telegram.flush(q) == 0 and calls == ["kötü"]
+    assert telegram.flush(q, datetime.now(timezone.utc) + timedelta(minutes=2)) == 1 and waiting(q) == 0

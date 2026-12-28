@@ -38,6 +38,21 @@ MIGRATED = "Grup süper gruba taşındı; yeni kimlik"
 # 400'ün mesajın kendisinden kaynaklandığını gösteren açıklamalar (biçim, uzunluk, boş metin, kodlama)
 MESSAGE_ERRORS = ("entit", "message is too long", "message_too_long", "text is empty", "message_empty",
                   "must be non-empty", "utf-8")
+# Sohbetten kaynaklandığı kesin olanlar. İkisine de uymayan 400'de suçlu, sıradaki mesaj denenerek bulunur.
+CHAT_ERRORS = ("chat not found", "chat_id", "not enough rights", "no rights", "administrator rights", "admin_required",
+               "deactivated", "_forbidden", "chat_restricted", "peer_id_invalid", "topic_closed",
+               "upgraded to a supergroup", MIGRATED.lower())
+
+
+class Suspect(NamedTuple):
+    id: int
+    created: str
+    probed: int     # karşılaştırma için kullanılmış en büyük mesaj numarası
+
+
+# Tanınmayan 400 aldığı için kuyruğu bekleten mesaj. Bellektedir: süreç yeniden başlarsa yeni mesajla erken
+# karşılaştırma yapılmaz, beklemenin sonunda mesaj yeniden denenir ve karşılaştırma o zaman olur.
+_suspect: Suspect | None = None
 _flush_lock = threading.Lock()   # tarama ve bot iş parçacıkları aynı mesajı iki kez göndermesin
 _setting_changed = threading.Event()   # token/kimlik değişti: sonraki flush beklemeyi kaldırır
 _sent_undeleted: set[tuple[int, str]] = set()   # gönderildi ama kuyruktan silinemedi (veritabanı kilitli)
@@ -460,10 +475,14 @@ def _plain(text: str) -> str:
     return html.unescape(re.sub(r"<[^>]*>", "", text))
 
 
-def _rejects_message(r: SendResult) -> bool:
-    """400 bu mesajın kendisi yüzünden mi? Diğer 400'ler (yanlış kimlik, izin yok, kapatılmış grup, tanınmayan hata)
-    sohbetten kaynaklanabilir ve her mesajı aynı biçimde reddeder; mesajlar silinmez, bekler."""
-    return r.status == 400 and any(x in r.reason.lower() for x in MESSAGE_ERRORS)
+def _fault(r: SendResult) -> str | None:
+    """400'ün sorumlusu: "message" (mesaj silinir), "chat" (hiçbir mesaj silinmez, kuyruk bekler) veya "unknown".
+    Diğer hatalarda None."""
+    if r.status != 400:
+        return None
+    why = r.reason.lower()
+    return ("message" if any(x in why for x in MESSAGE_ERRORS) else
+            "chat" if any(x in why for x in CHAT_ERRORS) else "unknown")
 
 
 def _describe(id_: int, text: str) -> str:
@@ -473,12 +492,20 @@ def _describe(id_: int, text: str) -> str:
     return f"#{id_} {plain.split(chr(10), 1)[0][:100]} [{', '.join(cves[:SUMMARY_IDS])}]"
 
 
-def _next_due(conn, now: datetime):
-    """Kuyruktaki en eski mesaj; kuyruk boşsa veya bekliyorsa None. Bekleme bütün kuyruğa yazıldığından yalnızca
-    en eskisine bakılır."""
-    head = conn.execute("SELECT id, text, silent, attempts, created, next_at FROM telegram_outbox"
-                        " ORDER BY id LIMIT 1").fetchall()
-    return None if not head or _iso(now) < head[0][5] <= _longest_pause(now) else head[0]
+def _next(conn, now: datetime):
+    """Gönderilecek (mesaj, karşılaştırma mı) ya da None. Bekleme bütün kuyruğa yazıldığından en eski mesaja bakılır.
+    Kuyruğu tanınmayan bir 400 bekletiyorsa, daha önce kullanılmamış ilk mesaj karşılaştırma için sıradan önce denenir."""
+    sql = "SELECT id, text, silent, attempts, created, next_at FROM telegram_outbox WHERE id > ? ORDER BY id LIMIT 1"
+    head = conn.execute(sql, (0,)).fetchall()
+    if not head:
+        return None
+    if not _iso(now) < head[0][5] <= _longest_pause(now):
+        return head[0], False
+    if _suspect and (_suspect.id, _suspect.created) == (head[0][0], head[0][4]):
+        new = conn.execute(sql, (_suspect.probed,)).fetchall()
+        if new:
+            return new[0], True
+    return None
 
 
 def flush(conn, now: datetime | None = None) -> int:
@@ -487,7 +514,8 @@ def flush(conn, now: datetime | None = None) -> int:
     Gönderim sırasında açık işlem yoktur ve her mesajın sonucu hemen commit edilir: süreç ölürse gönderilmiş mesajlar
     yinelenmez, kalanlar kaybolmaz (yalnızca gönderim ile commit arasında ölürse o tek mesaj ikinci kez gidebilir).
     Geçici hatada bütün kuyruk bekler (429'da Telegram'ın istediği kadar, diğerlerinde 1, 2, 4… dk); 6 saatten eskisi
-    atılır. Telegram'ın biçimi yüzünden reddettiği mesaj silinir. Başka bir iş parçacığı gönderiyorsa 0 döner."""
+    atılır. Telegram'ın biçimi yüzünden reddettiği mesaj silinir. Tanınmayan bir 400'de sıradaki mesaj denenir: o giderse
+    suçlu ilk mesajdır ve silinir, gitmezse sohbettir ve kuyruk bekler. Başka bir iş parçacığı gönderiyorsa 0 döner."""
     sent = 0
     while configured() and _flush_lock.acquire(blocking=False):
         try:
@@ -498,19 +526,20 @@ def flush(conn, now: datetime | None = None) -> int:
         finally:
             _flush_lock.release()
         # Kuyruk boş görüldükten sonra, kilit bırakılmadan önce yazılan mesajın sahibi kilidi alamamıştır
-        if not _setting_changed.is_set() and not _next_due(conn, now or datetime.now(timezone.utc)):
+        if not _setting_changed.is_set() and not _next(conn, now or datetime.now(timezone.utc)):
             break
     return sent
 
 
 def _send_queue(conn, fixed_now: datetime | None) -> int:
-    global last_error
+    global last_error, _suspect
     clock = lambda: fixed_now or datetime.now(timezone.utc)
     stale = _iso(clock() - timedelta(hours=OUTBOX_MAX_HOURS))
     expired = conn.execute("SELECT id, created, text FROM telegram_outbox WHERE created < ?", (stale,)).fetchall()
     conn.executemany("DELETE FROM telegram_outbox WHERE id = ?", [(r[0],) for r in expired])
     if _setting_changed.is_set():
         conn.execute("UPDATE telegram_outbox SET attempts = 0, next_at = ?", (_iso(clock()),))
+        _suspect = None
     conn.commit()
     _setting_changed.clear()
     for id_, created, text in expired:
@@ -518,38 +547,61 @@ def _send_queue(conn, fixed_now: datetime | None) -> int:
             _sent_undeleted.discard((id_, created))
         else:
             log.warning("telegram: mesaj %d saattir gönderilemedi, atıldı: %s", OUTBOX_MAX_HOURS, _describe(id_, text))
-    sent = 0
-    while True:
-        row = _next_due(conn, clock())
-        if not row:
-            return sent
+    def drop(row, why: str) -> None:
+        global last_error
+        conn.execute("DELETE FROM telegram_outbox WHERE id = ?", (row[0],))
+        last_error = why
+        log.warning("telegram: mesaj kalıcı olarak reddedildi (%s), silindi: %s", why, _describe(row[0], row[1]))
+
+    sent, failed, retry_id = 0, None, None      # failed: bu turda tanınmayan 400 alan (mesaj, açıklama)
+    while found := _next(conn, clock()):
+        row, probing = found
         id_, text, silent, attempts, created, _ = row
         key = (id_, created)
-        if key not in _sent_undeleted:
-            res = send_text(text, silent=bool(silent))
-            if _rejects_message(res):
-                res = send_text(_plain(text), silent=bool(silent), parse_mode=None)
-            if res.ok:
-                last_error = None
-                _sent_undeleted.add(key)
-                sent += 1
-            elif _rejects_message(res):
-                last_error = res.reason
-                log.warning("telegram: mesaj kalıcı olarak reddedildi (%s), silindi: %s", res.reason, _describe(id_, text))
+        if key in _sent_undeleted:
+            conn.execute("DELETE FROM telegram_outbox WHERE id = ?", (id_,))
+            conn.commit()
+            _sent_undeleted.discard(key)
+            continue
+        newest = conn.execute("SELECT MAX(id) FROM telegram_outbox").fetchall()[0][0]
+        res = send_text(text, silent=bool(silent))
+        if _fault(res) in ("message", "unknown"):
+            res = send_text(_plain(text), silent=bool(silent), parse_mode=None)
+        fault = _fault(res)
+        if res.ok:
+            last_error = None
+            _sent_undeleted.add(key)
+            sent += 1
+            conn.execute("DELETE FROM telegram_outbox WHERE id = ?", (id_,))
+            if probing:
+                if failed:
+                    drop(*failed)
+                else:       # önceki bir turda reddedilmişti; sohbet o zamandan beri düzelmiş olabilir: bir kez daha dene
+                    retry_id = _suspect.id
+                conn.execute("UPDATE telegram_outbox SET next_at = ?", (_iso(clock()),))
+                _suspect = failed = None
+            conn.commit()
+            _sent_undeleted.discard(key)
+        elif fault == "message" or (fault == "unknown" and id_ == retry_id):
+            drop(row, res.reason)
+            conn.commit()
+        else:
+            if res.status is None:
+                log.warning("telegram: gönderilemedi, yeniden denenecek: %s", res.reason)
             else:
-                if res.status is None:
-                    log.warning("telegram: gönderilemedi, yeniden denenecek: %s", res.reason)
-                else:
-                    if res.reason != last_error:        # aynı hata her denemede yinelenmez
-                        log.warning("telegram: mesaj gönderilemedi: %s", res.reason)
-                    last_error = res.reason
-                wait = timedelta(seconds=res.retry_after) if res.retry_after else timedelta(minutes=min(2 ** attempts, 60))
-                wait = min(wait, timedelta(hours=OUTBOX_MAX_HOURS, seconds=-1))     # _longest_pause'u aşmasın
-                until = _iso(clock() + wait + timedelta(microseconds=999_999))     # saniyeye yukarı yuvarla
-                conn.execute("UPDATE telegram_outbox SET attempts = attempts + (id = ?), next_at = ?",
-                             (id_, until))
-                conn.commit()
+                if res.reason != last_error:        # aynı hata her denemede yinelenmez
+                    log.warning("telegram: mesaj gönderilemedi: %s", res.reason)
+                last_error = res.reason
+            if probing and fault:                   # suçlu sohbet; başlamış bekleme sürer, uzamaz
+                _suspect = _suspect._replace(probed=newest) if fault == "unknown" else None
                 return sent
-        conn.execute("DELETE FROM telegram_outbox WHERE id = ?", (id_,))
-        conn.commit()
-        _sent_undeleted.discard(key)
+            wait = timedelta(seconds=res.retry_after) if res.retry_after else timedelta(minutes=min(2 ** attempts, 60))
+            wait = min(wait, timedelta(hours=OUTBOX_MAX_HOURS, seconds=-1))     # _longest_pause'u aşmasın
+            until = _iso(clock() + wait + timedelta(microseconds=999_999))     # saniyeye yukarı yuvarla
+            conn.execute("UPDATE telegram_outbox SET attempts = attempts + (id = ?), next_at = ?", (id_, until))
+            conn.commit()
+            if fault != "unknown":
+                _suspect = None
+                return sent
+            _suspect, failed = Suspect(id_, created, probed=id_), (row, res.reason)     # sıradaki mesajla karşılaştır
+    return sent
