@@ -35,76 +35,70 @@ _THIS_FLAW = (r"(?:(?:it|they|both|all|elles?)\b|CVE-\d{4}-\d+"
               rf"(?: \(?CVE-[\d-]+\)?)?(?=\s*(?:[.,;]|$)| (?:{_VERB}|now|in the wild|in attacks)\b))")
 
 # "has not been …" yalnızca sömürünün kendisinden söz ediyorsa yalanlamadır; "has not" ile "hasn't" aynı kalıpları kullanır.
-# "hasn't been patched", "the group behind the exploitation hasn't been identified" gibi ilgisiz kullanımlar olumsuz sayılmaz
 _UNRELATED = (r"(?! (?:\w+ly )?(?:patched|fixed|assigned|addressed|resolved|remediated|mitigated|upgraded|updated(?! to)"
               r"|scored|rated|analy[sz]ed|identified)\b)")
 _HAS_NOT_BEEN = rf"(?:has|have|had){_NOT} (?:yet )?been"
-# Sıfatlar edat, fiil ya da belirteç aşmaz: "publicly reported attacks" olur, "a fix for the attacks" ve "the group behind
-# the exploitation" olmaz
-_ADJ = (r"(?:(?!(?:of|by|behind|for|from|with|during|in|on|at|to|after|before|against|under|through|via|despite|as|about"
-        r"|since|ransomware|phishing|ddos|the|this|that|these|those|which|who|whose|and|but|is|are|was|were|has|have|had"
-        r"|(?!ongoing)\w+ing)(?![\w-]))[\w'’-]+ )")
+# Sıfatlar edat, fiil ya da belirteç aşmaz: "publicly reported attacks" olur, "a fix for the attacks" olmaz
+_PREP = r"of|by|behind|for|from|with|during|in|on|to|after|against|under|through|via|despite|about"
+_ADJ = (rf"(?:(?!(?:{_PREP}|at|before|as|since|ransomware|phishing|ddos|the|this|that|these|those|which|who|whose|and|but|is"
+        r"|are|was|were|has|have|had|(?!ongoing)\w+ing)(?![\w-]))[\w'’-]+ )")
 _FLAW = (rf"(?:(?:it|they|(?:any|either|both|all|none) of (?:these|them|those)|(?:this|these|the|any|either|any of (?:these|the))"
          rf" (?:[\w-]+ ){{0,3}}?{_FLAW_NOUN}(?: (?:in|affecting)(?: [\w.-]+){{1,4}}?)?)(?: \(?CVE-[\d-]+\)?)?"
          r"|CVE-[\d-]+(?:,? (?:(?:and|or) )?CVE-[\d-]+)*)")
 # Sömürünün kendisi: "active exploitation", "verified reports of attacks", "evidence that this vulnerability has been exploited"
-_ABOUT = r"(?:of|about|regarding|that|(?:to )?(?:suggest|indicat|show)\w*(?: that)?)"
-_ATTACK = (rf"(?:{_ADJ}{{1,4}}?(?:or|and) )?{_ADJ}{{0,4}}?"
-           r"(?:exploitation|(?:exploit|exploitation) attempts?|malicious (?:use|activity)"
-           r"|attacks?(?! (?:surface|vectors?|complexity|paths?|chains?)\b))\b")
+_ATTACK_NOUN = (r"(?:exploitation|(?:exploit|exploitation) attempts?|malicious (?:use|activity)|exploits?(?= in the wild)"
+                r"|attacks?(?! (?:surface|vectors?|complexity|paths?|chains?)\b))\b")
+_ATTACK = rf"(?:{_ADJ}{{1,4}}?(?:or|and) )?{_ADJ}{{0,4}}?{_ATTACK_NOUN}"
 _FLAW_EXPLOITED = (rf"(?:(?:{_FLAW}|this|these|(?:any )?(?:customers?|users|systems|devices))"
                    rf" (?:being (?:\w+ly )?exploited|{_IS_EXPLOITED})"
                    r"|(?:attackers|threat actors|hackers|anyone) (?:(?:are|is) )?(?:\w+ly )?exploiting)")
-_EXPLOITING = (
-    rf"(?:{_ATTACK}|{_ADJ}{{0,4}}?(?:reports?|claims?|evidence|signs?|cases?|instances?|incidents?|indications?|indicators?"
-    rf"|confirmation)(?: from (?:[\w-]+ ){{0,2}}?[\w-]+)? {_ABOUT} (?:{_ATTACK}|{_FLAW_EXPLOITED}))")
-# "attacks against our customers": yalnızca bir kesimi anlatır (_NOT_A_DENIAL)
-_AGAINST = rf"(?: (?:against|on|targeting|affecting|impacting|involving|in) (?!{_FLAW}|the wild\b)\S+)?"
+_REPORTS_OF = (r"(?:reports?|claims?|evidence|signs?|cases?|instances?|incidents?|indications?|indicators?|confirmation)"
+               r"(?: from [\w-]+(?: [\w-]+){0,2}?)? (?:of|about|regarding|involving|that|(?:to )?(?:suggest|indicat|show)\w*(?: that)?)")
+_EXPLOITING = rf"(?:{_ATTACK}|{_ADJ}{{0,4}}?{_REPORTS_OF} (?:{_ATTACK}|{_FLAW_EXPLOITED}))"
+_AGAINST = rf"(?: (?:against|on|targeting|affecting|impacting|involving|in) (?!{_FLAW}|the wild\b)\S+)"
 _TOLD = r"(?:made aware|notified|informed|alerted|advised|told|contacted)"
 _NOT_BEEN = (
-    # "there have not been any reports of this vulnerability being exploited"
-    rf"there {_HAS_NOT_BEEN} {_EXPLOITING}{_AGAINST}"
-    # Kaynağın kendi bilgisi: "we have not been notified of …", "Acme has not been made aware that …". Başkasının haberi
-    # olmaması ("customers have not been notified of attacks") yalanlama değildir (_NOT_A_DENIAL)
+    # "there have not been any reports of this vulnerability being exploited", "it has not been confirmed that …"
+    rf"(?:there {_HAS_NOT_BEEN}|it {_HAS_NOT_BEEN} (?:\w+ly )?(?:observed|reported|confirmed|verified|established) that"
+    # Kaynağın kendi bilgisi; "customers have not been notified of attacks" yalanlama değildir (_NOT_A_DENIAL)
     rf"|(?:(?:we (?:has|have|had)|(?:vendor|company|manufacturer|team|(?-i:[A-Z])[\w.&-]*) (?:has|had)){_NOT} (?:yet )?been"
-    rf"|{_HAS_NOT_BEEN}) {_TOLD} (?:of|about|to|that) (?:{_EXPLOITING}|{_FLAW_EXPLOITED}){_AGAINST}"
-    # "it has not been confirmed that this vulnerability has been exploited"
-    rf"|it {_HAS_NOT_BEEN} (?:\w+ly )?(?:observed|reported|confirmed|verified|established) that (?:{_EXPLOITING}|{_FLAW_EXPLOITED})"
-    rf"|{_HAS_NOT_BEEN} (?:"
-    r"(?:\w+ly )?(?:disclosed|known|reported|weaponized) (?:or|nor) (?:\w+ ){0,2}?(?:exploited|used in attacks)"
-    # "been reported to be exploited", "been confirmed as actively exploited"
+    rf"|{_HAS_NOT_BEEN}) {_TOLD} (?:of|about|to|that)) (?:{_EXPLOITING}|{_FLAW_EXPLOITED}){_AGAINST}?"
+    rf"|{_HAS_NOT_BEEN} (?:(?:\w+ly )?(?:disclosed|known|reported|weaponized) (?:or|nor) (?:\w+ ){{0,2}}?(?:exploited|used in attacks)"
     r"|(?:\w+ly )?(?:reported|confirmed|known|observed|identified) (?:to (?:be|have been)|as)(?: being)? (?:\w+ly )?exploited"
     r"|(?:\w+ly (?:(?:or|and) )?){0,2}exploited"
-    # Yalanlama sayılmaz (_NOT_A_DENIAL)
     r"|(?:able to (?:\w+ly )?(?:confirm|identify|verify|determine|establish|find|observe|detect|reproduce|substantiate|rule out)"
     r"|updated to (?:reflect|indicate|mention)) (?:[\w-]+ ){0,4}?(?:exploitation|exploited|attacks?)"
     r"|(?:listed|flagged|marked) as (?:being )?(?:\w+ly )?exploited)"
-    rf"|(?:it|they|CVE-[\d-]+|{_FLAW_NOUN}) {_HAS_NOT_BEEN} (?:\w+ly )?(?:subject to|(?:leveraged|used) in|(?:linked|tied) to)"
+    rf"|(?:it|they|CVE-[\d-]+|{_FLAW_NOUN}) {_HAS_NOT_BEEN} (?:\w+ly )?"
+    r"(?:identified (?:as being )?)?(?:subject to|(?:leveraged |used )?in|(?:linked|tied) to)"
     r" (?:(?:any|active|confirmed|known|public|malicious|successful|in-the-wild|zero-day) ){0,3}(?:exploitation|attacks?)")
-# "active exploitation of this flaw has not been confirmed", "reports of attacks have not been verified": sömürü öznedir,
-# yani yan cümlenin başındadır
+# "active exploitation of this flaw (is suspected but) has not been confirmed" yalanlamadır. `governed`: sömürü başka bir adın
+# tümlecidir ("the group behind the active exploitation has not been identified"); _negations bu eşleşmeyi saymaz
+_QUALIFIER = (r"(?:(?:active|ongoing|recent|known|in-the-wild|real-world|zero-day|mass|initial|first|malicious|public|possible"
+              r"|potential|\w+(?:ly|ed|ful|spread)) )")
+_GOVERNS = (rf"(?:{_PREP}|regarding|concerning|involving|surrounding|following|causing|driving|conducting|running|launching"
+            r"|performing|to (?:achieve|gain|perform|conduct|launch|enable|trigger|start|detect|prevent)|(?:who|which) \w+)")
+_NEW_SUBJECT = r"(?:is|are|was|were|has|have|had|it|but|that|which|who|where|and (?:the|its|their|an?|no))"
 _EXPLOITATION_NOT_SEEN = (
-    r"(?:^|(?<=[,;:] )|\b(?:but|and|although|though|while|whereas|however|that|because) )"
-    rf"(?:(?:as of|to|until|since|in|for|at|on) (?:[\w.]+ ){{1,3}}?)?(?:the (?=(?:[\w-]+ ){{0,2}}exploitation\b))?{_EXPLOITING}"
-    r"(?:(?: activity)?(?: \([^()]{1,60}\))?,?"
-    r"(?: (?:or|of|in|by|against|on|from|to|at|using|via|with|targeting|exploiting|leveraging|involving)\b"
-    r"(?: (?!(?:is|are|was|were|has|have|had|it|but|that|which|who|where)\b)[^\s;]+){1,8}?)?)"
-    rf" (?:has|have|had)(?:{_NOT}| never) (?:yet )?been (?:\w+ly )?"
+    rf"(?<![\w-])(?:{_REPORTS_OF} (?:{_FLAW_EXPLOITED}|{_QUALIFIER}{{0,3}}{_ATTACK_NOUN})"
+    rf"|(?P<governed>{_GOVERNS} (?:the |this |these |an? |its |their )?{_QUALIFIER}{{0,3}}"
+    rf"|(?:the|these|those) {_QUALIFIER}{{0,3}}(?=attack)|(?:ransomware|phishing|ddos) )?{_ATTACK_NOUN})"
+    r"(?: activity)?(?: \([^()]{1,60}\))?(?:,? (?:or|of|in|by|against|on|from|to|at|using|via|with|targeting|exploiting"
+    rf"|leveraging|involving|(?:associated|linked|tied) (?:with|to)|related)\b(?: (?!{_NEW_SUBJECT}\b)[^\s;]+){{1,8}}?)?,?"
+    r"(?: (?:is|are|was|were|has been|have been|remains?|exists?)"
+    r"(?: (?!confirmed|verified|observed|detected|seen|ongoing|occurring|underway)[\w-]+){0,3}?,? (?:but|and|yet|though|although)"
+    rf"(?: it| they)?)? (?:has|have|had)(?:{_NOT}| never) (?:yet )?been (?:\w+ly )?"
     r"(?:observed|seen|detected|reported|confirmed|verified|established|identified|found|documented|disclosed)\b")
 
 NEGATION = re.compile(
-    r"\b(not aware|no (?:known|evidence|indications?|reports?|signs?)|unaware|has not (?:been )?(?:observed|seen|detected)"
-    r"|have not (?:been )?(?:observed|seen|detected)|is not being exploited|not been exploited"
-    r"|not currently aware|no active exploitation|exploited(?: in the wild)?:\s*no|no (?:known |confirmed )?attacks?"
+    r"\b(not aware|no (?:known|evidence|indications?|reports?|signs?)|unaware|not currently aware|no pocs?"
+    r"|exploited(?: in the wild)?:\s*no|no (?:known |confirmed )?attacks?"
     # "No (malicious/public) exploitation has been reported", "no exploit exists in the wild"
     r"|no (?:\w+ ){0,2}exploit(?:s|ation)?"
-    # "is not exploited", "has not yet been exploited", "hasn't been any active exploitation"
-    r"|not (?:yet )?(?:been )?(?:actively )?exploited|no pocs?"
     rf"|{_NOT_BEEN}"
     r"|(?:is|are) not (?:yet )?(?:publicly )?(?:available|released|published)"
-    # "has never been exploited", "has never been reported as exploited"
-    r"|never (?:been |being )?(?:known to (?:be|have been) )?(?:actively |publicly )?exploited"
-    r"|never been (?:observed|seen|detected|reported) (?:\w+ ){0,3}exploited"
+    r"|never (?:been |being )?(?:known to (?:be|have been) |(?:observed|seen|detected|reported) (?:\w+ ){0,3})?"
+    r"(?:actively |publicly )?exploited"
     # "none of these have been exploited", "none were exploited", "neither CVE-A nor CVE-B is being exploited"
     rf"|(?:none of|neither) {_SUBJECT_GAP}{_IS_EXPLOITED}|none {_IS_EXPLOITED}|yet to be (?:actively )?exploited"
     rf"|neither {_SUBJECT_GAP}(?:has|have|had) (?:seen|observed|detected) (?:\w+ ){{0,3}}exploitation"
@@ -210,7 +204,9 @@ CONDITION = re.compile(r"\b(?:if|whether)\b|\bsans (?:faire )?mention"
 _CONTRAST = r"(?:but|while|whereas|although|though|however|mais|alors que|tandis que)"
 _CLAUSE = re.compile(rf"(?<=[,;:])\s+|\s(?={_CONTRAST}\b)|\s(?=and (?:{_VERB}|it|they|this|these|the|there|no)\b)"
                      # "A patch is not available and the flaw is being exploited"
-                     r"|(?:(?<=available)|(?<=released)|(?<=published)|(?<=poc))\s+(?=and\b)", re.I)
+                     r"|(?:(?<=available)|(?<=released)|(?<=published)|(?<=poc))\s+(?=and\b)"
+                     # "… in the wild (attacks on banks have not been reported)", "… - attacks have not been reported"
+                     rf"|\s(?=(?:[(–—-]|and )[^()–—,;]{{0,200}}?{_NOT} (?:yet )?been\b)", re.I)
 _PREDICATE = re.compile(r"\b(?:is|are|was|were|has|have|had|could|would|may|can|exists?|est|sont|ont|a été)\b|n['’]t\b", re.I)
 _LEAD = rf"\s*(?:(?:{_CONTRAST}|and|now|today),? )*"
 _SUBJECT = re.compile(
@@ -262,17 +258,13 @@ _EXPLOITATION_TERM = re.compile(
 _ONLY_CODE = re.compile(r"\bno (?:\w+ ){0,2}exploits?(?: code)?\b", re.I)
 _BEYOND_CODE = re.compile(r"wild|exploitation|exploited|malicious|attack", re.I)
 # Sömürünün reddi olmayan olumsuzluklar: kodun ya da yamanın yokluğu ("patches are not available", "no PoC"), neyin
-# olmadığı belirsiz "hasn't been", "has not been able to confirm …", "has not been updated to reflect …"; yalnızca
-# yeni ya da bir kesime yönelik sömürünün reddi ("no further attacks"); başkasının haberi olmaması
+# olmadığı belirsiz "hasn't been", "has not been able to confirm …", yalnızca yeni ya da
+# bir kesime yönelik sömürünün reddi ("no further attacks"), başkasının haberi olmaması
 _NOT_A_DENIAL = re.compile(r"no pocs?|.*(?:available|released|published)|.*n['’]t (?:yet )?been"
                            r"|.*been (?:able|updated|listed|flagged|marked)\b.*"
                            rf"|{_HAS_NOT_BEEN} {_TOLD}\b.*"
                            rf"|there {_HAS_NOT_BEEN} .*\b(?:further|additional|new|other|more|subsequent)\b.*"
-                           rf"|there {_HAS_NOT_BEEN} .*\b(?:exploitation|attacks?) (?:against|on|targeting|affecting|impacting"
-                           rf"|involving|in) (?!{_FLAW}|the wild\b)\S+", re.I)
-# Yalnızca yaygınlığın reddi: aynı cümledeki "has been exploited" iddiasını düşürmez
-_NOT_WIDELY = re.compile(rf".*{_NOT} (?:yet )?been\b.*\b(?:wide(?:ly|spread)|broad(?:ly|er)?|mass(?:ively)?|large-scale"
-                         r"|extensive(?:ly)?)\b.*", re.I)
+                           rf"|there {_HAS_NOT_BEEN} .*{_AGAINST}", re.I)
 # "limited, targeted" kısıtlı bir sömürü beyanıdır; olumsuz sözcük içerse de yalanlama sayılmaz
 _LIMITED = re.compile(r"\b(?:limited|targeted)\b", re.I)
 # Düzeltme: önceki sömürü bilgisinin yanlış olduğu açıklaması
@@ -288,9 +280,7 @@ CORRECTION = re.compile(
 # ---- Bir şeyi reddedip (ya da varsayıp) başka bir şeyi bildiren cümleler ----
 # Yanlış ayırma yalanlamayı E3'e çevirir ("no evidence, however, that this has been exploited"). Bu yüzden cümle ancak
 # iki taraf da kendi başına tam bir yan cümleyse ve aralarında karşıtlık varsa ayrılır; değilse bütünü olumsuz sayılır.
-_HAS_CONTRAST = re.compile(rf"\b{_CONTRAST}\b|;", re.I)
-_STARTS_CONTRAST = re.compile(rf"{_CONTRAST}\b", re.I)
-_STARTS_AND = re.compile(r"and\b", re.I)
+_HAS_CONTRAST = re.compile(rf"\b{_CONTRAST}\b|;|\s[(–—-]", re.I)
 _THAT = re.compile(r"\b(?:that|where|in which)\b", re.I)
 _CONTINUES_LIST = re.compile(r"(?:or|nor|ou|ni)\b", re.I)
 # Olumsuz tarafın tam bir yan cümle olduğunu gösteren sözcükler ("None of CVE-A," ya da "We have no evidence," tam değildir)
@@ -300,23 +290,31 @@ _OPEN_ENDED = re.compile(r"\b(?:evidence|indications?|reports?|signs?|proof|conf
 # cümledeki iddianın kendisidir
 _REFERS_BACK = re.compile(r"\bsuch\b|\bno (?:known )?impact on\b"
                          r"|\b(?:of|for|about|confirm\w*|support\w*) (?:this|that|it|these|them)\s*[.;,]?\s*$", re.I)
+# İddiayla çelişen, bu yüzden ona yenilmeyen "not been": "it has not been exploited", "version 7 has not been exploited"
+_NOT_BEEN_WORDS = re.compile(rf"(?:{_NOT}| never) (?:yet )?been\b", re.I)
+_FLAW_NOT_EXPLOITED = re.compile(
+    rf"\b(?:{_FLAW}|versions? [\w.]+) {_HAS_NOT_BEEN} (?:actively |publicly )?exploited\b(?! by\b)"
+    rf"|{_NOT} (?:yet )?been (?:any )?(?:active )?exploitation of {_THIS_FLAW}", re.I)
 _PAST = re.compile(r"\b(?:was|were)\b", re.I)
 _NOW = re.compile(r"\b(?:now|since)\b", re.I)
 
 
+def _negations(s: str):
+    return (m for m in NEGATION.finditer(s) if not m["governed"])
+
+
 def _is_barrier(s: str) -> bool:
-    return bool(NEGATION.search(s) or NOT_A_CLAIM.search(s))
+    return bool(next(_negations(s), None) or NOT_A_CLAIM.search(s))
 
 
 def _denies_exploitation(s: str) -> bool:
     """Olumsuz yan cümle sömürüyü mü (ya da "no evidence of this" ile cümledeki iddiayı mı) reddediyor?"""
-    m = _denial_match(s)
-    return bool(_REFERS_BACK.search(s) or m and not _NOT_WIDELY.fullmatch(m.group(0))
+    return bool(_REFERS_BACK.search(s) or _denial_match(s)
                 or NOT_A_CLAIM.search(s) and _EXPLOITATION_TERM.search(s) and not _only_code(s))
 
 
 def _denial_match(s: str) -> re.Match | None:
-    m = next((m for m in NEGATION.finditer(s) if not _NOT_A_DENIAL.fullmatch(m.group(0))), None)
+    m = next((m for m in _negations(s) if not _NOT_A_DENIAL.fullmatch(m.group(0))), None)
     return m if m and _EXPLOITATION_TERM.search(s) and not _only_code(s) else None
 
 
@@ -325,17 +323,19 @@ def _named(s: str) -> set[str]:
 
 
 def _outweighs(claims: list[str], denials: list[tuple[int, str]], first_claim: int) -> bool:
-    """Sömürünün reddedildiği cümlede iddia ayrı bir şeyi mi anlatıyor?
+    """Sömürünün reddedildiği cümlede iddia geçerli kalıyor mu?
 
-    Ya iki taraf da ayrı CVE'leri adıyla anar ve iddia bugünü anlatır ("While A has not been exploited, B is being
-    exploited") ya da durum sonradan değişmiştir ("No exploitation was known at release, but it is now being exploited").
-    "Last month's bug was exploited, but this vulnerability has not been" gibi karşılaştırmalarda yalanlama geçerlidir."""
+    Taraflar ayrı CVE'leri anar ve iddia bugünü anlatırsa ("While A has not been exploited, B is being exploited"), durum
+    sonradan değişmişse ("No exploitation was known at release, but it is now being exploited") ya da reddeden taraf açığın
+    kendisinden değil, sömürünün kapsamından söz eden bir "not been" ise ("widespread attacks have not been reported")."""
     for i, denied in denials:
-        for claim in claims:
-            a, b = _named(claim), _named(denied)
+        b = _named(denied)
+        not_been = (all(_NOT_BEEN_WORDS.search(m.group(0)) for m in _negations(denied))
+                    and not any(p.search(denied) for p in (_REFERS_BACK, NOT_A_CLAIM, _FLAW_NOT_EXPLOITED)))
+        for claim, a in ((c, _named(c)) for c in claims):
             separate = a and b and not a & b and not _PAST.search(claim)
             changed = i < first_claim and _NOW.search(claim) and a <= b
-            if not (separate or changed):
+            if not (separate or changed or not_been and (a & b or not (a and b))):
                 return False
     return True
 
@@ -380,6 +380,7 @@ def _statements(sent: str) -> list[str]:
         return [sent]
     spans = _clauses(sent)
     contrast = bool(_HAS_CONTRAST.search(sent))
+    negations = [m.span() for m in _negations(sent)]
     condition, that = CONDITION.search(sent), _THAT.search(sent)
     # Belirsiz parçalar ("CVE-A," listesi, "according to X,") kendilerinden sonraki yan cümleye, yeni bir karşıtlık
     # başlıyorsa öncekine eklenir
@@ -388,7 +389,7 @@ def _statements(sent: str) -> list[str]:
         part = sent[a:b]
         if i and _CONTINUES_LIST.match(part):
             return [sent]
-        if pending is not None and units and _STARTS_CONTRAST.match(part):
+        if pending is not None and units and _HAS_CONTRAST.match(part):
             units[-1][1], pending = a, None
         pending = a if pending is None else pending
         kind = None
@@ -396,13 +397,14 @@ def _statements(sent: str) -> list[str]:
             if not _COMPLETE.search(part) or _OPEN_ENDED.search(part):
                 return [sent]
             kind, after_barrier = "barrier", True
-        elif (m := _real_attack(sent, spans, i, after_barrier)) and not (condition and condition.start() < m.start()):
+        elif (m := _real_attack(sent, spans, i, after_barrier)) and not (
+                condition and condition.start() < m.start() or any(x < m.end() and m.start() < y for x, y in negations)):
             kind = "claim"
         elif HYPOTHETICAL.search(part):
             kind = "hypothesis"
         if kind:
             # "no evidence that data was stolen, and it has been exploited": "that" ikisini de kapsayabilir
-            contrast = contrast or bool(i and _STARTS_AND.match(part) and not (that and that.start() < a))
+            contrast = contrast or bool(i and part[:4].lower() == "and " and not (that and that.start() < a))
             units.append([pending, b, kind])
             pending = None
     if pending is not None and units:
@@ -447,10 +449,8 @@ def _active_match(s: str) -> re.Match | None:
 
 def _only_code(s: str) -> bool:
     """Cümledeki olumsuzluk yalnızca exploit kodunun yokluğunu mu anlatıyor?"""
-    last = None
-    for last in _ONLY_CODE.finditer(s):
-        pass
-    return bool(last) and not _BEYOND_CODE.search(s, last.end())
+    ends = [m.end() for m in _ONLY_CODE.finditer(s)]
+    return bool(ends) and not _BEYOND_CODE.search(s, ends[-1])
 
 
 def denial(text: str) -> tuple[str | None, str | None]:

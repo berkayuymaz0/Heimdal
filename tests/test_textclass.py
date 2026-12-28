@@ -1001,6 +1001,151 @@ def test_not_been_variation_is_neither(text):
     assert denial(text)[0] is None
 
 
+# ---------------- beşinci tur: sömürü özneyse yalanlama, kendi yan cümlesindeki iddia "not been"i yener ----------------
+
+@pytest.mark.parametrize("text", _spellings([
+    "The vulnerability has been publicly disclosed - active exploitation has not been reported.",
+    "The vulnerability has been publicly disclosed – active exploitation has not been reported.",
+    "The vulnerability has been publicly disclosed — active exploitation has not been reported.",
+    "A public exploit is available (active exploitation has not been reported at this time).",
+    "• Active exploitation of this vulnerability has not been confirmed.",
+    "* Active exploitation of this vulnerability has not been confirmed.",
+    "(Active exploitation of this vulnerability has not been confirmed.)",
+    "“Active exploitation of this vulnerability has not been confirmed.”",
+    "\"Active exploitation of this vulnerability has not been confirmed.\"",
+    "As of the publication date of this advisory active exploitation has not been confirmed.",
+    "Active exploitation has been reported but has not been confirmed.",
+    "Active exploitation is suspected but has not been confirmed.",
+    "Active exploitation is possible but has not been confirmed.",
+    "Active exploitation is likely but has not been confirmed.",
+    "Active exploitation is rumored but has not been confirmed.",
+    "Active exploitation has been claimed but has not been confirmed.",
+    "In-the-wild exploitation is suspected but has not been verified.",
+    "Reports of active exploitation exist but have not been verified.",
+    "Active exploitation associated with CVE-2026-1234 has not been confirmed.",
+    "Active exploitation related to CVE-2026-1234 has not been confirmed.",
+    "We have not been made aware of any exploits in the wild.",
+    "We have not been made aware of any incidents involving active exploitation of this vulnerability.",
+]))
+def test_exploitation_not_been_confirmed_is_a_denial(text):
+    assert classify(text)[0] is None
+    assert denial(text)[0] == "denial"
+
+
+@pytest.mark.parametrize("text", _spellings([
+    "The vulnerability has been exploited in the wild, but widespread exploitation has not been reported.",
+    "CVE-2026-1234 is being actively exploited, but widespread exploitation has not been confirmed.",
+    "CVE-2026-1234 is being actively exploited, but widespread exploitation has not been identified.",
+    "CVE-2026-1234 is being actively exploited, although mass exploitation has not been reported.",
+    "CVE-2026-1234 is being actively exploited, but large-scale exploitation has not been reported.",
+    "We are aware of active exploitation of this vulnerability, but widespread exploitation has not been reported.",
+    "The vulnerability is being actively exploited in the wild, but exploitation by ransomware groups has not been"
+    " confirmed.",
+    "The vulnerability is being actively exploited in the wild, but we have not been notified of any attacks"
+    " against our customers.",
+    "The vulnerability is being actively exploited in the wild, but there has not been any exploitation of our"
+    " cloud service.",
+    "The vulnerability is being actively exploited in the wild, but further exploitation has not been reported.",
+    "CVE-2026-1234 is being actively exploited in the wild, but widespread attacks have not been reported.",
+    "CVE-2026-1234 is being actively exploited in the wild, but attacks at scale have not been reported.",
+    "CVE-2026-1234 is being actively exploited in the wild, but successful attacks have not been confirmed.",
+    "The vulnerability is being actively exploited in the wild, but we have not been contacted about attacks by"
+    " customers.",
+]))
+def test_claim_in_its_own_clause_wins(text):
+    assert classify(text)[0] == "active"
+    assert denial(text)[0] is None
+
+
+@pytest.mark.parametrize("text", _spellings([
+    "This vulnerability has not been identified as being used in zero-day attacks.",
+    "This vulnerability has not been identified in any active exploitation.",
+]))
+def test_flaw_not_identified_in_attacks_is_not_active(text):
+    assert classify(text)[0] is None
+
+
+@pytest.mark.parametrize("text", _spellings([f"While {A} has not been exploited, {B} is being exploited in the wild."]))
+def test_claim_of_another_cve_stays_per_cve(text):
+    assert classify_per_cve(text, {A, B})[B][0] == "active"
+    assert classify_per_cve(text, {A, B})[A][0] is None
+    assert classify_per_cve(text, {A, B}, fn=denial)[A][0] == "denial"
+
+
+# Beşinci tur sonrası elle yazılıp değerlendirilen cümleler
+@pytest.mark.parametrize("text", _spellings([
+    "As of now active exploitation has not been confirmed.",
+    "At the time of writing active exploitation has not been confirmed.",
+    "According to CISA active exploitation has not been confirmed.",
+    "Since disclosure active exploitation has not been observed.",
+    "The vendor notes active exploitation has not been reported.",
+    "The flaw is critical and active exploitation has not been reported.",
+    "Status: active exploitation has not been confirmed.",
+    "Active exploitation was suspected but has not been confirmed.",
+    "Attacks are suspected but have not been confirmed.",
+    "Active exploitation of CVE-2026-1234, the most severe issue, has not been confirmed.",
+    "Active exploitation in the wild is possible, but has not been observed.",
+    "Active exploitation tied to this flaw has not been confirmed.",
+    "The PoC works, yet active exploitation has not been observed.",
+    "1. Active exploitation has not been reported.",
+    "[Update] Active exploitation has not been reported.",
+    "Claims of active exploitation have not been verified.",
+    "Exploits in the wild have not been reported.",
+    "CVE-2026-1234 (CVSS 9.8) - active exploitation has not been reported.",
+    "The vulnerability has not been identified as being exploited in the wild.",
+    "We have not been made aware of any incidents of active exploitation.",
+    "The vulnerability is critical, but there has not been any active exploitation of this vulnerability.",
+]))
+def test_subject_rule_variation_is_denial(text):
+    assert classify(text)[0] is None
+    assert denial(text)[0] == "denial"
+
+
+@pytest.mark.parametrize("text", _spellings([
+    "The vulnerability has been exploited in the wild - widespread exploitation has not been reported.",
+    "The vulnerability has been exploited in the wild (widespread exploitation has not been reported).",
+    "The vulnerability has been exploited in the wild, but it has not been exploited by ransomware groups.",
+    "The vulnerability has been exploited in the wild and widespread exploitation has not been reported.",
+    "The vulnerability has been exploited in the wild, but our cloud service has not been exploited.",
+    "Although widespread exploitation has not been reported, this vulnerability is being actively exploited in the"
+    " wild.",
+    "While mass exploitation has not been observed, CVE-2026-1234 is being actively exploited in the wild.",
+    "The vulnerability is being actively exploited in the wild, but attacks have not been observed in Europe.",
+    "There is active exploitation in the wild and the attackers have not been identified.",
+    "Active exploitation has been confirmed but has not been publicly attributed.",
+    "Active exploitation has been confirmed but the attackers have not been identified.",
+    "Acme is aware of active exploitation in the wild, the attackers have not been identified.",
+    "Actors driving active exploitation have not been identified.",
+    "The timeline of the active exploitation has not been confirmed.",
+    "The extent of ongoing active exploitation has not been verified.",
+    "Details about the active exploitation have not been disclosed.",
+    "CVE-2026-1234 has been exploited in the wild; attribution of the attacks has not been confirmed.",
+    "CVE-2026-1234 is under active exploitation and the actors have not been identified.",
+    "The infrastructure used for active exploitation has not been identified.",
+    "The vulnerability is being actively exploited in the wild, and exploitation of other products has not been"
+    " confirmed.",
+    "The vulnerability was exploited in the wild, but details of the attacks have not been disclosed.",
+    "The vulnerability has been exploited in the wild, but there have not been any reports of ransomware groups"
+    " exploiting it.",
+]))
+def test_subject_rule_variation_is_active(text):
+    assert classify(text)[0] == "active"
+    assert denial(text)[0] is None
+
+
+@pytest.mark.parametrize("text", _spellings([
+    "A similar bug is being actively exploited in the wild, but exploitation of this one has not been reported.",
+    "Last month's bug was exploited in the wild, but widespread exploitation of this vulnerability has not been"
+    " reported.",
+    "In our lab the vulnerability has been exploited in the wild, but widespread attacks have not been reported.",
+    "CVE-2025-1111 was exploited in the wild in 2025, but active exploitation of CVE-2026-0001 has not been reported.",
+    "The flaw could be exploited in the wild, but active exploitation has not been reported.",
+    "This vulnerability is being actively exploited in the wild, but this vulnerability has not been exploited.",
+]))
+def test_subject_rule_variation_is_not_active(text):
+    assert classify(text)[0] is None
+
+
 # ---------------- süre: bültenler yüzlerce KB olabilir ----------------
 
 @pytest.mark.parametrize("chunk", [
