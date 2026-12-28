@@ -198,5 +198,135 @@
   "source": "helpnetsecurity",
   "text": "Maximum-severity RCE flaw in Cisco firewalls under active attack (CVE-2026-131524).",
   "expected": "active"
+ },
+ {
+  "source": "denetim",
+  "text": "This vulnerability has never been exploited in the wild.",
+  "expected": null
+ },
+ {
+  "source": "denetim",
+  "text": "None of these vulnerabilities have been exploited in the wild.",
+  "expected": null
+ },
+ {
+  "source": "denetim",
+  "text": "Neither vulnerability has been exploited in the wild.",
+  "expected": null
+ },
+ {
+  "source": "denetim",
+  "text": "It is unlikely that this has been exploited in the wild.",
+  "expected": null
+ },
+ {
+  "source": "denetim",
+  "text": "Acme has not received any reports of this being exploited in the wild.",
+  "expected": null
+ },
+ {
+  "source": "denetim",
+  "text": "We do not have any evidence that this was exploited.",
+  "expected": null
+ },
+ {
+  "source": "denetim",
+  "text": "We haven't seen active exploitation.",
+  "expected": null
+ },
+ {
+  "source": "denetim",
+  "text": "We aren't aware of active exploitation.",
+  "expected": null
+ },
+ {
+  "source": "denetim",
+  "text": "The flaw cannot be actively exploited remotely.",
+  "expected": null
+ },
+ {
+  "source": "denetim",
+  "text": "This bug was exploited at Pwn2Own Ireland.",
+  "expected": null
+ },
+ {
+  "source": "certfr",
+  "text": "Cette vulnérabilité n'est pas activement exploitée.",
+  "expected": null
+ },
+ {
+  "source": "certfr",
+  "text": "Aucun cas d'exploitation active n'est connu.",
+  "expected": null
+ },
+ {
+  "source": "certfr",
+  "text": "L'éditeur n'a pas encore connaissance d'exploitation active.",
+  "expected": null
+ },
+ {
+  "source": "certfr",
+  "text": "Le CERT-FR anticipe une exploitation active.",
+  "expected": null
+ },
+ {
+  "source": "denetim",
+  "text": "There is no public PoC available.",
+  "expected": null
+ },
+ {
+  "source": "denetim",
+  "text": "PoC code has not been published.",
+  "expected": null
+ },
+ {
+  "source": "denetim",
+  "text": "It hasn't been exploited in the wild.",
+  "expected": null
+ },
+ {
+  "source": "denetim",
+  "text": "This flaw, which could allow RCE, is being actively exploited in the wild.",
+  "expected": "active"
+ },
+ {
+  "source": "fortinet",
+  "text": "It allows crafted requests.This vulnerability was found being exploited in the wild. If customer has logs, check them.",
+  "expected": "active"
+ },
+ {
+  "source": "chrome",
+  "text": "Google is aware that exploits for CVE-2024-7971 and CVE-2024-7965 exist in the wild.",
+  "expected": "active"
+ },
+ {
+  "source": "denetim",
+  "text": "Exploitation in the wild has been observed.",
+  "expected": "active"
+ },
+ {
+  "source": "denetim",
+  "text": "Exploitation has been confirmed.",
+  "expected": "active"
+ },
+ {
+  "source": "denetim",
+  "text": "Attackers are actively exploiting CVE-2026-1234.",
+  "expected": "active"
+ },
+ {
+  "source": "denetim",
+  "text": "If exploited in the wild, this could be severe.",
+  "expected": null
+ },
+ {
+  "source": "denetim",
+  "text": "Apply updates to prevent active exploitation.",
+  "expected": null
+ },
+ {
+  "source": "denetim",
+  "text": "allowing attackers exploiting another XSS vulnerability to obtain cookies",
+  "expected": null
  }
 ]
