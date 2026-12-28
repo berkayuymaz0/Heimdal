@@ -279,9 +279,12 @@ def test_detail_endpoint_survives_broken_unicode(tmp_path, monkeypatch):
 
 def test_health_and_scan_survive_broken_unicode(monkeypatch):
     """Kendi durum koduyla dönen iki uç da varsayılan yanıt sınıfıyla aynı güvenceyi taşır."""
+    import importlib
     from fastapi.testclient import TestClient
     from api import app as appmod
     from api.routes import admin, system
+    monkeypatch.setenv("HEIMDAL_PUBLIC", "0")
+    appmod = importlib.reload(appmod)         # önceki bir test uygulamayı herkese açık modda bırakmış olabilir
     monkeypatch.setattr(appmod.limiter, "limit", 0)
     monkeypatch.setattr(system, "health_state", lambda *_: {"ok": False, "last_error": "x\ud800"})
     monkeypatch.setattr(admin, "_require_local", lambda request: None)

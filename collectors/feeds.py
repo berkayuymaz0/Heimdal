@@ -330,7 +330,7 @@ class FortinetCollector(FeedCollector):
         csaf_url = next((v for k, v in item.items() if k.endswith("csaf|link")), None)
         text, cves = strip_html(item.get("description", "")), set(CVE_RE.findall(item.get("description", "")))
         if csaf_url:
-            d = http.get(csaf_url, max_bytes=http.ITEM_MAX_BYTES).json()
+            d = http.get(csaf_url, max_bytes=http.ITEM_MAX_BYTES, deadline=http.ITEM_DEADLINE).json()
             self._add_workarounds(d, url, item.get("pubDate"))
             notes = [n.get("text", "") for n in d.get("document", {}).get("notes", [])]
             for v in d.get("vulnerabilities", []):
@@ -358,7 +358,7 @@ class CiscoCollector(FeedCollector):
         cves = set(CVE_RE.findall(item.get("description", "")))
         text = ""
         try:
-            d = http.get(self.csaf.format(id=adv_id), max_bytes=http.ITEM_MAX_BYTES).json()
+            d = http.get(self.csaf.format(id=adv_id), max_bytes=http.ITEM_MAX_BYTES, deadline=http.ITEM_DEADLINE).json()
             self._add_workarounds(d, guid, item.get("pubDate"))
             for n in d.get("document", {}).get("notes", []):
                 # Yalnızca resmi exploitation bölümü; "Details" gibi bölümler "could exploit" içerir
@@ -388,7 +388,7 @@ class PaloAltoCollector(FeedCollector):
         cves = set(CVE_RE.findall(item.get("title", "")))
         texts: list[str] = []
         try:
-            d = http.get(f"https://security.paloaltonetworks.com/json/{adv_id}", max_bytes=http.ITEM_MAX_BYTES).json()
+            d = http.get(f"https://security.paloaltonetworks.com/json/{adv_id}", max_bytes=http.ITEM_MAX_BYTES, deadline=http.ITEM_DEADLINE).json()
             cves |= set(CVE_RE.findall(str(d)[:200000]))
 
             def walk(o, under_exploit=False):
@@ -425,7 +425,7 @@ def own_site_page(url: str, site: str) -> str | None:
         host = parts.netloc.lower()                     # kullanıcı adı ya da kapı içeren adres de eşleşmez
         if parts.scheme != "https" or not (host == site or host.endswith(f".{site}")) or "\\" in url:
             return None
-        r = http.get(url, timeout=60, max_bytes=http.ITEM_MAX_BYTES, allow_redirects=False)
+        r = http.get(url, timeout=60, max_bytes=http.ITEM_MAX_BYTES, deadline=http.ITEM_DEADLINE, allow_redirects=False)
         if not r.is_redirect:
             return r.content.decode("utf-8", "replace")
         url = urljoin(url, r.headers["Location"])
@@ -515,7 +515,7 @@ class JpcertCollector(FeedCollector):
         if not url.startswith("https://www.jpcert.or.jp/"):
             self._skipped = True
             return set(), None, None, url
-        page = http.get(url, timeout=60, max_bytes=http.ITEM_MAX_BYTES).content.decode("utf-8", "replace")
+        page = http.get(url, timeout=60, max_bytes=http.ITEM_MAX_BYTES, deadline=http.ITEM_DEADLINE).content.decode("utf-8", "replace")
         text = strip_html(page)
         # Sayfa altındaki menü ve diğer uyarı başlıkları sınıflamaya karışmasın
         m = re.search(r"(?:&lt;&lt;|<<)\s*Previous", text)
@@ -554,7 +554,7 @@ class IvantiCollector(FeedCollector):
         url = item.get("link", "")
         body = item.get("description", "")
         if url.startswith("https://www.ivanti.com/"):
-            page = http.get(url, timeout=60, max_bytes=http.ITEM_MAX_BYTES).content.decode("utf-8", "replace")
+            page = http.get(url, timeout=60, max_bytes=http.ITEM_MAX_BYTES, deadline=http.ITEM_DEADLINE).content.decode("utf-8", "replace")
             m = re.search(r"<article\b.*?</article>", page, re.S)
             body = m.group(0) if m else body
         text = self._text = strip_html(body)
@@ -636,7 +636,7 @@ class CisaIcsCollector(Collector):
                 break
         for path, key in todo:
             try:
-                doc = http.get(f"{ICS_CSAF}/{path}", timeout=60, max_bytes=http.ITEM_MAX_BYTES).json()
+                doc = http.get(f"{ICS_CSAF}/{path}", timeout=60, max_bytes=http.ITEM_MAX_BYTES, deadline=http.ITEM_DEADLINE).json()
             except Exception as e:
                 if self.item_failed(path, e):
                     self._done.append(key)
@@ -820,7 +820,7 @@ class CertFrCollector(FeedCollector):
             self._skipped = True
             return set(), None, None, url
         self.page_level = 99 if "/alerte/" in url else 3      # uyarı (alerte) tek konuludur, avis birçok açığı toplar
-        d = http.get(url.rstrip("/") + "/json/", timeout=60, max_bytes=http.ITEM_MAX_BYTES).json()
+        d = http.get(url.rstrip("/") + "/json/", timeout=60, max_bytes=http.ITEM_MAX_BYTES, deadline=http.ITEM_DEADLINE).json()
         self._revisions = [(date, r.get("description") or "") for r in d.get("revisions") or []
                            if (date := db.norm_date(r.get("revision_date")))]
         # Onarımın yeniden okuttuğu bildirimin besleme öğesi yoktur: başlık ve ilk yayın tarihi JSON'dan alınır

@@ -88,8 +88,19 @@ Arayüzden girilen değer aynı adlı ortam değişkeninin önüne geçer.
   görünür): bayat kaynak, bir günden uzun süredir hata veren ve hiç başarılı olmamış kaynak, alınamayan veya 48 saatten eski
   yedek, yapılamayan bakım, az disk, Telegram gönderim hatası. Kapalı veya yapılandırılmamış kaynak uyarı vermez. `issues` hepsini
   değişmeyen bir anahtarla (`stale:cisa_kev`, `backup` …) verir. Başarısız yedek ve bakım saatte bir yeniden denenir.
-- Tarama turu hata verirse motor durmaz; art arda hatalarda bekleme 5 → 10 → 20 → 30 dakikaya uzar.
-  Bir tarama 90 dakikayı aşarsa süreç kapanır ve Railway yeniden başlatır (`restartPolicyType: ALWAYS`).
+- Tarama turu hata verirse motor durmaz; art arda hatalarda aralık 5 → 10 → 20 → 30 dakikaya uzar. Aralık tur başlangıcından
+  sayılır, iki tur arasında en az 30 saniye beklenir. Çalışan kaynakların hepsi hata verirse (tam ağ kesintisi) tur başarısızdır;
+  kapalı kaynaklar ve o tur ağa soracak bir şeyi olmayanlar hesaba katılmaz, "değişmedi" (304) yanıtı başarıdır. Tek bir
+  kaynağın hatası turu başarısız yapmaz. Kesinti bitince hatalı kaynaklar bir sonraki turda sıralarını beklemeden denenir.
+- **Takılan kaynak diğerlerini durdurmaz.** Her isteğin toplam süre sınırı vardır; bağlantı, yönlendirmeler, yeniden denemeler ve
+  indirme aynı süreyi paylaşır: genelde 300 sn, tek bülten ve GitHub isteği 60, CVE kaydı 40, yama durumu belgesi 180, SSVC arşivi
+  1.200 sn. Yavaş kaynaklar (PoC güven analizi, CVE Program, SSVC arşivi, NVD, yama durumu) kanıt kaynaklarından sonra çalışır,
+  onlardan sonra yalnızca EPSS gelir. Bir tarama yine de 90 dakikayı aşarsa süreç kapanır ve Railway yeniden başlatır
+  (`restartPolicyType: ALWAYS`); kesilen kaynak sonraki turda bir kez en sona alınır.
+- **Bildirimler yavaş kaynakları beklemez:** bekleyenler ilk yavaş (ya da önceki turda kesilmiş) kaynaktan önce ve tur bitince
+  gönderilir; arada yalnızca yeni bir E3 varsa. Kaydı henüz okunmamış CVE'lerin (en fazla 100) başlığı, ürünü ve
+  "kaydı yok/reddedildi" bilgisi gönderimden önce okunur. Yalnızca analiz edilmemiş GitHub depolarına dayanan E1 yükselmesi aynı
+  turdaki güven analizini bekler (tur kesilirse en fazla 30 dakika sonraki ilk gönderimde gider).
 - Bir kaynağın turu yazma sırasında hata verirse yazdıkları son kayıt noktasına (commit) kadar geri alınır ve kaynak "hata" durumuna
   geçer. Çoğu kaynakta bu, turun tamamıdır; uzun işlerini parça parça kaydedenlerde (CIRCL, CVE Program, NVD, EPSS, CISA Vulnrichment,
   PoC güven analizi) önceki parçalar kalır.
@@ -356,7 +367,8 @@ Her PoC deposu statik sinyallerle **Güvenilir / Belirsiz / Şüpheli / Kaldır�
 - Güvenilir: ≥20 yıldız, ≥1 yıllık hesap ve hiç sinyal yok.
 
 Yalnızca PoC deposu olan URL'ler analiz edilir (projenin kendi advisory/issue sayfaları değil). Analiz depo başına
-3 GitHub API isteği kullanır: **tokensız saatte ~15 depo**, `GITHUB_TOKEN` ile tur başına 150 depo. 30 günde bir yenilenir.
+3 GitHub API isteği kullanır: **tokensız saatte ~15 depo**, `GITHUB_TOKEN` ile tur başına en fazla 150 depo. Bir tur 60 saniyeyi
+aşınca durur (hata sayılmaz), kalan depolar sonraki turlara kalır. 30 günde bir yenilenir.
 Turun yarısı son 14 günde görülen yeni depolara, %40'ı birikmiş analiz edilmemiş depolara, %10'u süresi dolanlara ayrılır;
 boş kalan pay sıradakine geçer. İlk iki grupta sıra: önce seviyesi yalnızca GitHub PoC listelerine dayanan CVE'ler, sonra
 EPSS ve CVSS'i yüksek olanlar; süresi dolanlarda en eski analiz veya deneme önce. Kaynak durumu bekleyen depo sayısını ve yaklaşık
@@ -375,7 +387,8 @@ günü yazar. Analiz edilmemiş depolar detayda "henüz güven analizi yapılmad
 🔔 **Bildirimler** → eşik seç (E3 / E2+ / E1+) → **Bildirimleri aç**. Bir CVE'nin seviyesi eşiğe
 yükseldiğinde bildirim gelir; sekme kapalıyken de (tarayıcı uygulaması arka planda çalışıyor olmalı).
 "🔥 Gündemdeki zafiyetler için de bildir" seçilirse gündeme giren CVE'ler de bildirilir.
-Bir taramada 3'ten fazla olay varsa tek özet bildirim gönderilir; tıklayınca son 24 saatte yükselenler, özetteki
+Bir gönderimde 3'ten fazla olay varsa tek özet bildirim gider (bir taramada genelde en fazla iki gönderim olur: yavaş
+kaynaklardan önce ve tur bitince); tıklayınca son 24 saatte yükselenler, özetteki
 seviyelerle listelenir. Aktif sömürü (E3) içeren yükselme bildirimi ekranda kalır (sunucu `urgent` ile işaretler).
 Bir kaynağın ilk çalıştırması (bootstrap) bildirim üretmez.
 
@@ -443,9 +456,9 @@ Dışarıdaki bir IP'nin internete açık yüzeylere (web, VPN, mail gateway, AP
 
 ### Telegram grubu
 
-Seviye yükselmeleri (varsayılan E2 ve üstü) ve gündem olayları bir Telegram grubuna da gönderilebilir. Mesajlarda etkilenen üretici/ürün seviye başlığının hemen altında kalın yazılır (🏢, birden fazla ürün etkileniyorsa "+N ürün"); özet satırları ürünle başlar. Gündemden yalnızca en az PoC'u olan (E1+) veya 🌐 internetten sömürülebilir zafiyetler gider; aynı turda hem yükselen hem gündeme giren CVE tek mesaj alır (🔥 satırıyla). Düşüşler, geri yükselmeler ve eski tarihli kanıtla yükselmeler gönderilmez; 5'ten fazla olay tek özet mesaj olur ve bağlantısı son 24 saatte yükselenleri özetteki seviyelerle açar. Yalnızca derleyici kaynağa (ör. VulnCheck) dayanan E3 "⚠️ resmî doğrulama yok", CVE Program'da kaydı olmayan ID "👻 kaydı yok" uyarısıyla gider (push bildiriminde de; push özetinde yer almaz). Telegram o anda yanıt vermezse mesajlar kuyrukta bekler ve 6 saate kadar yeniden denenir; bu sırada bütün kuyruk bekler (429'da Telegram'ın istediği süre kadar). Telegram bir mesajın biçimini reddederse mesaj düz metin olarak bir kez daha denenir, yine reddedilirse silinir ve arkasındakileri bekletmez. Tanınmayan bir rette sıradaki mesaj denenir: o giderse ilki silinir, gitmezse sorun sohbettedir. Grup kimliği veya izin gibi sohbet sorunlarında mesajlar silinmez, aynı 6 saat içinde sorunun düzelmesini bekler; panelden yeni token veya grup kimliği kaydedilince bekleme kalkar ve mesajlar sonraki turda gider. Silinen mesajın ilk satırı ve CVE'leri sunucu günlüğüne yazılır. Verisi bozuk bir olayın ayrıntılı metni hazırlanamazsa yalnızca seviye, CVE ve bağlantı gönderilir, diğer bildirimler etkilenmez; grup süper gruba taşındıysa yeni kimlik sağlık uyarısında yazar.
+Seviye yükselmeleri (varsayılan E2 ve üstü) ve gündem olayları bir Telegram grubuna da gönderilebilir. Mesajlarda etkilenen üretici/ürün seviye başlığının hemen altında kalın yazılır (🏢, birden fazla ürün etkileniyorsa "+N ürün"); özet satırları ürünle başlar. Gündemden yalnızca en az PoC'u olan (E1+) veya 🌐 internetten sömürülebilir zafiyetler gider; aynı gönderimde hem yükselen hem gündeme giren CVE tek mesaj alır (🔥 satırıyla). Düşüşler, geri yükselmeler ve eski tarihli kanıtla yükselmeler gönderilmez; 5'ten fazla olay tek özet mesaj olur ve bağlantısı son 24 saatte yükselenleri özetteki seviyelerle açar. Yalnızca derleyici kaynağa (ör. VulnCheck) dayanan E3 "⚠️ resmî doğrulama yok", CVE Program'da kaydı olmayan ID "👻 kaydı yok" uyarısıyla gider (push bildiriminde de; push özetinde yer almaz). Telegram o anda yanıt vermezse mesajlar kuyrukta bekler ve 6 saate kadar yeniden denenir; bu sırada bütün kuyruk bekler (429'da Telegram'ın istediği süre kadar). Telegram bir mesajın biçimini reddederse mesaj düz metin olarak bir kez daha denenir, yine reddedilirse silinir ve arkasındakileri bekletmez. Tanınmayan bir rette sıradaki mesaj denenir: o giderse ilki silinir, gitmezse sorun sohbettedir. Grup kimliği veya izin gibi sohbet sorunlarında mesajlar silinmez, aynı 6 saat içinde sorunun düzelmesini bekler; panelden yeni token veya grup kimliği kaydedilince bekleme kalkar ve mesajlar sonraki turda gider. Silinen mesajın ilk satırı ve CVE'leri sunucu günlüğüne yazılır. Verisi bozuk bir olayın ayrıntılı metni hazırlanamazsa yalnızca seviye, CVE ve bağlantı gönderilir, diğer bildirimler etkilenmez; grup süper gruba taşındıysa yeni kimlik sağlık uyarısında yazar.
 
-**Durum mesajı:** Sistem 15 dakikada bir kendini kontrol eder ve gruba sessiz bir "✅ Heimdal aktif" mesajı yazar (telefon titremez). Yeni bir sorun çıkınca (veritabanı veya tarama motoru arızası, bayat ya da bir gündür hiç çalışmayan kaynak, alınamayan yedek, yapılamayan bakım, az disk) ve sorunların hepsi düzelince sesli mesaj gelir. Süren sorun ve sorunların bir kısmının düzelmesi sessiz yazılır; Telegram'ın kendi gönderim hatası yalnızca `/api/health`'te görünür. Gruba ulaşmayan uyarı bildirilmiş sayılmaz, sonraki kontrolde yeniden sesli gönderilir. Veritabanı okunamıyorsa bot ayarları ortam değişkenlerinden alınır. Her açılışta "🔄 başlatıldı" yazılır; süren bir sorun açılıştan sonra bir kez daha sesli bildirilebilir. Durum mesajları kesilirse sunucu durmuş demektir. Aralık `TELEGRAM_HEARTBEAT_MINUTES` ile değişir (0 = kapalı).
+**Durum mesajı:** Sistem 15 dakikada bir kendini kontrol eder ve gruba sessiz bir "✅ Heimdal aktif" mesajı yazar (telefon titremez). Yeni bir sorun çıkınca (veritabanı veya tarama motoru arızası, bayat ya da bir gündür hiç çalışmayan kaynak, alınamayan yedek, yapılamayan bakım, az disk) ve sorunların hepsi düzelince sesli mesaj gelir. Süren sorun, bildirilmiş bir tam kesinti sürerken kaynakların tek tek bayatlaması ve sorunların bir kısmının düzelmesi sessiz yazılır; Telegram'ın kendi gönderim hatası yalnızca `/api/health`'te görünür. Gruba ulaşmayan uyarı bildirilmiş sayılmaz, sonraki kontrolde yeniden sesli gönderilir. Veritabanı okunamıyorsa bot ayarları ortam değişkenlerinden alınır. Her açılışta "🔄 başlatıldı" yazılır; süren bir sorun açılıştan sonra bir kez daha sesli bildirilebilir. Durum mesajları kesilirse sunucu durmuş demektir. Aralık `TELEGRAM_HEARTBEAT_MINUTES` ile değişir (0 = kapalı).
 
 **Günlük özet:** Her sabah (Türkiye saati `TELEGRAM_DIGEST_HOUR`, varsayılan 09:00) tek mesaj: son 24 saatte yükselip seviyesini koruyanların sayısı (sonradan düşen CVE güncel seviyesiyle sayılır, başladığı seviyeye dönen sayılmaz), 🌐 internetten sömürülebilir E2+ zafiyetler önde olmak üzere liste, gündemdeki ilk 5 (E1+ veya 🌐) ve toplamlar. Günde bir kez gider; sunucu o saatte kapalıysa en fazla iki saat gecikmeyle gönderilir, daha geç gönderilmez (saat 23 ise bu süre 01:00'de biter; gece yarısından sonra giden özet önceki günün tarihini taşır). `off` kapatır.
 

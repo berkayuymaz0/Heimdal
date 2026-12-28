@@ -3,7 +3,7 @@
 - Her şey yolundaysa sessiz mesaj (telefon titremez): "✅ Heimdal aktif …". Bu mesajların kesilmesi
   sürecin/sunucunun durduğunu gösterir (süreç ölünce kendi ölümünü bildiremez).
 - Yeni bir sorun çıktığında sesli uyarı, hepsi düzelince sesli "giderildi" mesajı. Süren sorun (metnindeki sayı
-  değişse de) ve sorunların bir kısmının düzelmesi sessizdir.
+  değişse de), bildirilmiş tam kesinti sürerken kaynakların bayatlaması ve sorunların bir kısmının düzelmesi sessizdir.
 - Süreç başlarken bir kez "başlatıldı" mesajı (deploy veya watchdog yeniden başlatması görünür olsun).
 Sorunlar /api/health ile aynıdır (issues): veritabanı, tarama motoru, bayat veya hiç çalışmamış kaynak, yedek, bakım,
 disk. Yalnızca Telegram'ın kendi gönderim hatası gruba yazılmaz.
@@ -77,7 +77,8 @@ def compose(state: dict, counts: dict[str, int], prev: frozenset | None) -> tupl
     srcs = " · ".join(f"{n} {STATUS_TR.get(s, s)}" for s, n in sorted(counts.items(), key=lambda x: -x[1]))
     tail = f"🕒 Son tarama: <b>{_hhmm(state.get('last_finished'))}</b>" + (f"\n📡 Kaynaklar: {srcs}" if srcs else "")
     if issues:
-        new = keys - prev
+        # Tam kesinti bildirildikten sonra kaynakların tek tek bayatlaması onun sonucudur, yeni sorun değildir
+        new = {k for k in keys - prev if "scan_failures" not in prev or not k.startswith(("stale:", "never_ok:"))}
         issues.sort(key=lambda i: i["key"] not in new)          # yeni sorun uzun listede kesilmesin
         body = "\n".join(_issue_line(i["text"]) for i in issues[:MAX_ISSUES])
         if len(issues) > MAX_ISSUES:

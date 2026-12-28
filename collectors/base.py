@@ -153,6 +153,8 @@ class Collector:
     interval_minutes = 5
     snapshot = True
     confidence = "high"
+    slow = False     # uzun sürebilen kaynak: tarama motoru bekleyen bildirimleri ondan önce gönderir
+    _idle = False    # collect() ağa hiç sormadıysa True: sonucu ağın çalıştığını göstermez (Scanner.round_failed)
     # Tam liste kaynağı bundan az kayıt verirse liste/biçim bozuk sayılır: durum 'warn', snapshot silmesi yapılmaz
     min_records = 0
 
@@ -214,6 +216,9 @@ class Collector:
         elemeden önceki sayıyı döner."""
         return len(records)
 
+    def before_dispatch(self, conn) -> None:
+        """Tur ortasında, bildirimler gönderilmeden önce çağrılır; bildirimlerin metnini tamamlayan kaynak için kanca."""
+
     def after_sync(self, conn, records) -> set[str]:
         """Evidence dışı alanları (başlık, vendor vb.) yazmak için kanca. Değişen CVE'leri döner."""
         return set()
@@ -227,6 +232,7 @@ class Collector:
         first_run = not db.source_has_run(conn, self.name)
         self._conn, self._pending, self._item_errors = conn, {}, 0
         self._unread_items = 0       # ham metninde CVE olup hiç CVE çıkarılamayan öğeler (FeedCollector)
+        self._idle = False
         self._warnings = Counter()   # öğe başına diğer uyarılar: {açıklama: sayı}
         try:
             records = list(self.collect())
@@ -244,7 +250,7 @@ class Collector:
             return self._failed(conn, e)
         log.info("%s: %d kayıt, %d yeni evidence, %d olay", self.name, result["records"], result["new"],
                  result["events"])
-        return result
+        return result | {"idle": True} if self._idle else result
 
     def _failed(self, conn, e: Exception) -> dict:
         """Yazılanları geri alır, hatayı kaynak durumuna kaydeder. except bloğu içinden çağrılır."""

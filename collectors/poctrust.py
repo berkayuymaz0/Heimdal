@@ -23,6 +23,8 @@ REANALYZE_DAYS = 30
 MIN_REMAINING = 15
 RETRY_HOURS = 6             # analiz edilemeyen depo bu süre dolmadan yeniden denenmez
 NEW_DAYS = 14               # "yeni depo": kanıtı son bu kadar günde görülen
+TIME_BUDGET = 60            # tur bu kadar saniyeyi aşınca başlanmış depo bitirilir, kalanlar sonraki tura kalır
+DEADLINE = 60               # tek GitHub isteğinin toplam süresi (sn)
 MAX_NETWORK_ERRORS = 3      # art arda bu kadar ağ hatası: GitHub'a ulaşılamıyor, tur biter
 
 
@@ -65,7 +67,8 @@ def _refusal(e: requests.HTTPError) -> Exception:
 def _api(path: str):
     """GitHub API GET. Yoksa (404) ya da GitHub erişimi engellediyse None."""
     try:
-        r = http.get(f"{API}{path}", headers={"Accept": "application/vnd.github+json"}, timeout=30)
+        r = http.get(f"{API}{path}", headers={"Accept": "application/vnd.github+json"}, timeout=30,
+                     deadline=DEADLINE)
     except requests.HTTPError as e:
         resp = e.response
         status = getattr(resp, "status_code", None)
@@ -93,6 +96,7 @@ class PocTrustCollector(Collector):
     label = "PoC güven analizi"
     evidence_sources = ()
     snapshot = False
+    slow = True
     waiting = 0        # son queue() çağrısında analiz bekleyen depo sayısı
 
     def budget(self) -> int:
@@ -103,7 +107,8 @@ class PocTrustCollector(Collector):
 
         Bütçenin yarısı son 14 günde görülen, %40'ı diğer hiç analiz edilmemiş depolara, kalanı süresi dolanlara
         (30 gün) ayrılır; boş kalan pay sıradakine geçer. Böylece binlerce depoluk birikim ve yenileme, bugün
-        yayımlanan bir PoC'yi bekletmez. Hatası yeni olan (retry_at) depolar atlanır."""
+        yayımlanan bir PoC'yi bekletmez. Gruplar payları oranında iç içe sıralanır: süre sınırına takılan turda da her
+        grup payını alır. Hatası yeni olan (retry_at) depolar atlanır."""
         now = datetime.now(timezone.utc)
         cutoff, recent = _iso(now - timedelta(days=REANALYZE_DAYS)), _iso(now - timedelta(days=NEW_DAYS))
         known = {r["url"]: r for r in conn.execute("SELECT url, verdict, analyzed_at, retry_at FROM poc_repos")}
@@ -143,10 +148,12 @@ class PocTrustCollector(Collector):
         out, rest, spare = [], [], 0
         for group, share in zip((new, backlog, due), shares):
             share += spare
-            out += group[:share]
+            taken = group[:share]
+            out += [((i + 0.5) / len(taken), root) for i, root in enumerate(taken)]
             rest += group[share:]
             spare = max(0, share - len(group))
-        return [(root, cves[root]) for root in out + rest[:spare]]
+        out.sort(key=lambda x: x[0])        # eşitlikte yeni depo önce (sıralama kararlıdır)
+        return [(root, cves[root]) for root in [root for _, root in out] + rest[:spare]]
 
     def analyze_repo(self, root: str, cve: str) -> dict:
         """Depoyu okuyup kararını verir. Okuma hatasında karar vermez, hata fırlatır. Tamamı okunamayan depo güvenilir
@@ -173,7 +180,7 @@ class PocTrustCollector(Collector):
         for path in poctrust.pick_files(tree):
             try:
                 raw = http.get(f"https://raw.githubusercontent.com/{quote(meta['full_name'])}/{quote(branch)}/{quote(path)}",
-                               timeout=30)      # adı değişen depo raw'da yalnızca yeni adıyla bulunur
+                               timeout=30, deadline=DEADLINE)      # adı değişen depo raw'da yalnızca yeni adıyla bulunur
                 files[path] = raw.text[: poctrust.MAX_FILE_BYTES]
             except http.ResponseTooLarge:
                 partial = True
@@ -216,6 +223,7 @@ class PocTrustCollector(Collector):
         counts: dict[str, int] = {}
         failed = network_errors = 0
         note = stopped = ""
+        answered = timed_out = False        # answered: GitHub'dan bir yanıt alındı mı (Scanner.round_failed)
         try:
             # Şüpheli depolar başka kaynaktan yeniden eklenmiş olabilir: kararları her turda yeniden uygula
             touched: set[str] = set()
@@ -224,10 +232,14 @@ class PocTrustCollector(Collector):
                 touched |= apply_verdict(conn, r["url"], r["verdict"])
             self._settle(conn, touched)
             for root, cve in self.queue(conn, self.budget()):
+                if time.monotonic() - started >= TIME_BUDGET:
+                    timed_out = True
+                    break
                 conn.commit()          # GitHub beklenirken yazma kilidi tutulmaz
                 try:
                     res = self._keep_suspicion(conn, root, self.analyze_repo(root, cve))
                 except RateLimited as e:
+                    answered = True
                     note = f"GitHub API limiti doldu (sıfırlanma {_reset_time(e)})"
                     break
                 except TokenInvalid:
@@ -237,13 +249,14 @@ class PocTrustCollector(Collector):
                 except Exception as e:
                     self._save_error(conn, root, cve, e)
                     failed += 1
+                    answered |= not isinstance(e, requests.RequestException) or getattr(e, "response", None) is not None
                     if isinstance(e, requests.RequestException):
                         network_errors += 1
                         if network_errors == MAX_NETWORK_ERRORS:
                             stopped = f"GitHub'a ulaşılamıyor, art arda {network_errors} hata: {e}"
                             break
                     continue
-                network_errors = 0
+                network_errors, answered = 0, True
                 self._save(conn, root, cve, res)
                 counts[res["verdict"]] = counts.get(res["verdict"], 0) + 1
         except Exception as e:
@@ -264,21 +277,24 @@ class PocTrustCollector(Collector):
             parts.append(f"{failed} depo okunamadı, {RETRY_HOURS} saat sonra yeniden denenecek")
         waiting = max(0, self.waiting - analyzed)
         if waiting:
-            days = math.ceil(waiting / self._per_day(time.monotonic() - started))
+            done = analyzed + failed if timed_out else self.budget()
+            days = math.ceil(waiting / self._per_day(time.monotonic() - started, done))
             parts.append(f"{waiting} depo bekliyor, yaklaşık {days} gün")
         if not settings.get("GITHUB_TOKEN"):
             parts.append("GITHUB_TOKEN yok, saatte ~15 depo")
+        if timed_out:
+            parts.append(f"{TIME_BUDGET} sn süre sınırında durdu, sonraki turda sürecek")
         if note:
             parts.append(note)
         status = "warn" if failed and not analyzed else "ok"
         db.set_source_state(conn, self.name, status, count=total, message=" · ".join(parts))
         conn.commit()
-        return {"source": self.name, "status": status, "records": analyzed, **counts}
+        return {"source": self.name, "status": status, "records": analyzed, **counts} | ({} if answered else {"idle": True})
 
-    def _per_day(self, elapsed: float) -> float:
+    def _per_day(self, elapsed: float, per_round: int) -> float:
         """Günde analiz edilebilecek depo: GitHub'ın saatlik sınırı (depo başına 3 istek) ya da turların hızı."""
         hourly = ((5000 if settings.get("GITHUB_TOKEN") else 60) - MIN_REMAINING) / 3
-        return 24 * min(hourly, self.budget() * 3600 / (self.interval_minutes * 60 + elapsed))
+        return 24 * min(hourly, max(1, per_round) * 3600 / max(self.interval_minutes * 60, elapsed))
 
     def _settle(self, conn, cves: set[str], silent: bool = False) -> None:
         """Kararı değişen kanıtların seviyesini hesaplayıp hepsini birlikte kaydeder: süreç sonra ölürse kanıt ile

@@ -183,6 +183,14 @@ def _store_score(conn, p: dict) -> None:
         conn.execute("DELETE FROM feed_items WHERE source = 'nvd' AND item_key = ?", (f"tried:{cve}",))
 
 
+def _store_affected(conn, p: dict) -> None:
+    conn.execute("DELETE FROM affected WHERE cve_id = ?", (p["cve_id"],))
+    conn.executemany(
+        "INSERT INTO affected(cve_id, vendor, product, versions, cpes) VALUES (?,?,?,?,?)",
+        [(p["cve_id"], a["vendor"], a["product"], json.dumps(a["versions"]), json.dumps(a["cpes"])) for a in p["affected"]],
+    )
+
+
 def store_parsed(conn, p: dict, fresh: bool = False) -> None:
     """fresh: kayıt deltaLog'dan geldi (şimdi değişti); yeni SSVC kanıtının tarihi bugün sayılır."""
     cve = p["cve_id"]
@@ -191,11 +199,7 @@ def store_parsed(conn, p: dict, fresh: bool = False) -> None:
                    | {"enriched_at": db.now()})
     _store_vendor_product(conn, p)
     _store_score(conn, p)
-    conn.execute("DELETE FROM affected WHERE cve_id = ?", (cve,))
-    conn.executemany(
-        "INSERT INTO affected(cve_id, vendor, product, versions, cpes) VALUES (?,?,?,?,?)",
-        [(cve, a["vendor"], a["product"], json.dumps(a["versions"]), json.dumps(a["cpes"])) for a in p["affected"]],
-    )
+    _store_affected(conn, p)
     # SSVC evidence: tek satır, değer değişirse güncellenir
     kind = SSVC_KIND.get(p.get("ssvc_exploitation") or "")
     url = f"https://www.cve.org/CVERecord?id={cve}"
@@ -229,12 +233,25 @@ def store_parsed(conn, p: dict, fresh: bool = False) -> None:
             conflict_events(conn, {cve}, "cvelist")
 
 
-def _fetch(cve: str) -> tuple[str, dict | None, str | None]:
+RECORD_DEADLINE = 40       # bir kaydın toplam süresi (sn): 16 işçi hep takılsa bile 1.600 kayıtlık tur ~70 dk'da biter
+
+
+def _fetch(cve: str, deadline: float = RECORD_DEADLINE) -> tuple[str, dict | None, str | None]:
     try:
-        return cve, http_get(record_url(cve), timeout=30).json(), None
+        return cve, http_get(record_url(cve), timeout=30, deadline=deadline).json(), None
     except Exception as e:
         status = getattr(getattr(e, "response", None), "status_code", None)
         return cve, None, "404" if status == 404 else str(e)
+
+
+def _mark_missing(conn, cve: str) -> None:
+    db.update_vuln(conn, cve, {"enriched_at": db.now(), "record_status": "missing"})
+
+
+def _mark_rejected(conn, cve: str) -> None:
+    """Reddedilmiş kayıt: tekrar denenmesin."""
+    db.update_vuln(conn, cve, {"title": "REJECTED"}, only_if_empty=True)
+    db.update_vuln(conn, cve, {"enriched_at": db.now(), "record_status": "rejected"})
 
 
 def _write(conn, cve: str, rec: dict, fresh: bool) -> bool:
@@ -245,9 +262,7 @@ def _write(conn, cve: str, rec: dict, fresh: bool) -> bool:
     try:
         p = parse_record(rec)
         if p is None:
-            # Reddedilmiş kayıt: tekrar denenmesin
-            db.update_vuln(conn, cve, {"title": "REJECTED"}, only_if_empty=True)
-            db.update_vuln(conn, cve, {"enriched_at": db.now(), "record_status": "rejected"})
+            _mark_rejected(conn, cve)
         else:
             store_parsed(conn, p, fresh=fresh)
             db.update_vuln(conn, cve, {"record_status": "ok"})
@@ -263,7 +278,10 @@ class CveListCollector(Collector):
     name = "cvelist"
     label = "CVE Program (cvelistV5)"
     evidence_sources = ("cisa_ssvc", "cna_exploits")
+    slow = True
     enrich_limit = 1500
+    preview_limit = 100          # bildirim öncesi okunan en fazla kayıt (before_dispatch)
+    preview_deadline = 10        # ve her birinin süresi (sn): hepsi takılsa 16'lı gruplarla ~70 sn
     refresh_limit = 100          # her turda yeniden okunan en eski kayıt (değişenlere ve birikime ek)
     refresh_after_hours = 24     # bundan yeni okunmuş kayıt yenilenmez
     first_run_days = 3
@@ -340,6 +358,36 @@ class CveListCollector(Collector):
         return f"deltaLog'da {since[:10]} – {until[:10]} arası yok: " + (
             f"{left} kayıt yeniden okunmayı bekliyor" if left else "kayıtlar yeniden okundu")
 
+    def before_dispatch(self, conn) -> None:
+        """Bildirimler bu kaynaktan önce de gider. Bildirimi bekleyen ama kaydı hiç okunmamış CVE'lerin yalnızca bildirimde
+        görünen alanları (başlık, ürün, puan, "kaydı yok"/"reddedildi") önden okunur. Kanıta ve enriched_at'e dokunulmaz:
+        SSVC kararını ve olayını asıl tur yazar. Okunamayan kaydın bildirimi eksik metinle gider."""
+        cves = [r[0] for r in conn.execute(
+            "SELECT cve_id FROM events JOIN vulns USING (cve_id) WHERE notified = 0 AND enriched_at IS NULL"
+            " AND record_status IS NULL GROUP BY cve_id ORDER BY MAX(new_level) DESC, cve_id DESC LIMIT ?",
+            (self.preview_limit,))]
+        if not cves:
+            return
+        with ThreadPoolExecutor(max_workers=16) as pool:
+            fetched = list(pool.map(lambda cve: _fetch(cve, self.preview_deadline), cves))
+        for cve, rec, err in fetched:
+            if err == "404":
+                _mark_missing(conn, cve)
+            elif rec is not None:
+                try:
+                    p = parse_record(rec)
+                except Exception as e:        # bozuk kaydı asıl tur bildirir
+                    log.warning("cvelist: %s bildirim için okunamadı (%r)", cve, e)
+                    continue
+                if p is None:
+                    _mark_rejected(conn, cve)
+                elif p["cve_id"] == cve:
+                    db.update_vuln(conn, cve, {k: p[k] for k in ("title", "ssvc_automatable")})
+                    _store_vendor_product(conn, p)
+                    _store_score(conn, p)
+                    _store_affected(conn, p)
+        conn.commit()
+
     def run(self, conn):
         first_run = not db.source_has_run(conn, self.name)
         try:
@@ -380,7 +428,7 @@ class CveListCollector(Collector):
                         if err == "404":
                             # Kaydı yok: henüz yayınlanmamış (RESERVED) ya da hatalı ID. Yayınlanınca deltaLog'dan
                             # tekrar gelir; ayrıca missing_recheck_days günde bir yeniden denenir.
-                            db.update_vuln(conn, cve, {"enriched_at": db.now(), "record_status": "missing"})
+                            _mark_missing(conn, cve)
                         else:
                             readable = False
                     else:

@@ -65,7 +65,7 @@ class AndroidCollector(BulletinCollector):
         for url in links:
             month = url.rsplit("/", 1)[-1][:7]
             try:
-                page = http.get(url, timeout=60).content.decode("utf-8", "replace")
+                page = http.get(url, timeout=60, deadline=http.ITEM_DEADLINE).content.decode("utf-8", "replace")
             except Exception as e:
                 # Yayın günü okunamadı, adresteki "01" gün değildir: ayın 7'sinde çıkan yeni bülten eski sayılmasın
                 self.bulletin_failed(url, month, e)

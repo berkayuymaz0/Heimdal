@@ -28,7 +28,9 @@ from .zeroday_itw import ZeroDayItwCollector
 
 PatchStatusCollector.evidence_sources = ()      # yalnızca bağlam yazar
 
-# Sıra önemli: önce evidence kaynakları, sonra zenginleştirme (yama durumu güncel seviyeye göre seçer), en son EPSS
+# Sıra önemli: önce evidence kaynakları; sonra yavaşlar (Collector.slow, bildirimler onlardan önce de gönderilir): PoC güven
+# analizi, CVE kayıtları, SSVC arşivi ve NVD, ardından yama durumu (güncel seviyeye göre seçer); en son EPSS (o tur
+# izlemeye giren her CVE'nin skorunu yazar)
 ALL = [
     KevCollector(), EuvdCollector(), MsrcCollector(), VulnCheckKevCollector(), CirclKevCollector(),
     FortinetCollector(), CiscoCollector(), PaloAltoCollector(), IvantiCollector(),
@@ -37,7 +39,7 @@ ALL = [
     Rapid7Collector(),
     MetasploitCollector(), NucleiCollector(), ExploitDbCollector(), PocGithubCollector(), TrickestCollector(),
     HackerNewsCollector(), BleepingComputerCollector(), SecurityWeekCollector(),
-    CirclCollector(), YcombinatorCollector(), CvemonCollector(), PocTrustCollector(), ZdiCollector(),
-    CveListCollector(), VulnrichmentCollector(), NvdCollector(), PatchStatusCollector(), EpssCollector(),
+    CirclCollector(), YcombinatorCollector(), CvemonCollector(), ZdiCollector(),
+    PocTrustCollector(), CveListCollector(), VulnrichmentCollector(), NvdCollector(), PatchStatusCollector(), EpssCollector(),
 ]
 BY_NAME = {c.name: c for c in ALL}

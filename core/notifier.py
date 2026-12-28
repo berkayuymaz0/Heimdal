@@ -20,7 +20,7 @@ from pywebpush import WebPushException, webpush
 from requests.adapters import HTTPAdapter
 from urllib3.util import parse_url
 
-from core import db, exposure, settings, telegram
+from core import db, exposure, poctrust, settings, telegram
 from core.exploitability import LEVEL_LABEL, conflict_statement
 from core.telegram import summary_url  # noqa: F401  (özet bağlantısı buradan da kullanılır)
 
@@ -31,6 +31,7 @@ MAX_SINGLE = 3  # bundan fazla olayda tek özet bildirim
 SEND_WORKERS = 16
 SEND_TIMEOUT = 10
 MAX_FAILS = 5   # art arda bu kadar başarısız turda abonelik silinir
+HOLD_MINUTES = 30   # analiz bekleyen PoC olayı tur ortasındaki gönderimlerde en çok bu kadar bekletilir
 STALE_HOURS = 24  # bundan eski olaylar bildirilmez (ör. uzun kesinti veya yedekten geri yükleme sonrası)
 # Tarayıcıların push servisleri. Başka adrese abonelik kabul edilmez: yoksa /api/push/test ve dispatch sunucuyu
 # keyfi hostlara istek atan bir araca (SSRF) çevirir ve abonelik kotası sahte kayıtlarla doldurulabilir.
@@ -194,6 +195,38 @@ def _push(sub_row, payload: dict) -> tuple[bool, int | None]:
         return False, None
 
 
+class _Round:
+    """Bir tarama turu: dispatch tur içinde birden çok kez çağrılır ama başarısızlık abone başına turda bir kez sayılır."""
+
+    def __init__(self):
+        self.delivered: set[str] = set()
+        self.failed: set[str] = set()
+        self.last = False       # bu turun son gönderimi mi (bkz. _awaits_repo_check)
+
+
+_round: _Round | None = None    # süren tarama turu; aynı anda tek tarama çalışır
+
+
+def start_round() -> None:
+    global _round
+    _round = _Round()
+
+
+def last_dispatch() -> None:
+    """Turun kaynakları bitti: bundan sonraki dispatch hiçbir olayı bekletmez."""
+    if _round:
+        _round.last = True
+
+
+def finish_round(conn) -> None:
+    """Turun başarısız gönderimlerini sayaca işler (bir bildirimi bile ulaşan abonenin sayacı zaten sıfırlanmıştır)."""
+    global _round
+    ended, _round = _round, None
+    for endpoint in sorted(ended.failed - ended.delivered) if ended else ():
+        _record(conn, endpoint, [(False, None)])
+    conn.commit()
+
+
 def _record(conn, endpoint: str, results: list[tuple[bool, int | None]]) -> None:
     """Bir abonenin tek turdaki tüm gönderim sonuçlarını (_push) bir kez işler: tur ne kadar çok bildirim taşırsa
     taşısın en fazla bir başarısızlık sayılır, bir bildirim bile ulaştıysa sayaç sıfırlanır."""
@@ -319,6 +352,24 @@ def reason_parts(conn, cve: str, level: int, trigger: str | None = None, at: str
             "more": source_count([(r["source"], r["detail"]) for r in rows]) - 1}
 
 
+def _awaits_repo_check(conn, e, now: datetime | None) -> bool:
+    """E1 yükselmesi yalnızca güven analizi yapılmamış (ya da şüpheli bulunmuş) GitHub depolarına mı dayanıyor? Tur
+    ortasında gönderilmez: aynı turda çalışan analiz depoyu şüpheli bulursa bildirim iptal olur. Turun son gönderimi
+    bekletmez; tur yarıda kesildiyse olay HOLD_MINUTES sonra ilk gönderimde gider."""
+    since = ((now or datetime.now(timezone.utc)) - timedelta(minutes=HOLD_MINUTES)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    if e["kind"] != "level" or e["new_level"] != 1 or e["at"] < since:
+        return False
+    proofs = conn.execute("SELECT source, url FROM evidence WHERE cve_id = ? AND confidence = 'high'", (e["cve_id"],)).fetchall()
+    for p in proofs:
+        if p["source"] not in poctrust.POC_SOURCES or not poctrust.is_poc_repo_url(
+                p["url"], from_poc_list=p["source"] in ("poc_github", "trickest")):
+            return False
+        repo = conn.execute("SELECT verdict FROM poc_repos WHERE url = ?", (poctrust.repo_root(p["url"]),)).fetchone()
+        if repo and repo["verdict"] in (poctrust.GUVENILIR, poctrust.BELIRSIZ):
+            return False
+    return bool(proofs)
+
+
 def _take_events(conn, now: datetime | None) -> tuple[list[dict], int]:
     """Bekleyen olayları bildirildi olarak işaretler ve Telegram mesajlarını kuyruğa yazar; commit etmez.
     (taze olaylar, bildirilmeyecek kadar eski olay sayısı)"""
@@ -329,6 +380,8 @@ def _take_events(conn, now: datetime | None) -> tuple[list[dict], int]:
         " (SELECT COUNT(*) FROM affected a WHERE a.cve_id = ev.cve_id) AS affected_n"
         " FROM events ev"
         " JOIN vulns v USING (cve_id) WHERE ev.notified = 0 ORDER BY ev.new_level DESC, ev.id").fetchall()
+    if _round and not _round.last:
+        events = [e for e in events if not _awaits_repo_check(conn, e, now)]
     cutoff = ((now or datetime.now(timezone.utc)) - timedelta(hours=STALE_HOURS)).strftime("%Y-%m-%dT%H:%M:%SZ")
     stale = [e for e in events if e["at"] < cutoff]
     # Geri çekilmiş CVE'ler bildirilmez (olayları yine "bildirildi" işaretlenir, kuyrukta kalmaz)
@@ -431,6 +484,12 @@ def _push_events(conn, fresh: list[dict]) -> tuple[int, int]:
             by_sub.setdefault(s["endpoint"], []).append(result)
             sent += result[0]
         for endpoint, mine in by_sub.items():
-            _record(conn, endpoint, mine)
+            ok, gone = any(r[0] for r in mine), any(r[1] in (404, 410) for r in mine)
+            if _round and ok:
+                _round.delivered.add(endpoint)
+            if _round and not ok and not gone:
+                _round.failed.add(endpoint)      # sayaca tur bitince yazılır: sonraki gönderim ulaşabilir
+            else:
+                _record(conn, endpoint, mine)
         conn.commit()
     return len(subs), sent

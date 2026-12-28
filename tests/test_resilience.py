@@ -61,7 +61,8 @@ def test_backoff_and_health_after_repeated_failures(tmpdb, monkeypatch):
     monkeypatch.setattr(s, "scan", fail)
     monkeypatch.setattr(s._wake, "wait", lambda t: waits.append(t))
     s.loop()
-    assert waits[:4] == [300, 600, 1200, 1800]                 # 5, 10, 20, en fazla 30 dk
+    # 5, 10, 20, en fazla 30 dk; tur başından sayıldığı için birkaç ms eksik
+    assert waits[:4] == pytest.approx([300, 600, 1200, 1800], abs=1)
     ok, problems = s.health()
     assert not ok and "art arda" in problems[0]
 

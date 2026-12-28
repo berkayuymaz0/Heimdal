@@ -26,6 +26,7 @@ from .cvelist import SSVC_KIND, parse_record, store_parsed
 log = logging.getLogger("heimdal")
 ARCHIVE = "https://codeload.github.com/cisagov/vulnrichment/tar.gz/refs/heads/develop"
 MAX_ARCHIVE_BYTES = 600 * 1024 * 1024   # sıkıştırılmış; bugün ~120 MB
+DEADLINE = 1200                          # indirme ve okuma birlikte (sn); 1 MB/s hatta indirme ~2 dk
 MAX_RECORD_BYTES = 2 * 1024 * 1024
 MIN_RECORDS = 100_000                    # bugün ~250 bin kayıt; altı yarım arşiv sayılır
 
@@ -73,6 +74,7 @@ class VulnrichmentCollector(Collector):
     label = "CISA Vulnrichment (SSVC arşivi)"
     interval_minutes = 7 * 24 * 60
     evidence_sources = ()         # yazdığı SSVC kararları CVE Program satırında sayılır
+    slow = True
     commit_every = 2000
 
     def run(self, conn):
@@ -90,7 +92,7 @@ class VulnrichmentCollector(Collector):
             pending.clear()
 
         try:
-            r = http.get(ARCHIVE, max_bytes=None, timeout=120)
+            r = http.get(ARCHIVE, max_bytes=None, timeout=120, deadline=DEADLINE)
             try:
                 for p in records(_Capped(r.raw, MAX_ARCHIVE_BYTES)):
                     seen += 1

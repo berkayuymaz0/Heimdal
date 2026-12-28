@@ -75,7 +75,7 @@ class AppleCollector(BulletinCollector):
             raise RuntimeError("güvenlik güncellemeleri sayfasında bülten linki bulunamadı, biçim değişmiş olabilir")
         for url, _, released in links:
             try:
-                page = http.get(url, timeout=60).content.decode("utf-8", "replace")
+                page = http.get(url, timeout=60, deadline=http.ITEM_DEADLINE).content.decode("utf-8", "replace")
             except Exception as e:
                 self.bulletin_failed(url, released, e)
                 continue

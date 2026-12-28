@@ -385,8 +385,8 @@ def test_repaired_error_rows_use_due_share(dbx):  # noqa: F811
     dbx.execute("UPDATE poc_repos SET analyzed_at = NULL, error = 'x'")
     new = _repos(dbx, 20, start=100)
     got = [r for r, _ in pt.PocTrustCollector().queue(dbx, 10)]
-    # Eski hata satırları "hiç analiz edilmemiş" sayılmaz: yeni depoların payını almaz, arkalarından gelir
-    assert set(got[:5]) <= set(new) and set(got[5:]) <= set(broken)
+    # Eski hata satırları "hiç analiz edilmemiş" sayılmaz: yeni depoların payını almaz
+    assert got[0] in new and len(set(got) & set(new)) == len(set(got) & set(broken)) == 5
 
 
 def test_message_tells_waiting_and_days(dbx, monkeypatch):  # noqa: F811

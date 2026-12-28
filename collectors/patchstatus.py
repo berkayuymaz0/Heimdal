@@ -38,6 +38,7 @@ RECHECK_DAYS = 7
 # önceki durum kalır, her tur yeniden indirilmesin diye o CVE yine 7 gün sonra sorulur.
 MAX_BYTES = 20_000_000
 TIMEOUT = (10, 30)       # bağlantı, okuma (sn)
+DEADLINE = 180           # bir belgenin toplam süresi: 1 MB/s hattı paylaşan 8 işçinin hepsi 20 MB indirse ~160 sn
 # Bir dağıtım art arda bu kadar CVE'de yanıt vermezse turun kalanında ona sorulmaz: her istek yeniden denemelerle
 # dakikalarca sürebildiği için ağ kesintisinde tur bir saati aşıyordu
 # (bu sınırla en çok ~20 dk). Diğer dağıtımlar sürer.
@@ -81,7 +82,7 @@ _parsing = threading.Lock()
 def _get_json(url: str, parse=lambda doc: doc):
     """404 → _NoRecord. Geçici hatayı http.get kendisi yeniden dener."""
     try:
-        r = http.get(url, timeout=TIMEOUT, max_bytes=MAX_BYTES)
+        r = http.get(url, timeout=TIMEOUT, max_bytes=MAX_BYTES, deadline=DEADLINE)
     except requests.HTTPError as e:
         if getattr(e.response, "status_code", None) == 404:
             raise _NoRecord() from None
@@ -228,6 +229,7 @@ class PatchStatusCollector(Collector):
     label = "Linux yama durumu (Red Hat, Ubuntu, Debian)"
     interval_minutes = 60
     snapshot = False
+    slow = True
     per_run = 400
     workers = 8
 
@@ -244,6 +246,7 @@ class PatchStatusCollector(Collector):
 
     def collect(self):
         todo = self.due(self._conn)
+        self._idle = not todo
         outage = _Outage()
         with ThreadPoolExecutor(max_workers=self.workers) as pool:
             self._results = list(zip(todo, pool.map(lambda cve: check(cve, outage), todo)))

@@ -125,6 +125,7 @@ class NvdCollector(Collector):
     interval_minutes = 120
     evidence_sources = ()
     snapshot = False
+    slow = True
     pages_per_run = 20            # anahtarsız tur ~2,5 dk (tarama döngüsünü uzun kilitlemesin); anahtarla 3 katı
 
     # İlerleme feed_items tablosunda tutulur:
