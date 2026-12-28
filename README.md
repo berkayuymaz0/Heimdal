@@ -153,13 +153,14 @@ Her grafiğin altında tablo görünümü vardır.
   - RSS/Atom bültenleri ve haberler (Cisco, Fortinet, Palo Alto, Chrome, Ivanti, CERT/CC, JPCERT, CERT-FR, Rapid7,
     haber siteleri): öğenin yayın tarihi. Bülten güncellenirse (sürümü, tarihi veya beslemedeki metni değişirse) yeniden
     okunur; sonradan eklenen sömürü/PoC beyanı Heimdal'ın gördüğü gün sayılır. CISA ICS: CSAF sürüm tarihi.
-  - CERT-FR ve JPCERT bülten değişse de beslemesini değiştirmez: son 30 günün bültenleri 6 saatte bir yeniden okunur.
+  - CERT-FR ve JPCERT bülten değişse de beslemesini değiştirmez: son 30 günün bültenleri 6 saatte bir yeniden okunur;
+    okunamayanlar sonraki turlarda yeniden denenir ve kaynak o sürece "warn" durumunda kalır.
     CERT-FR'de sonradan eklenen beyan, onu anan (yoksa en son) revizyonun tarihini alır.
   - CISA SSVC: kararın zaman damgası; CNA exploit beyanı: CNA kaydının güncellenme tarihi. Değer yükselirse
     (poc → active) yükselmenin tarihi.
   - MSRC: revizyon notu sömürüden söz ediyorsa ("Exploitation Detected") o revizyon; yoksa açığın ilk yayını. Her turda
-    son 3 ayın belgeleri denetlenir, son 30 günde güncellenmiş diğer aylar sırayla okunur (turda toplam en fazla 6 belge).
-    Microsoft beyanı geri çekerse (`Exploited:No`) MSRC kanıtı silinir ve seviye kalan kanıta göre düşer.
+    son 3 ayın belgeleri denetlenir, son 30 günde güncellenmiş diğer aylar sırayla okunur (turda toplam en fazla 6 belge;
+    okunamayan belge sona kalır). Microsoft beyanı geri çekerse (`Exploited:No`, başka bir aylık belge de doğrulamıyorsa) MSRC kanıtı silinir ve seviye kalan kanıta göre düşer.
   - Sürekli yeniden okunan bültenler (MSRC; Apple'ın son 45 günü, 25-80 bülten; Android'in son 6 ayı): ilk taramada bültenin yayın tarihi; sonraki turlarda
     yeni beliren sömürü notu Heimdal'ın gördüğü gün (not iki okuma arasında eklenmiştir). Sayfanın "son güncelleme"
     tarihi kullanılmaz: Android Mart bülteni Aralık'ta güncellenmiş görünür ama sömürü notu Mart'tan beri oradadır.

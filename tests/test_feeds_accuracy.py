@@ -714,7 +714,6 @@ def test_upgrade_reread_is_bounded_and_completes(dbx):
     db.set_source_state(dbx, "fortinet", "ok")
     items = [(f"g{i:02}", "2026-12-20", "A flaw was fixed.") for i in range(50)] + [("new", "2026-12-21", "New flaw.")]
     _seen(dbx, "fortinet", *(f"{g}|{d}" for g, d, _ in items[:50]))
-    dbx.execute("INSERT INTO http_cache(url, etag) VALUES ('', 'e')")            # sahte beslemenin adresi boş
     read = []
 
     def run():
@@ -724,8 +723,97 @@ def test_upgrade_reread_is_bounded_and_completes(dbx):
         assert f.run(dbx)["status"] == "ok"
         return len(read) - n
     assert run() == 41 and "new" in read                   # yeni öğe sınıra takılmaz
-    assert not dbx.execute("SELECT 1 FROM http_cache").fetchone()      # 304 kalan öğeleri gizlemesin
     assert run() == 10 and run() == 0 and len(set(read)) == 51
+
+
+def _feed_304(monkeypatch, conn, items):
+    """Beslemenin ETag'i eşleşiyor: koşullu istek 304, koşulsuz istek içeriği verir."""
+    f = _vendor_feed(items)
+    content = f.fetch("")
+
+    def not_modified(url, **kw):
+        raise feeds.NotModified(url)
+    monkeypatch.setattr(f, "fetch", not_modified)
+    monkeypatch.setattr(feeds.http, "get", lambda url, **kw: content)
+    return f.run(conn)
+
+
+def test_304_after_upgrade_does_not_leave_silence_armed(monkeypatch, dbx):
+    db.set_source_state(dbx, "fortinet", "ok")
+    _seen(dbx, "fortinet", "a|2026-12-20")
+    _feed_304(monkeypatch, dbx, [("a", "2026-12-20", "A flaw was fixed.")])
+    assert _feed_304(monkeypatch, dbx, [("a", "2026-12-20", "A flaw was fixed.")]).get("unchanged")   # tek sefer
+    _vendor_feed([("a", "2026-12-20", EXPLOITED)]).run(dbx)
+    assert _level(dbx) == 3 and _pending(dbx) == [(A, 3)]
+
+
+def test_silent_pass_survives_failed_first_run(monkeypatch, dbx):
+    db.set_source_state(dbx, "fortinet", "ok")
+    _seen(dbx, "fortinet", "a|2026-12-20")
+    dbx.commit()                                           # başarısız tur geri alınır, tohum kalsın
+    broken = _vendor_feed([])
+    assert broken.run(dbx)["status"] == "error"            # besleme okunamadı
+    f = _vendor_feed([("a", "2026-12-20", EXPLOITED)])
+    monkeypatch.setattr(f, "process", mock.Mock(side_effect=ConnectionError("x")))
+    assert f.run(dbx)["status"] == "warn"                  # öğe okunamadı
+    _feed_304(monkeypatch, dbx, [("a", "2026-12-20", EXPLOITED)])
+    assert _level(dbx) == 3 and _pending(dbx) == []
+    assert _feed_304(monkeypatch, dbx, [("a", "2026-12-20", EXPLOITED)]).get("unchanged")
+
+
+def test_items_over_the_limit_are_read_silently_then_silence_ends(monkeypatch, dbx):
+    db.set_source_state(dbx, "fortinet", "ok")
+    items = [(f"g{i:02}", "2026-12-20", "A flaw was fixed.") for i in range(45)]
+    items[44] = ("g44", "2026-12-20", EXPLOITED)
+    _seen(dbx, "fortinet", *(f"{g}|{d}" for g, d, _ in items), "gone|2026-12-20")
+    _feed_304(monkeypatch, dbx, items)
+    assert _level(dbx) == 0
+    _feed_304(monkeypatch, dbx, items)                     # 304 kalan öğeleri gizlemez
+    assert _level(dbx) == 3 and _pending(dbx) == []
+    dbx.execute("DELETE FROM evidence")
+    recompute(dbx, {A}, emit_events=False)
+    _vendor_feed([*items[:44], ("gone", "2026-12-20", EXPLOITED)]).run(dbx)      # geçiş bitti: artık bildirilir
+    assert _pending(dbx) == [(A, 3)]
+
+
+def _keys(conn, source="fortinet"):
+    return sorted(r[0] for r in conn.execute("SELECT item_key FROM feed_items WHERE source = ? AND item_key LIKE '%|%'",
+                                             (source,)))
+
+
+def test_markup_noise_is_not_a_new_version(dbx):
+    reads = []
+    for i in range(3):
+        f = _vendor_feed([("a", "2026-12-20", f'<p data-n="{i}">A flaw{" " * i} was fixed.</p>')])
+        process = f.process
+        f.process = lambda item, process=process: reads.append(1) or process(item)
+        f.run(dbx)
+    assert len(reads) == 1 and len(_keys(dbx)) == 1
+
+
+def test_cve_added_only_in_a_link_is_a_new_version():
+    key = feeds.FeedCollector().item_key
+    assert key({"guid": "a", "description": "<a href='/x'>x</a>"}) != key({"guid": "a", "description": f"<a href='/{C}'>x</a>"})
+
+
+def test_superseded_keys_are_deleted_but_item_stays_known(dbx):
+    db.set_source_state(dbx, "fortinet", "ok")
+    _seen(dbx, "fortinet", "a|2026-12-01", "ab|2026-12-01|x")
+    for i in range(20):
+        _vendor_feed([("a", f"2026-12-{i % 2 + 1:02}", f"Seen {i} times.")]).run(dbx)
+    assert len(_keys(dbx)) == 2 and "ab|2026-12-01|x" in _keys(dbx)
+    _vendor_feed([("a", "2026-12-02", EXPLOITED)]).run(dbx)
+    assert dbx.execute("SELECT source_date FROM evidence").fetchone()[0] == db.now()[:10]     # bilinen öğe
+    assert _pending(dbx) == [(A, 3)]
+
+
+def test_same_guid_twice_in_feed_is_read_once(dbx):
+    items = [("a", "2026-12-01", "One."), ("a", "2026-12-02", "Two.")]
+    _vendor_feed(items).run(dbx)
+    assert len(_keys(dbx)) == 2
+    f = _vendor_feed(items)
+    f.process = mock.Mock(side_effect=AssertionError("yeniden okundu"))
+    assert f.run(dbx)["status"] == "ok"
 
 
 CERTFR_URL = "https://www.cert.cyber.gouv.fr/alerte/CERTFR-2026-ALE-001/"
@@ -780,6 +868,46 @@ def test_certfr_recent_items_reread(monkeypatch, conn):
     assert conn.execute("SELECT kind, source_date FROM evidence").fetchone()[:] == ("active", added)
     assert _pending(conn) == [(C, 3)]                      # gerçek gelişme: bildirilir
     assert conn.execute("SELECT COUNT(*) FROM feed_items WHERE item_key LIKE 'reread:%'").fetchone()[0] == 1
+
+
+def test_only_failed_rereads_are_retried(monkeypatch, conn):
+    today, reads, broken = db.now()[:10], [], set()
+
+    class Reread(_Blind):
+        reread_days = 30
+
+        def process(self, item):
+            reads.append(item["guid"])
+            if item["guid"] in broken:
+                raise ConnectionError("x")
+            return set(), None, None, ""
+    items = [{"guid": g, "title": g, "pubDate": today} for g in "abc"]
+    c = Reread()
+    _run(monkeypatch, conn, c, *items)
+    broken.add("b")
+    _rewind(conn, "blind", 7)
+    assert _run(monkeypatch, conn, c, *items)["status"] == "warn"
+
+    def not_modified(url, **kw):
+        raise feeds.NotModified(url)
+    monkeypatch.setattr(c, "fetch", not_modified)          # besleme değişmese de okunamayan bülten bekliyor
+    monkeypatch.setattr(feeds.http, "get", lambda url, **kw: _rss(*items))
+    for expected in ("warn", "warn", "ok"):
+        reads.clear()
+        if expected == "ok":
+            broken.clear()
+        assert c.run(conn)["status"] == expected and reads == ["b"]
+    assert c.run(conn).get("unchanged")
+
+
+def test_failed_reread_warning_ends_when_item_leaves_window(monkeypatch, conn):
+    class Reread(_Blind):
+        reread_days = 30
+    c, item = Reread(), {"guid": "a", "title": "a", "pubDate": db.now()[:10]}
+    _run(monkeypatch, conn, c, item)
+    _seen(conn, "blind", f"retry:{c.item_key(item)}")
+    assert _run(monkeypatch, conn, c, {"guid": "b", "title": "b"})["status"] == "ok"
+    assert not conn.execute("SELECT 1 FROM feed_items WHERE item_key LIKE 'retry:%'").fetchone()
 
 
 def test_certfr_old_item_is_not_reread(monkeypatch, conn):
@@ -837,7 +965,9 @@ def test_failed_reread_and_unread_cve_are_both_reported(monkeypatch, conn):
     st = _run(monkeypatch, conn, c, *items)
     assert st["status"] == "warn"
     assert "1 öğede CVE okunamadı" in st["message"] and "1 bülten yeniden okunamadı" in st["message"]
-    assert "sonraki turda" not in st["message"]            # 6 saat sonra yeniden okunacak
+    st = _run(monkeypatch, conn, c, *items)                # 6 saat dolmadı: yalnızca okunamayan yeniden denenir
+    assert st["status"] == "warn" and "1 bülten yeniden okunamadı" in st["message"]
+    assert "CVE okunamadı" not in st["message"]
 
 
 # --- Onarımın kanıtını değiştirdiği CERT-FR bildirimi ---
@@ -917,6 +1047,49 @@ def test_msrc_failed_document_does_not_block_others(monkeypatch, conn):
     assert c.run(conn)["status"] == "warn" and _level(conn) == 3
 
 
+def test_msrc_failing_documents_do_not_starve_others(monkeypatch, conn):
+    """Okunamayan belgeler sona kalır; hepsi okununca boş yerlerde yine denenirler."""
+    docs = [_msrc_doc(i, _ago(hours=20 - i)) for i in range(1, 10)]
+    broken = {"https://m/2026-04", "https://m/2026-05", "https://m/2026-06"}
+    c, fetched = _msrc(monkeypatch, *((d, ConnectionError("x") if d["CvrfUrl"] in broken else b) for d, b in docs))
+    for _ in range(3):
+        n = len(fetched)
+        assert c.run(conn)["status"] == "warn"
+        assert len(fetched) - n <= 6
+    assert len(set(fetched)) == 9
+    assert all(fetched.count(u) == 2 for u in broken)      # 1. ve 3. turda
+    c, fetched = _msrc(monkeypatch, *docs)
+    c.run(conn)
+    assert broken <= set(fetched)
+    assert not conn.execute("SELECT 1 FROM feed_items WHERE item_key LIKE 'fail:%'").fetchone()
+
+
+def test_msrc_many_failing_documents_take_turns(monkeypatch, conn):
+    c, fetched = _msrc(monkeypatch, *((d, ConnectionError("x")) for d, _ in (_msrc_doc(i) for i in range(1, 13))))
+    for _ in range(3):
+        c.run(conn)
+    assert len(set(fetched)) == 12
+
+
+def test_msrc_evidence_kept_while_another_document_confirms(monkeypatch, conn):
+    db.set_source_state(conn, "msrc", "ok")
+
+    def run(**answers):                                    # yalnızca o tur değişen belgeler okunur
+        docs = []
+        for month, answer in answers.items():
+            doc, body = _msrc_doc(int(month[1:]), cves=[(A, answer, [])])
+            docs.append((doc, body))
+        _msrc(monkeypatch, *docs)[0].run(conn)
+        return _level(conn), [r[0][:12] for r in conn.execute("SELECT detail FROM evidence")]
+    assert run(m8="Yes") == (3, ["MSRC 2026-08"])
+    assert run(m9="Yes") == (3, ["MSRC 2026-08"])
+    assert run(m8="No") == (3, ["MSRC 2026-09"])           # 9. ay bu tur okunmadı ama son sözü "Yes"
+    assert run(m8="Yes") == (3, ["MSRC 2026-09"])
+    assert run(m8="Yes", m9="No") == (3, ["MSRC 2026-08"])
+    assert run(m8="No") == (0, [])
+    assert not conn.execute("SELECT 1 FROM feed_items WHERE item_key LIKE 'yes:%'").fetchone()
+
+
 def test_msrc_exploited_no_removes_evidence(monkeypatch, conn):
     b, other = "CVE-2026-0200", "CVE-2026-0300"
     db.set_source_state(conn, "msrc", "ok")
@@ -964,6 +1137,14 @@ def test_apple_window_by_date(ages, expected):
                    f'{(datetime.now(timezone.utc) - timedelta(days=a)).strftime("%d %b %Y")}</td></tr>'
                    for i, a in enumerate(ages))
     assert len(apple.bulletin_links(f"<table>{rows}</table>")) == expected
+
+
+def test_apple_undated_row_does_not_end_window():
+    day = (datetime.now(timezone.utc) - timedelta(days=5)).strftime("%d %b %Y")
+    dates = [day] * 30 + ["Coming soon"] + [day] * 9 + ["01 Jan 2020"] * 5
+    rows = "".join(f'<tr><td><a href="https://support.apple.com/en-us/{150000 + i}">iOS</a></td><td>{d}</td></tr>'
+                   for i, d in enumerate(dates))
+    assert len(apple.bulletin_links(f"<table>{rows}</table>")) == 40
 
 
 # --- Haber sayfaları (B11, K2) ---

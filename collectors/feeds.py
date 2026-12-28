@@ -101,6 +101,7 @@ def csaf_workarounds(doc: dict) -> dict[str, str]:
 
 
 REREAD_HOURS = 6
+FIRST_PASS = "body-hash:1"     # eski sürümün okuduğu öğeler gövde özetiyle bir kez (sessizce) yeniden okundu
 
 
 def _ago(**delta) -> str:
@@ -128,8 +129,10 @@ class FeedCollector(Collector):
     max_silent = 40
 
     def item_key(self, item: dict) -> str:
-        body = hashlib.sha256((item.get("description") or "").encode()).hexdigest()[:12]
-        return f"{self._old_key(item)}|{body}"
+        """Özet görünür metinden (ve bağlantılardakiler dahil CVE'lerden) alınır: biçim ve boşluk farkı yeni sürüm değildir."""
+        body = item.get("description") or ""
+        text = " ".join([*strip_html(body).split(), *sorted({norm_cve(c) for c in CVE_RE.findall(body)})])
+        return f"{self._old_key(item)}|{hashlib.sha256(text.encode()).hexdigest()[:12]}"
 
     @staticmethod
     def _old_key(item: dict) -> str:
@@ -150,8 +153,17 @@ class FeedCollector(Collector):
         return (key or "").removeprefix("reread:")
 
     def run(self, conn):
-        self._silent_reads, self._postponed, self._reread = 0, set(), False
+        self._silent_reads, self._reread = 0, False
+        self._first_pass = not self._marked(conn, FIRST_PASS)
+        self._unfinished = False           # ilk geçişte okunamayan ya da sınıra takılan eski öğe kaldı mı
+        self._retry: set[str] = {r[0] for r in conn.execute(
+            "SELECT substr(item_key, 7) FROM feed_items WHERE source = ? AND item_key LIKE 'retry:%'", (self.name,))}
+        self._failed_again: set[str] = set()
+        self._superseded: set[str] = set()
         return super().run(conn)
+
+    def _marked(self, conn, key: str) -> bool:
+        return conn.execute("SELECT 1 FROM feed_items WHERE source = ? AND item_key = ?", (self.name, key)).fetchone() is not None
 
     def process(self, item: dict) -> tuple[set[str], str | None, str | None, str]:
         """(cve'ler, kind, kanıt cümlesi, url) döner."""
@@ -183,9 +195,10 @@ class FeedCollector(Collector):
         try:
             return self.fetch(self.feed_url).content
         except NotModified:
-            if not self._reread:
+            # Besleme değişmedi ama bültenlerin kendisi değişmiş, okunamayan bülten kalmış ya da ilk geçiş bitmemiş olabilir
+            if not (self._reread or self._retry or self._first_pass):
                 raise
-            return http.get(self.feed_url).content     # besleme değişmedi ama bültenlerin kendisi değişmiş olabilir
+            return http.get(self.feed_url).content
 
     def collect(self):
         self._reread = bool(self.reread_days) and self._last_reread() <= _ago(hours=REREAD_HOURS)
@@ -197,21 +210,25 @@ class FeedCollector(Collector):
         self._context = getattr(self, "_context", [])
         self._own = getattr(self, "_own", set())
         self._affirmed = getattr(self, "_affirmed", set())
+        current = {k for item in items for k in (self.item_key(item), self._old_key(item))}
         for item in items:
             key, old, seen = self.item_key(item), self._old_key(item), self._seen_keys(item)
             if key in seen:
-                if self._reread and (_rss_date(item.get("pubDate")) or "") >= recent:
+                if (self._reread or key in self._retry) and (_rss_date(item.get("pubDate")) or "") >= recent:
                     yield from self._read(item, key, seen=True, again=True)
                 continue
-            # Bu sürümü gövde özeti tutmayan eski Heimdal okumuş: ne zaman değiştiği bilinmiyor, bildirim üretmez
-            silent = old in seen and not any(k.startswith(f"{old}|") for k in seen)
+            # Bu sürümü gövde özeti tutmayan eski Heimdal okumuş: ne zaman değiştiği bilinmiyor, bildirim üretmez.
+            # Yalnızca yükseltmeden sonraki ilk geçişte; geçiş, beslemedeki bütün eski öğeler okununca biter
+            silent = self._first_pass and old in seen and not any(k.startswith(f"{old}|") for k in seen)
             if silent and self._silent_reads >= self.max_silent:
-                self._postponed.add(self.feed_url)
+                self._unfinished = True
                 continue
             self._silent_reads += silent
             yield from self._read(item, key, seen=bool(seen), silent=silent)
-        if self.feed_url in self._postponed:
-            self._pending.pop(self.feed_url, None)     # ETag kaydedilmez: sonraki tur kalan öğeleri görsün
+            if key in self._done:      # eski sürümlerin anahtarları birikmesin (beslemede hâlâ duranlar kalır)
+                self._superseded |= seen - current
+            elif silent:
+                self._unfinished = True
 
     def _read(self, item: dict, key: str, seen: bool = False, silent: bool = False, again: bool = False):
         """Tek öğeyi işler ve kanıt kayıtlarını üretir. seen: öğe (bu ya da önceki sürümü) daha önce okunmuştu;
@@ -222,6 +239,8 @@ class FeedCollector(Collector):
         except Exception as e:  # tek bozuk advisory tüm kaynağı kilitlemesin
             if self.item_failed(item.get("link") or key, e, again=again):
                 self._done.append(key)
+            elif again:
+                self._failed_again.add(key)
             return
         self._done.append(key)
         if not again and self._missed_cves(item, cves):      # yenilemede sayılmaz: ilk okunuşunda bildirildi
@@ -263,7 +282,13 @@ class FeedCollector(Collector):
         if self._reread:
             conn.execute("DELETE FROM feed_items WHERE source = ? AND item_key LIKE 'reread:%'", (self.name,))
             self._done.append(f"reread:{ts}")
-        conn.executemany("DELETE FROM http_cache WHERE url = ?", [(u,) for u in self._postponed])
+        if self._first_pass and not self._unfinished:
+            self._done.append(FIRST_PASS)
+        # Okunamayan yenilemeler başarana (ya da pencereden, beslemeden çıkana) kadar her tur denenir
+        conn.execute("DELETE FROM feed_items WHERE source = ? AND item_key LIKE 'retry:%'", (self.name,))
+        self._done += [f"retry:{k}" for k in self._failed_again]
+        conn.executemany("DELETE FROM feed_items WHERE source = ? AND item_key = ?",
+                         [(self.name, k) for k in self._superseded])
         conn.executemany("INSERT OR IGNORE INTO feed_items(source, item_key, seen_at) VALUES (?,?,?)",
                          [(self.name, k, ts) for k in self._done])
         own = getattr(self, "_own", set())

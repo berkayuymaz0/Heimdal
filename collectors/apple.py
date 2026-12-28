@@ -32,7 +32,7 @@ def release_date(s: str) -> str | None:
 
 def bulletin_links(index_html: str, limit: int = RECENT) -> list[tuple[str, str, str | None]]:
     """(url, bülten adı, yayın tarihi) — tablo sırasıyla (en yeni önce), CVE yayımlanmayan satırlar (linksiz) atlanır.
-    İlk `limit` bülten ve en fazla RECENT_MAX'a kadar son RECENT_DAYS günün bültenleri."""
+    İlk `limit` bülten ve en fazla RECENT_MAX'a kadar son RECENT_DAYS günün bültenleri; tarihi okunamayan satır da alınır."""
     since = str((datetime.now(timezone.utc) - timedelta(days=RECENT_DAYS)).date())
     out, seen = [], set()
     for row in ROW.findall(index_html):
@@ -42,7 +42,7 @@ def bulletin_links(index_html: str, limit: int = RECENT) -> list[tuple[str, str,
         seen.add(m.group(1))
         cells = [c for c in (strip_html(x) for x in re.findall(r"<td[^>]*>(.*?)</td>", row, re.S)) if c]
         released = release_date(cells[-1]) if cells else None
-        if len(out) >= limit and (len(out) >= RECENT_MAX or (released or "") < since):
+        if len(out) >= limit and (len(out) >= RECENT_MAX or (released and released < since)):
             break
         out.append((m.group(1), cells[0] if cells else "", released))
     return out

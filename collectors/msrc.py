@@ -51,8 +51,9 @@ class MsrcCollector(Collector):
     def _marker(doc: dict) -> str:
         return f"doc:{doc['ID']}|{doc.get('CurrentReleaseDate') or ''}"
 
-    def _pick(self, docs: list[dict], seen: set[str]) -> tuple[list[dict], list[dict]]:
-        """(son ayların belgeleri, güncellenmiş ama bu sürümü okunmamış diğerleri): en yeni güncelleme önce."""
+    def _pick(self, docs: list[dict], seen: set[str], fails: dict[str, int]) -> tuple[list[dict], list[dict]]:
+        """(son ayların belgeleri, güncellenmiş ama bu sürümü okunmamış diğerleri): en yeni güncelleme önce. Okunamayan
+        belgeler deneme sayısına göre sona kalır; yoksa hep aynı belgeler denenir, eskilere sıra gelmezdi."""
         docs = sorted(docs, key=lambda d: d.get("CurrentReleaseDate") or "", reverse=True)
         month = lambda d: (d.get("InitialReleaseDate") or "")[:7]
         months = sorted({month(d) for d in docs}, reverse=True)[: self.months]
@@ -60,18 +61,28 @@ class MsrcCollector(Collector):
         since = str((datetime.now(timezone.utc) - timedelta(days=self.window_days)).date())
         rest = [d for d in docs if d not in recent and self._marker(d) not in seen
                 and (d.get("CurrentReleaseDate") or since) >= since]
-        return recent, rest[: self.max_docs - len(recent)]
+        rest.sort(key=lambda d: fails.get(self._marker(d), 0))
+        free = self.max_docs - len(recent)
+        waiting = sum(self._marker(d) in fails for d in rest[free:])
+        if waiting:
+            self._warnings["belge önceki turlarda okunamadı, sırası gelince yeniden denenecek"] += waiting
+        return recent, rest[:free]
+
+    def _markers(self, prefix: str) -> set[str]:
+        n = len(prefix)
+        return {r[0] for r in self._conn.execute("SELECT substr(item_key, ?) FROM feed_items WHERE source = ?"
+                                                 " AND substr(item_key, 1, ?) = ?", (n + 1, self.name, n, prefix))}
 
     def collect(self):
         docs = http.get(UPDATES, headers=JSON).json()["value"]
         if not docs:
             raise RuntimeError("MSRC belge listesi boş, biçim değişmiş olabilir")
-        seen = {r[0] for r in self._conn.execute("SELECT item_key FROM feed_items WHERE source = ? AND item_key LIKE 'doc:%'",
-                                                 (self.name,))}
+        seen = {f"doc:{k}" for k in self._markers("doc:")}
         read_ids = {k[4:].split("|")[0] for k in seen}
-        self._done, self._withdrawn = [], []
+        fails = {f"doc:{k}": int(n) for k, n in (x.rsplit("|", 1) for x in self._markers("fail:"))}
+        self._done, self._failures, self._confirmed, self._withdrawn = [], {}, set(), set()
         changed = False
-        recent, rest = self._pick(docs, seen)
+        recent, rest = self._pick(docs, seen, fails)
         for doc in recent + rest:
             # Hiç okunmamış eski belge (işaret de ETag kaydı da yok): içindeki tarihsiz beyanlar yeni gelişme değildir
             backlog = doc not in recent and doc["ID"] not in read_ids and not self._conn.execute(
@@ -84,6 +95,8 @@ class MsrcCollector(Collector):
             except Exception as e:                       # tek belge diğerlerini kilitlemesin
                 if self.item_failed(doc["ID"], e):
                     self._done.append(self._marker(doc))
+                else:
+                    self._failures[self._marker(doc)] = fails.get(self._marker(doc), 0) + 1
                 continue
             changed = True
             self._done.append(self._marker(doc))
@@ -97,6 +110,7 @@ class MsrcCollector(Collector):
                 if any("Exploited:Yes" in t for t in texts):
                     url = f"https://msrc.microsoft.com/update-guide/vulnerability/{cve}"
                     noted = exploited_date(v)
+                    self._confirmed.add((cve, doc["ID"]))
                     yield {
                         "cve": cve, "kind": "active",
                         "url": url,
@@ -106,23 +120,43 @@ class MsrcCollector(Collector):
                         "silent": backlog and not noted,
                     }
                 elif any(EXPLOITED_NO.search(t) for t in texts):
-                    self._withdrawn.append((cve, doc["ID"]))
+                    self._withdrawn.add((cve, doc["ID"]))
         # Okunan belge yoksa bile yeni işaretler ve okunamayan belge uyarısı kaydedilmeli
-        if not changed and not self._item_errors and set(self._done) <= seen:
+        if not changed and not self._item_errors and not self._warnings and set(self._done) <= seen:
             raise NotModified(UPDATES)
 
     def after_sync(self, conn, records):
         for r in records:
             db.update_vuln(conn, r["cve"], {"title": r.get("title"), "vendor": "Microsoft"}, only_if_empty=True)
-        # Beyanı geri çekilen kanıt silinir; başka bir aylık belgeden gelen kanıta o belge karar verir
-        exploited, dropped = {r["cve"] for r in records}, set()
-        for cve, doc_id in self._withdrawn:
-            if cve not in exploited and conn.execute(
+        dropped = self._withdraw(conn)
+        for key in [*self._done, *self._failures]:
+            doc_id = key.removeprefix("doc:").split("|")[0]
+            conn.execute("DELETE FROM feed_items WHERE source = ? AND item_key LIKE ?", (self.name, f"fail:{doc_id}|%"))
+            if key in self._failures:
+                self._mark(conn, f"fail:{key.removeprefix('doc:')}|{self._failures[key]}")
+            else:
+                conn.execute("DELETE FROM feed_items WHERE source = ? AND item_key LIKE ?", (self.name, f"doc:{doc_id}|%"))
+                self._mark(conn, key)
+        return dropped
+
+    def _mark(self, conn, key: str) -> None:
+        conn.execute("INSERT OR REPLACE INTO feed_items(source, item_key, seen_at) VALUES (?,?,?)", (self.name, key, db.now()))
+
+    def _withdraw(self, conn) -> set[str]:
+        """Beyanı geri çekilen kanıtları siler, silinen CVE'leri döner. Aynı CVE birkaç aylık belgede olabilir: hangi
+        belgenin son sözünün "Yes" olduğu 'yes:<CVE>|<belge>' işaretiyle tutulur, biri kaldıkça kanıt da kalır."""
+        for cve, doc_id in self._confirmed:
+            self._mark(conn, f"yes:{cve}|{doc_id}")
+        dropped = set()
+        for cve, doc_id in self._withdrawn - self._confirmed:
+            conn.execute("DELETE FROM feed_items WHERE source = ? AND item_key = ?", (self.name, f"yes:{cve}|{doc_id}"))
+            still = conn.execute("SELECT substr(item_key, ?) FROM feed_items WHERE source = ? AND item_key LIKE ?",
+                                 (len(f"yes:{cve}|") + 1, self.name, f"yes:{cve}|%")).fetchone()
+            if still:      # kanıt artık onaylayan belgeyi ansın
+                conn.execute("UPDATE evidence SET detail = replace(detail, ?, ?) WHERE cve_id = ? AND source = ?",
+                             (f"MSRC {doc_id}:", f"MSRC {still[0]}:", cve, self.name))
+            elif conn.execute(      # işaretlerden önceki sürümün başka belgeden yazdığı kanıta o belge karar verir
                     "DELETE FROM evidence WHERE cve_id = ? AND source = ? AND (COALESCE(detail, '') NOT LIKE 'MSRC %:%'"
                     " OR detail LIKE ?)", (cve, self.name, f"MSRC {doc_id}:%")).rowcount:
                 dropped.add(cve)
-        for key in self._done:
-            conn.execute("DELETE FROM feed_items WHERE source = ? AND item_key LIKE ?",
-                         (self.name, f"{key.split('|')[0]}|%"))
-            conn.execute("INSERT INTO feed_items(source, item_key, seen_at) VALUES (?,?,?)", (self.name, key, db.now()))
         return dropped

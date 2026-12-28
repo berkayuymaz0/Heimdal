@@ -164,13 +164,13 @@ class Collector:
 
         True dönerse hata kalıcıdır (404/410): öğe işlenmiş sayılabilir, her turda yeniden denenmez.
         Geçici hatalarda öğe sonraki turda yeniden denenir; kaynak o tur 'warn' durumuna geçer.
-        again: daha önce okunmuş öğenin yenilenmesiydi; sıradaki yeniden okumayı bekler (ETag yine kaydedilir).
+        again: daha önce okunmuş öğenin yenilenmesiydi; ETag yine kaydedilir, yeniden denemeyi çağıran izler.
         """
         status = getattr(getattr(exc, "response", None), "status_code", None)
         permanent = status in (404, 410)
         log.warning("%s: %s okunamadı (%s)%s", self.name, what, exc, " — atlanıyor" if permanent else "")
         if again and not permanent:
-            self._warnings["bülten yeniden okunamadı"] += 1
+            self._warnings["bülten yeniden okunamadı, sonraki turda yeniden denenecek"] += 1
         elif not permanent:
             self._item_errors = getattr(self, "_item_errors", 0) + 1
         return permanent
