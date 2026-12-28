@@ -124,11 +124,13 @@ def contains(col: str, word: str) -> tuple[str, list[str]]:
     plain = rf"{col} LIKE ? ESCAPE '\'"
     if not pairs:
         return plain, [like(word)]
-    # Harf çevirme pahalıdır: yalnızca düz arama tutmayan ve o harflerin yerinde başka bir karakterle eşleşen metinde yapılır
+    # Harf çevirme pahalıdır: yalnızca düz aramanın tutmadığı, o harflerin yerinde başka karakterle eşleşen ve çevrilecek
+    # harflerden birini gerçekten içeren metinde yapılır
     folded, loose = col, like(word)
     for a, b in pairs:
         folded, loose = f"replace({folded}, '{a}', '{b}')", loose.replace(b, "_")
-    return rf"({plain} OR {plain} AND {folded} LIKE ? ESCAPE '\')", [like(word), loose, like(word)]
+    has_letter = " OR ".join(f"instr({col}, '{a}')" for a, _ in pairs)
+    return rf"({plain} OR {plain} AND ({has_letter}) AND {folded} LIKE ? ESCAPE '\')", [like(word), loose, like(word)]
 
 
 @dataclass

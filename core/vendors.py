@@ -49,13 +49,22 @@ def _drop_suffix(words: list[str]) -> list[str]:
     return words[:-1] if words[-1].replace(".", "") in _SUFFIXES else words
 
 
+def _words(name: str) -> list[str]:
+    return fold(name).translate(str.maketrans(",_-", "   ")).split()
+
+
+def only_suffixes(name: str) -> bool:
+    """Ad yalnızca şirket türünden mi oluşuyor ("Inc.", "Co., Ltd.")? Öyleyse hiçbir üreticiyi göstermez."""
+    return all(w.replace(".", "") in _SUFFIXES for w in _words(name))
+
+
 def vendor_key(name: str | None) -> str | None:
     """Üretici adının eşleştirme anahtarı ("Fortinet, Inc." -> "fortinet"); ad yoksa ya da yer tutucuysa None.
     Büyük/küçük harf, boşluk, virgül, "-" ve "_" farkı sayılmaz."""
     name = real_name(name)
     if not name or fold(name) in _NOT_NAMES:
         return None
-    words = fold(name).translate(str.maketrans(",_-", "   ")).split()
+    words = _words(name)
     if not words:
         return fold(name)                     # yalnızca noktalama: olduğu gibi
     if words[0] == "the" and len(words) > 1 and " ".join(words[1:]) not in _GENERIC:

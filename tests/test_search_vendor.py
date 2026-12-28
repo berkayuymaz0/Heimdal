@@ -273,3 +273,57 @@ def test_text_search_totals_facets_and_pages_agree(api):
     page = _list(c, q="fortinet", levels="3", sort="published", limit=1, offset=1)
     assert page["total"] == 2 and [i["cve_id"] for i in page["items"]] == ["CVE-2026-0003"]
     assert _list(c, q="yok böyle")["items"] == []
+
+
+def test_search_and_suggestions_do_not_fetch_every_match(api, monkeypatch):
+    """Eşleşen bütün satırlar Python'a alınırsa eşzamanlı aramalar GIL'de birbirini bekler: SQL toplar, yalnızca sayfa alınır."""
+    c, conn = api  # noqa: F811
+    for i in range(400):
+        conn.execute("INSERT INTO vulns(cve_id, first_seen, vendor, title, e_level) VALUES (?, 'x', ?, 'ortak kelime', ?)",
+                     (f"CVE-2025-{10000 + i}", f"Firma {i}", 1 + i % 3))
+    conn.commit()
+    fetched, connect = [], db.connect
+
+    def counting(*a):
+        k = connect(*a)
+        k.row_factory = lambda cur, row: fetched.append(1) or sqlite3.Row(cur, row)
+        return k
+    monkeypatch.setattr(db, "connect", counting)
+    d = _list(c, q="ortak kelime", limit=10)
+    assert d["total"] == 400 and sum(d["facets"]["levels"].values()) == 400 and len(d["items"]) == 10
+    assert len(fetched) <= 10 + 4, len(fetched)                 # sayfa + seviye başına bir satır
+    fetched.clear()
+    assert len(c.get("/api/facets/vendors", params={"q": "firma", "limit": 5}).json()) == 5
+    assert len(fetched) <= 5, len(fetched)
+
+
+def test_letters_are_folded_only_where_one_is_stored(conn):  # noqa: F811
+    """Harf çevirme (replace) her satırda çalışırsa kısa Türkçe aramalar işlemciyi doldurur."""
+    calls = []
+    conn.create_function("replace", 3, lambda s, a, b: calls.append(1) or s.replace(a, b), deterministic=True)
+    conn.execute("UPDATE vulns SET title = 'plain ascii title', description = 'nothing to fold in here'")
+    assert run(conn, q="işçğöü", levels=ALL) == [] and calls == []
+    conn.execute("UPDATE vulns SET title = 'İŞÇĞÖÜ' WHERE cve_id = 'CVE-2026-0004'")
+    assert run(conn, q="işçğöü", levels=ALL) == ["CVE-2026-0004"] and calls
+
+
+@pytest.mark.parametrize("vendor,stored,want", [
+    ("palo-alto", "Palo Alto Networks", ["Palo Alto Networks"]), ("paloalto", "Palo Alto Networks", ["Palo Alto Networks"]),
+    ("code proj", "code-projects", ["code-projects"]), ("tp link sys", "TP-Link Systems Inc.", ["TP-Link Systems Inc."]),
+    ("trend_mic", "Trend Micro, Inc.", ["Trend Micro, Inc."]),
+    ("Inc.", "Trend Micro, Inc.", []), ("co., ltd", "Yonyou Co., Ltd.", []), ("-", "code-projects", [])])
+def test_suggestions_ignore_separators_and_bare_suffixes(api, vendor, stored, want):
+    c, conn = api  # noqa: F811
+    conn.execute("UPDATE vulns SET vendor = ? WHERE cve_id = 'CVE-2026-0001'", (stored,))
+    conn.commit()
+    d = _list(c, vendor=vendor)
+    assert d["total"] == 0 and d["suggestions"] == want
+
+
+def test_separator_free_match_does_not_add_noise(api):
+    """Ayraçsız arama yalnızca hiçbir ad bulunamayınca denenir: "ac", "nvidia corporation" içinde aranmaz."""
+    c, conn = api  # noqa: F811
+    conn.execute("UPDATE vulns SET vendor = 'NVIDIA Corporation' WHERE cve_id = 'CVE-2026-0001'")
+    conn.execute("UPDATE vulns SET vendor = 'Acer' WHERE cve_id = 'CVE-2026-0002'")
+    conn.commit()
+    assert [v["vendor"] for v in c.get("/api/facets/vendors", params={"q": "ac"}).json()] == ["Acer"]

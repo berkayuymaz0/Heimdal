@@ -1,6 +1,5 @@
 """Zafiyet listesi ve detayı: /api/vulns, /api/vulns/{cve_id}, /api/facets/vendors, /api/events."""
 import json
-from collections import Counter
 
 from fastapi import APIRouter, HTTPException, Query, Request
 
@@ -8,11 +7,10 @@ from core import db, exposure, poctrust
 from core.exploitability import CONFLICT_SQL, LEVEL_LABEL
 from core.fixed_versions import fixed_versions
 from core.provenance import cve_groups
-from core.vendors import vendor_key
+from core.vendors import only_suffixes, vendor_key
 
 from .. import filters
 from . import error_text, iso_since
-from .stats import _merge_vendors
 
 router = APIRouter()
 
@@ -32,12 +30,23 @@ def _pairs(s: str | None) -> dict[str, int]:
 
 
 def _vendor_counts(conn, q: str, limit: int) -> list[dict]:
-    """Adında q geçen üreticiler, E1+ kayıt sayısına göre. Sayı, üretici filtresi gibi bütün yazımları kapsar."""
+    """Adında q geçen üreticiler, E1+ kayıt sayısına göre; ad en çok kaydı olan yazımdır. Sayı, üretici filtresi gibi bütün
+    yazımları kapsar. Hiçbiri yoksa boşluk, "-", "_" ve virgül atılarak yeniden aranır ("palo-alto" -> "Palo Alto Networks");
+    baştan öyle aransaydı iki kelimenin birleştiği yer de eşleşirdi. Gruplama SQL'dedir: binlerce ad Python'a alınmaz."""
+    def find(cond: str, args: list) -> list[dict]:
+        rows = conn.execute(
+            "SELECT trim(vendor) AS vendor, SUM(n) AS count, MAX(n) FROM"      # MAX: vendor, n'si en büyük satırdan gelir
+            f" (SELECT vendor_key, vendor, COUNT(*) n FROM vulns WHERE e_level >= 1 AND {db.LISTED} AND vendor_key IN"
+            f"  (SELECT vendor_key FROM vulns WHERE {cond}) GROUP BY vendor_key, vendor)"
+            " GROUP BY vendor_key ORDER BY count DESC, vendor_key LIMIT ?", (*args, limit)).fetchall()
+        return [{"vendor": r["vendor"], "count": r["count"]} for r in rows]
+
     cond, args = filters.contains("vendor", db.fold(q))
-    rows = conn.execute(
-        f"SELECT vendor, COUNT(*) FROM vulns WHERE e_level >= 1 AND {db.LISTED} AND vendor_key IN"
-        f" (SELECT vendor_key FROM vulns WHERE vendor_key = ? OR {cond}) GROUP BY vendor", (vendor_key(q), *args)).fetchall()
-    return _merge_vendors(rows)[:limit]
+    found = find(f"vendor_key = ? OR {cond}", [vendor_key(q), *args])
+    joined, name = db.fold(q), "vendor"
+    for sep in " -_,":
+        joined, name = joined.replace(sep, ""), f"replace({name}, '{sep}', '')"
+    return found or (find(*filters.contains(name, joined)) if joined else [])
 
 
 def _exact_note(conn, cve_id: str) -> str | None:
@@ -62,12 +71,13 @@ def vulns(request: Request, limit: int = Query(50, ge=1, le=500), offset: int = 
     conn.execute("BEGIN")      # sayılar ve satırlar aynı andan okunur
     facets = {str(k): 0 for k in range(4)}
     if f.q and not f.exact:
-        # Metin araması bütün tabloyu okur: eşleşenler bir kez bulunur, seviye sayıları ve sayfa onlardan çıkarılır
-        found = conn.execute(f"SELECT v.rowid, v.e_level FROM vulns v WHERE {' AND '.join(fw)}", fargs).fetchall()
-        for lv, n in Counter(str(r[1]) for r in found).items():
-            facets[lv] = n
-        w, args = "v.rowid IN (SELECT value FROM json_each(?))", [
-            json.dumps([r[0] for r in found if r[1] in f.effective_levels])]
+        # Metin araması bütün tabloyu okur: eşleşenler bir kez bulunur, seviye sayıları ve sayfa onlardan çıkarılır.
+        # Satırlar Python'a alınmaz (on binlerce olabilir): GIL yüzünden aynı anda gelen aramalar birbirini beklerdi
+        found = conn.execute("SELECT v.e_level, COUNT(*), json_group_array(v.rowid) FROM vulns v"
+                             f" WHERE {' AND '.join(fw)} GROUP BY v.e_level", fargs).fetchall()
+        facets.update({str(lv): n for lv, n, _ in found})
+        args = [ids for lv, _, ids in found if lv in f.effective_levels]
+        w = f"v.rowid IN ({' UNION ALL '.join(['SELECT value FROM json_each(?)'] * len(args))})"
     else:
         facets.update({str(r[0]): r[1] for r in conn.execute(
             f"SELECT v.e_level, COUNT(*) FROM vulns v WHERE {' AND '.join(fw)} GROUP BY v.e_level", fargs)})
@@ -95,7 +105,7 @@ def vulns(request: Request, limit: int = Query(50, ge=1, le=500), offset: int = 
     note = _exact_note(conn, f.exact) if f.exact and not total else None
     unknown = f.vendor and not total and not conn.execute("SELECT 1 FROM vulns WHERE vendor_key = ?",
                                                           (vendor_key(f.vendor),)).fetchone()
-    suggestions = [v["vendor"] for v in _vendor_counts(conn, f.vendor, 5)] if unknown else []
+    suggestions = [v["vendor"] for v in _vendor_counts(conn, f.vendor, 5)] if unknown and not only_suffixes(f.vendor) else []
     conn.close()
     items = []
     for r in rows:
