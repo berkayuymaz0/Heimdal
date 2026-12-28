@@ -82,7 +82,8 @@ Arayüzden girilen değer aynı adlı ortam değişkeninin önüne geçer.
   birikmiş kayıtlarının ilk okunuşu seviyeyi sessizce günceller. Her olay onu tetikleyen kaynağı saklar (`/api/events`).
 - Son 14 günde aynı veya daha yüksek bir seviyeye yükselmiş ya da o seviyeden düşmüş bir CVE'nin geri yükselmesi
   bildirilmez; yanlış seviyeyi kaldıran onarım düşüşleri buna sayılmaz. Seviye, yükselme bildirimi gönderilmeden
-  düşerse bildirim iptal edilir ve "son yükselme" tarihi hâlâ geçerli olan önceki yükselmeye döner.
+  düşerse bildirim iptal edilir ve "son yükselme" tarihi hâlâ geçerli olan önceki yükselmeye döner; iptal edilen
+  yükselme hiç duyulmadığı için sonraki gerçek yükselmeyi susturmaz.
 - CVE Program'da kaydı olmayan ID'ler (👻) varsayılan listede gizlidir ("Diğer → Kaydı olmayan CVE'leri göster"),
   haftada bir yeniden kontrol edilir. 90 günden eski sosyal medya bahsetmeleri silinir.
 - Arayüz sunucuya ulaşamazsa uyarı bandı gösterir ve bağlantı gelince kendiliğinden yenilenir.

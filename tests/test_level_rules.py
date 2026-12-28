@@ -122,6 +122,48 @@ def test_drop_leaves_other_cves_and_kinds_pending(dbx):
         (CVE, "trend"), (other, "level")]
 
 
+def events(c):
+    return [tuple(r) for r in c.execute("SELECT kind, old_level, new_level, notified FROM events ORDER BY id")]
+
+
+def _active(c, source):
+    db.add_evidence(c, CVE, source, "active", source, seen_is_date=True)
+    recompute(c, {CVE}, source=source)
+
+
+@pytest.mark.parametrize("emit", [True, False])
+def test_cancelled_rise_does_not_mute_next_real_rise(dbx, emit):
+    """SSVC'nin E3'ü gönderilmeden düştü, sonra CISA KEV'e eklendi: kullanıcı E3'ü ilk kez duyar."""
+    _active(dbx, "cisa_ssvc")
+    dbx.execute("DELETE FROM evidence")
+    recompute(dbx, {CVE}, emit_events=emit, source="cvelist")
+    _active(dbx, "cisa_kev")
+    drop = [("drop", 3, 0, 2)] if emit else []
+    assert events(dbx) == [("level", 0, 3, 2), *drop, ("level", 0, 3, 0)]
+
+
+def test_sent_rise_then_drop_is_restore(dbx):
+    _active(dbx, "cisa_ssvc")
+    dbx.execute("UPDATE events SET notified = 1")                 # tur sonunda gönderildi
+    dbx.execute("DELETE FROM evidence")
+    recompute(dbx, {CVE}, source="cvelist")
+    _active(dbx, "cisa_kev")
+    assert events(dbx) == [("level", 0, 3, 1), ("drop", 3, 0, 1), ("restore", 0, 3, 1)]
+
+
+def test_cancelled_rise_is_not_last_change(dbx):
+    """İptal edilmiş E1 yükselmesi, sonraki 3→1 düşüşünde "son yükselme" olarak geri gelmez."""
+    db.add_evidence(dbx, CVE, "poc_github", "poc", "p", seen_is_date=True)
+    recompute(dbx, {CVE})
+    dbx.execute("DELETE FROM evidence")
+    recompute(dbx, {CVE})
+    _active(dbx, "cisa_kev")
+    db.add_evidence(dbx, CVE, "poc_github", "poc", "p2", seen_is_date=True)
+    dbx.execute("DELETE FROM evidence WHERE kind='active'")
+    recompute(dbx, {CVE})
+    assert lvl(dbx) == 1 and last_change(dbx) is None
+
+
 # ---------------- Çelişki ----------------
 
 def test_correction_needs_high_confidence_active(dbx):

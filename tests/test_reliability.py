@@ -119,6 +119,7 @@ def test_lower_level_rise_after_higher_still_suppressed(conn, monkeypatch):
     db.ensure_vuln(conn, cve)
     db.add_evidence(conn, cve, "cisa_kev", "active", "u1")
     recompute(conn, {cve})
+    conn.execute("UPDATE events SET notified = 1")                              # tur sonunda gönderildi
     conn.execute("DELETE FROM evidence WHERE cve_id=?", (cve,))
     recompute(conn, {cve})
     db.add_evidence(conn, cve, "poc_github", "poc", "u2")
