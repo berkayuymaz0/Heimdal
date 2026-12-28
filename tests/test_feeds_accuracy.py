@@ -76,9 +76,11 @@ def test_certfr_header_rule(rows, kind):
 EMPTY_ROWS = ["Exploitation | | |", "Exploitation | - | - |", "Exploitation | – | — |", "Exploitation | N/A | n/a |"]
 NEGATED_ROWS = [f"Exploitation | {c} | CERT-FR | Validé" for c in (
     "Aucune", "Aucune connue", "Aucune connue à ce jour", "**Aucune**", "Non", "Non.", "Non connue", "Pas de cas connu",
-    "Pas d'exploitation connue", "Pas d’exploitation connue", "Inconnue")]
+    "Pas d'exploitation connue", "Pas d’exploitation connue", "Aucune exploitation connue", "Non exploitée",
+    "Non rapportée", "Jamais observée", "Pas connue", "Absence d'exploitation connue")]
 STATED_ROWS = [f"Exploitation | {c} | CERT-FR | Validé" for c in (
-    "Date inconnue", "Depuis plusieurs semaines", "Non datée", "Aucune date", "Pas de date précise", "-", "", "12 mai 2026")]
+    "Date inconnue", "Depuis plusieurs semaines", "Non datée", "Aucune date", "Pas de date précise", "Inconnue",
+    "Aucune information sur la date", "Aucun détail public", "Pas de détails", "-", "", "12 mai 2026")]
 
 
 @pytest.mark.parametrize("row,active", [(r, False) for r in EMPTY_ROWS + NEGATED_ROWS] + [(r, True) for r in STATED_ROWS])
@@ -210,6 +212,81 @@ def test_claim_about_foreign_cve_is_not_ours(monkeypatch, conn, text, active):
     assert set(_kinds(per)) == active
     _, per, _, _ = feeds.FortinetCollector().process({"description": "", "ns/csaf|link": "https://x/csaf"})
     assert set(_kinds(per)) == active
+
+
+# {b}, {c}: yabancı CVE'ler. Beyan yabancı CVE'ye açıkça bağlı değilse bültenin kendi açığına aittir
+OURS_ACTIVE = [
+    "This vulnerability is a patch bypass of {b} and is being exploited in the wild.",
+    "This vulnerability exists because of an incomplete fix for {b} and has been exploited in the wild.",
+    "This vulnerability (a bypass of {b}) is being actively exploited in the wild.",
+    "Exploited in the wild together with {b}.",
+    "This has been exploited in the wild in conjunction with {b}.",
+    "{b}'s fix was incomplete; the issue is being actively exploited.",
+    "The Cisco PSIRT is aware of active exploitation of the vulnerability that is described in this advisory in conjunction"
+    " with {b}.",
+    "It is being actively exploited in the wild, chained with {b}.",
+    "Exploited: Yes (see also {b})",
+    "Active exploitation has been observed, see also {b}.",
+    "Observed active exploitation chaining {b} with this issue.",
+    "This vulnerability and {b} have been exploited in the wild.",
+    "This vulnerability, along with {b}, has been exploited in the wild.",
+    "A bypass of {b} is being exploited in the wild.",
+    "This is similar to {b}, which was exploited in 2024, and is now being exploited in the wild.",
+    "Unlike {b}, which has not been exploited, this vulnerability is being exploited in the wild.",
+    "{b} is being exploited in the wild together with this vulnerability.",
+    "Cisco is aware of active exploitation of {b} and this vulnerability.",
+    "This issue was found after {b} was patched and is being exploited in the wild.",
+    "The vulnerability (a variant of an earlier flaw, {b}) has been exploited in the wild.",
+    "{b} was fixed in the May update, but the issue is being actively exploited in the wild.",
+    "This vulnerability is a regression of {b} that is being exploited in the wild.",
+    "This vulnerability is being actively exploited in the wild; {b} is not known to be exploited.",
+]
+OURS_NONE = [
+    "This is similar to {b}, which was exploited in the wild.",
+    "Cisco is aware of continued exploitation of {b}.",
+    "This issue is not related to {b}, which is being actively exploited.",
+    "It was discovered while investigating {b}, which was exploited in the wild.",
+    "{b} and {c} have been exploited in the wild.",
+    "{b} has not been exploited.",
+    "Cisco is not aware of any malicious use of {b}.",
+    "{b}, a flaw in another product, has been exploited in the wild.",
+    "{b} was disclosed in May and has been exploited in the wild.",
+    "{b} was exploited in May, and it is still being exploited in the wild.",
+    "Threat actors are actively exploiting {b}.",
+    "Cisco is aware of attacks exploiting {b} in the wild.",
+    "Cisco is aware of active exploitation of the vulnerabilities that are described in {b} and {c} only.",
+    "Proof-of-concept exploit code for {b} is publicly available.",
+    "La vulnérabilité {b} est activement exploitée.",
+    "An earlier vulnerability, {b}, has been exploited in the wild.",
+    "The previous flaw ({b}) was exploited in the wild.",
+    "Note that {b} is on the KEV list and is being actively exploited in the wild.",
+    "{b} has a public proof of concept.",
+]
+OURS_DENIED = [
+    "Cisco is not aware of any malicious use of the vulnerability; {b} is a separate issue.",
+    "This vulnerability has not been exploited, unlike {b}, which was exploited in the wild.",
+    "{b} has been exploited, but exploitation of this vulnerability has not been observed.",
+]
+
+
+@pytest.mark.parametrize("text,kind,denied", [(t, "active", False) for t in OURS_ACTIVE] + [(t, None, False) for t in OURS_NONE]
+                         + [(t, None, True) for t in OURS_DENIED])
+@pytest.mark.parametrize("path", ["cisco", "fortinet", "cna"])
+def test_foreign_cve_sentence_through_real_paths(monkeypatch, conn, path, text, kind, denied):
+    own, text = "CVE-2026-0001", text.format(b="CVE-2025-0005", c="CVE-2025-0006")
+    if path == "cna":
+        _cna(conn, text)
+    elif path == "cisco":
+        _run(monkeypatch, conn, _cisco(monkeypatch, [own], text), {"guid": "https://x/cisco-sa-1", "title": "T"})
+    else:
+        _json(monkeypatch, {"vulnerabilities": [{"cve": own, "notes": [{"text": text}]}]})
+        c = feeds.FortinetCollector()
+        monkeypatch.setattr(c, "fetch", lambda url, **kw: mock.Mock(content=(
+            '<rss xmlns:csaf="http://csaf"><channel><item><guid>g</guid><title>T</title><link>https://x/g</link>'
+            '<csaf:link>https://x/csaf</csaf:link></item></channel></rss>').encode()))
+        c.run(conn)
+    assert [tuple(r) for r in conn.execute("SELECT cve_id, kind FROM evidence")] == ([(own, kind)] if kind else [])
+    assert [tuple(r) for r in conn.execute("SELECT cve_id, kind FROM context")] == ([(own, "denial")] if denied else [])
 
 
 def test_paloalto_foreign_cve_beyond_scanned_part(monkeypatch):

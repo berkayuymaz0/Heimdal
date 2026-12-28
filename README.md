@@ -21,8 +21,9 @@ yalnızca sıralama/bağlam içindir.
 geçen CVE'lere yazılır ("yalnızca CVE-A sömürülüyor" cümlesi aynı bültendeki CVE-B'yi E3 yapmaz). CVE adı vermeyen cümle
 ("bu açıklar sömürülüyor") Fortinet, Cisco, Palo Alto bültenlerinde, CERT-FR uyarılarında (*alerte*) ve CISA ICS bildirimlerinde
 öğenin tüm CVE'leri için, diğer bülten ve haber beslemelerinde (CERT-FR *avis* dahil) öğe en fazla 3 CVE içeriyorsa geçerlidir. Aynı öğe bir CVE için
-hem sömürü kanıtı hem yalanlama üretmez. Yalnızca başka bir CVE'yi anan cümle ("CVE-B'ye benzer, o
-sömürülmüştü") bültenin veya CVE kaydının kendi CVE'lerine yazılmaz. CERT-FR zaman çizelgesi tablosunda sütun başlığı, içi boş satır ve "Aucune connue" gibi olumsuz satır kanıt sayılmaz.
+hem sömürü kanıtı hem yalanlama üretmez. Başka bir CVE'ye ait beyan ("CVE-B'ye benzer, o
+sömürülmüştü", "CVE-B'nin sömürüldüğü biliniyor") bültenin veya CVE kaydının kendi CVE'lerine yazılmaz; başka CVE'yi yalnızca anan
+beyan ("bu açık CVE-B yamasını aşıyor ve sömürülüyor", "CVE-B ile birlikte sömürülüyor") yazılır. CERT-FR zaman çizelgesi tablosunda sütun başlığı, içi boş satır ve "Aucune connue" gibi olumsuz satır kanıt sayılmaz.
 Ivanti yazılarında CVE numaraları advisory bağlantılarının adreslerinden de okunur; görünür metin 1-3 CVE anıyorsa genel cümle yalnızca onlara yazılır.
 
 ## Çalıştırma

@@ -29,27 +29,105 @@ def norm_cve(s: str) -> str:
     return s.strip().upper()
 
 
-_THIS_FLAW = (r"(?:this|these|cette|ces) (?:[\w-]+ ){0,2}?"
-              r"(?:vulnerabilit(?:y|ies)|flaws?|issues?|bugs?|vulnérabilités?|failles?)\b")
-# Yabancı bir CVE anan cümlenin sömürü ifadesi yine de bu bültenin açığına ait: "exploitation of this vulnerability in
-# conjunction with CVE-B", "this vulnerability, a bypass of CVE-B, is being exploited". "This vulnerability is similar to
-# CVE-B, which was exploited" değildir.
-_ABOUT_THIS_FLAW = re.compile(
-    rf"\b(?:exploit\w*|malicious use|attacks?|proofs?[- ]of[- ]concept|pocs?)"
-    rf"(?: (?:of|for|against|targeting|exploiting|de|both|CVE-[\d-]+,?|and|or)){{0,5}} {_THIS_FLAW}"
-    rf"|{_THIS_FLAW}(?:,[^,]{{1,100}},)?(?: (?!CVE-)[\w-]+){{0,6}} (?:exploit|activement exploit)", re.I)
+# --- Yalnızca yabancı (metnin konusu olmayan) CVE anan cümle ---
+# Cümledeki beyan, yabancı CVE'nin öznesi ya da nesnesi olduğu ifadeyse o CVE'ye aittir ve çıkarılır. Geri kalan her
+# beyan ("this vulnerability is a bypass of CVE-B and is being exploited", "exploited together with CVE-B") bizimdir.
+_ID = r"CVE-\d{4}-\d{4,}(?!\d)"
+_IDS = rf"(?:(?:both|les) )?{_ID}(?:(?:,? (?:and|or|et|ou|&) |, )(?:\w+ )?{_ID})*(?: ?\((?![^)]*exploited)[^)]*\))?"
+_OURS = (r"(?:(?:this|these|the|our|both|cette|ces|la) (?:[\w-]+ ){0,3}?"
+         r"(?:vulnerabilit(?:y|ies)|flaws?|issues?|bugs?|vulnérabilités?|failles?)|this one)\b")
+_BE = r"(?:is|are|was|were|has|have|had|may|might|est|sont|a|ont)(?:n['’]t)?"
+_NEW_SUBJECT = r"(?:this|these|the|it|they|that|which|who|our|its|attackers?|hackers?|exploitation|cette|ces|la|elles?)"
+_EXPLOITED = (r"(?:exploited|under (?:\w+ ){0,2}(?:attack|exploitation)|used in (?:\w+ ){0,3}attacks|exploitée?s?"
+              r"|seen (?:\w+ ){0,3}exploitation|l['’]objet d['’](?:une )?exploitation)\b")
+_GAP = rf"(?:(?!(?:and|but|et|mais|{_NEW_SUBJECT})\b)[\w'’-]+,? ){{0,8}}?"        # aynı yüklem
+_LONG_GAP = rf"(?:(?:(?:in|on|by|of|to|from) the |(?!{_NEW_SUBJECT}\b))[\w'’-]+,? ){{0,14}}?"                     # özne aynı, araya "and" girebilir
+_TAIL = r"(?: in the wild| in (?:\w+ ){0,3}attacks)?"
+# Sömürü sözcükleri + "of/for/…" + yabancı CVE: "active exploitation of CVE-B", "attackers are exploiting CVE-B"
+_CLAIM_WORDS = (r"(?:(?:exploit(?:s|ation|ations|ing|able)?|exploited(?= (?:the |CVE-))|attempt(?:s|ed)?|attacks?|malicious"
+                r"|use|abuse|activity|code|pocs?|proofs?[- ]of[- ]concepts?|preuves? de concept|active(?:ly)?"
+                r"|continued|ongoing|public(?:ly)?|available|threat|actors?|attackers?|hackers?|campaigns?|is|are|have|has|been|were|being|in|the|wild"
+                r"|observed|seen|targeting|leveraging|using|against) ){1,14}?")
+_WORDS = (r"(?:(?!(?:this|these|with|and|or|via|together|in|alongside|chained|after|through|following|by|to|cette|ces|before|of|for"
+          r"|on|from|against|like|unlike|similar|than|as|since|see|patched|fixed)\b)[\w'’-]+ ){0,5}?")
+_FILLER = (rf"(?:(?:of|for|against|on|targeting|leveraging|using|exploiting|de|des|du|pour) {_WORDS}"
+           rf"|(?<=exploiting )(?:the )?{_WORDS}|(?<=exploited )(?:the )?{_WORDS}|(?<=targeting )(?:the )?{_WORDS})"
+           r"(?:(?:that (?:is|are|was|were) )?(?:described|tracked|identified|known|listed|disclosed|designated|assigned)"
+           r" (?:in|as|by|under) )?")
+_AS_OBJECT = re.compile(rf"\b{_CLAIM_WORDS}{_FILLER}{_IDS}(?!['’]s| (?:\w+ )?(?:patch|fix|bypass|variant))", re.I)
+_AS_RELATIVE = re.compile(rf"{_IDS},? (?:which|that|qui) {_BE} {_GAP}{_EXPLOITED}{_TAIL}"
+                          rf"|{_IDS} ?\([^)]*exploited[^)]*\)", re.I)
+_AS_SUBJECT = re.compile(rf"{_IDS} {_BE} {_GAP}{_EXPLOITED}{_TAIL}", re.I)
+# CVE cümlenin başındaki özneyse yüklem araya giren sıfat cümlesinden ya da "and"den sonra da gelebilir
+_AS_HEAD = re.compile(rf"{_IDS}(?:,[^,;]{{1,100}},)? {_BE} {_LONG_GAP}{_EXPLOITED}{_TAIL}", re.I)
+# "An earlier vulnerability, CVE-B, has been exploited"; "the previous flaw (CVE-B) was exploited"
+_AS_APPOSITIVE = re.compile(
+    rf"(?<!of )(?<!for )(?<!to )(?<!from )(?<!with )\b(?:an?|the|another) (?:[\w-]+ )?"
+    r"(?:earlier|previous|prior|older|related|similar|separate|different|other|unrelated) "
+    rf"(?:[\w-]+ )?(?:vulnerability|flaw|issue|bug)(?:, {_IDS},| \({_IDS}\)) {_BE} {_GAP}{_EXPLOITED}{_TAIL}", re.I)
+_AS_POC = re.compile(rf"{_IDS} (?:has|have) (?:an? )?(?:[\w-]+ ){{0,3}}?(?:proofs?[- ]of[- ]concepts?|pocs?|exploits?)\b", re.I)
+_STILL = re.compile(rf"[^;.]{{0,40}}?,? (?:and|but|although|though) (?:it |they )?{_BE} {_GAP}{_EXPLOITED}{_TAIL}", re.I)
+_HEAD_START = re.compile(r"\W*(?:(?!(?:this|these|our|cette|ces)\b)[\w'’-]+,? ){0,4}", re.I)
+# CVE'den önce gelen bağlaç/edat onu başka bir öznenin parçası yapar ("a bypass of CVE-B is", "this flaw and CVE-B are")
+_NAMING = re.compile(r"\b(?:described|tracked|identified|known|listed|disclosed|designated|assigned) (?:in|as|by|under) $", re.I)
+_LINKED = re.compile(r"\b(?:of|for|to|with|from|like|unlike|alongside|plus|as|after|before|since|than|by|via|using|into|in|because"
+                     r"|once|de|du|avec) $", re.I)
+_JOINED = re.compile(r"(?:\b(?:and|or|et|ou)|,|&) $", re.I)
+_HAS_VERB = re.compile(rf"\b(?:{_BE}|released|published|confirmed|reported|said)\b", re.I)
+# "a bypass of CVE-B that is being exploited": virgülsüz "that", CVE'yi değil baştaki adı niteler
+_BYPASS_OF = re.compile(r"\b(?:an?|the) (?:[\w-]+ ){1,4}(?:of|for|to) $", re.I)
+# Yabancı CVE'nin beyanı bizim açığı da kapsıyor: "CVE-B is being exploited together with this vulnerability"
+_AND_OURS = re.compile(rf"(?:,? (?:(?:together|along|in conjunction|in combination|chained|combined) )?"
+                       rf"(?:with|and|or|as well as|and so (?:is|are|was|were))"
+                       rf"| (?:also )?(?:works?|applies|succeeds) (?:against|on|for|to)) {_OURS}(?! {_BE}\b)", re.I)
+_CLAIM_TERM = re.compile(r"exploit|malicious|attack|proofs?[- ]of|\bpocs?\b|preuves? de|compromi", re.I)
+
+
+def _is_subject(before: str) -> bool:
+    """Önünde `before` metni olan CVE, kendisinden sonraki yüklemin öznesi mi?"""
+    clause = re.split(r"[;:]", before)[-1]
+    if _NAMING.search(clause):
+        return True
+    if _JOINED.search(clause):
+        return bool(_HAS_VERB.search(clause)) or not re.search(rf"\b(?:{_OURS}|it|this|both)\b", clause, re.I)
+    return not _LINKED.search(clause)
+
+
+def _without_foreign_claims(sent: str) -> str:
+    """Yalnızca yabancı CVE anan cümleden o CVE'lere ait beyanları çıkarır; geriye beyan kalmıyorsa "…"."""
+    spans = []
+    for m in [m for rx in (_AS_OBJECT, _AS_RELATIVE, _AS_APPOSITIVE) for m in rx.finditer(sent)]:
+        if _CLAIM_TERM.search(re.sub(_ID, "", m.group(0))) and not (
+                re.match(rf"{_ID} that ", m.group(0), re.I) and _BYPASS_OF.search(sent[:m.start()])):
+            spans.append(m.span())
+    for rx, head_only in ((_AS_SUBJECT, False), (_AS_POC, False), (_AS_HEAD, True)):
+        for m in rx.finditer(sent):
+            before = sent[:m.start()]
+            if _is_subject(before) and (not head_only or _HEAD_START.fullmatch(before)):
+                still = _STILL.match(sent, m.end())
+                spans.append((m.start(), still.end() if still else m.end()))
+    spans = [(a, b) for a, b in spans if not _AND_OURS.match(sent, b)]
+    if not spans:
+        return sent
+    out, pos = "", 0
+    for a, b in sorted(spans):
+        if a >= pos:
+            out += sent[pos:a] + "…"
+        pos = max(pos, b)
+    out += sent[pos:]
+    return out if _CLAIM_TERM.search(out) else "…"
 
 
 def classify_own(text: str, own: set[str], page_level: int = 3, fn=classify) -> dict[str, tuple[str | None, str | None]]:
-    """classify_per_cve, metnin kendi CVE'leri dışındaki açıkları da anabildiği kaynaklar için: yalnızca yabancı CVE anan
-    cümle ("CVE-B, which was exploited in the wild") kendi CVE'lerimize yazılmaz. Hiç CVE anmayan cümle
-    `page_level` sınırıyla yine hepsi için geçerlidir."""
+    """classify_per_cve, metnin kendi CVE'leri dışındaki açıkları da anabildiği kaynaklar için: yabancı CVE'ye ait beyan
+    ("CVE-B, which was exploited in the wild") kendi CVE'lerimize yazılmaz. CVE anmayan ya da beyanı yabancı CVE'ye
+    bağlamayan cümle `page_level` sınırıyla hepsi için geçerlidir."""
     ids = {c.upper() for c in own}
     sents = []
     for sent in _SENT.split(text or ""):
         named = {norm_cve(c) for c in CVE_RE.findall(sent)}
-        # Yerine boş olmayan bir cümle konur: "this vulnerability" bir önceki cümledeki CVE'ye kaymasın
-        sents.append("…" if named and not named & ids and not _ABOUT_THIS_FLAW.search(sent) else sent)
+        # Çıkarılan cümlenin yerinde "…" kalır: "this vulnerability" daha önceki bir cümledeki CVE'ye kaymasın
+        sents.append(_without_foreign_claims(sent) if named and not named & ids else sent)
     return classify_per_cve("\n".join(sents), own, max_page_level=page_level, fn=fn)
 
 

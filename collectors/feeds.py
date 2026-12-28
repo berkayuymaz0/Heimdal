@@ -523,10 +523,13 @@ _HEADER_WORDS = {"date", "dates", "référence", "références", "reference", "r
                  "identifiant", "identifiants", "vulnérabilité", "vulnérabilités"}
 
 _NO_CONTENT = re.compile(r"[\s*_–—-]*|n/?a", re.I)
-# Sömürünün olmadığını söyleyen ikinci hücre. Yalnızca tarihin bilinmediğini söyleyen değil ("Date inconnue", "Non datée")
+# Sömürünün olmadığını söyleyen ikinci hücre. Yalnızca tarihin ya da ayrıntının bilinmediğini söyleyen değil
+# ("Date inconnue", "Inconnue", "Non datée", "Aucune information sur la date", "Pas de détails")
+_SEEN = r"(?:connu|confirmé|observé|constaté|signalé|avéré|rapporté|exploité|détecté|recensé|identifié)e?s?\b"
+_DETAIL = r"(?:autres? )?(?:dates?|détails?|informations?|infos?|précisions?|données?|éléments?|références?|sources?)\b"
 _NOT_EXPLOITED = re.compile(
-    r"[\s*_]*(?:aucune?\b(?! date)|pas (?:de |d['’])(?!date)|inconnue?s?\b"
-    r"|non(?: (?:connu|confirmé|observé|constaté|signalé|avéré)e?s?\b|[\s*_.]*$))", re.I)
+    rf"[\s*_]*(?:aucune?\b(?! {_DETAIL})|(?:pas|absence) (?:de |d['’])(?!{_DETAIL})"
+    rf"|(?:non|pas|jamais) (?:encore |été ){{0,2}}{_SEEN}|non[\s*_.]*$)", re.I)
 
 
 def certfr_row_kind(row: str, below: str = "") -> str | None:
