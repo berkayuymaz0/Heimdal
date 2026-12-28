@@ -74,3 +74,19 @@ const bad = "<img src=x onerror=alert(1)>";
 assert.ok(!fixedVersionsRow({ items: [{ vendor: bad, product: bad, versions: [{ branch: bad, fixed: bad }], more: 0 }], more_products: 0 }).includes("<img"));
 for (const none of [undefined, null, [], [{ versions: ["1.0"] }], { items: [], more_products: 0 }]) assert.strictEqual(fixedVersionsRow(none), "");
 console.log("JS düzeltildiği sürüm testleri geçti");
+// Linux yama durumu: yeni durumlar, tanınmayan ve eksik değerler arayüzü bozmaz; dışarıdan gelen metin kaçışlı
+const cutTo = (a, b) => src.slice(src.indexOf(a), src.indexOf(b));
+const patchStatusRow = new Function("const day = String, safeUrl = String;" + src.match(/^const esc = .*$/m)[0]
+  + cutTo("// Linux yama durumu: [etiket", "function pocSection(") + "; return patchStatusRow;")();
+const ps = (source, value) => ({ kind: "patch_status", source, value, url: "https://x", seen_at: "2026-12-28" });
+const row = patchStatusRow([ps("redhat", "fixed_except_eol · 3 RHSA"), ps("ubuntu", "wont_fix"), ps("debian", "investigating")]);
+assert.ok(row.includes("düzeltildi · destek dışı sürümler hariç · 3 RHSA") && row.includes(">düzeltilmeyecek<") && row.includes(">inceleniyor<"));
+assert.ok(!row.includes("okunamadı"));
+assert.ok(patchStatusRow([ps("ubuntu", "fixed")]).includes("Red Hat <span") && patchStatusRow([ps("ubuntu", "fixed")]).includes(">okunamadı<"));
+for (const odd of ["yeni_durum", "constructor", "toString", "__proto__", "", null, bad]) {
+  const html = patchStatusRow([ps("redhat", odd), ps("baska", "fixed")]);
+  assert.ok(html.includes("Linux yama durumu") && !html.includes("<img") && !html.includes("undefined"), String(odd));
+}
+assert.strictEqual(patchStatusRow([]), "");
+assert.strictEqual(patchStatusRow([ps("redhat", "no_record"), ps("ubuntu", "no_record")]), "");
+console.log("JS Linux yama durumu testleri geçti");

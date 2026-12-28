@@ -163,7 +163,7 @@ CREATE TABLE IF NOT EXISTS settings (
 --   correction  resmî kaynağın "sömürü raporları yanlıştı" düzeltmesi
 --   workaround  CSAF'taki geçici çözüm / azaltım metni
 --   zdi         Zero Day Initiative advisory'si (value: 'unpatched' | 'patched')
---   patch_status Linux dağıtımı yama durumu (source: redhat | ubuntu | debian; value: fixed | pending | not_affected)
+--   patch_status Linux dağıtımı yama durumu (source: redhat | ubuntu | debian; value: collectors/patchstatus.py)
 CREATE TABLE IF NOT EXISTS context (
     cve_id TEXT NOT NULL,
     source TEXT NOT NULL,
@@ -488,6 +488,15 @@ def _clear_vendor_placeholders(conn) -> None:
         log.info("%d kayıtta üretici/ürün yer tutucusu boşaltıldı", len(changed))
 
 
+def _recheck_patchstatus(conn) -> None:
+    """Tek seferlik: Linux yama durumu kuralları değişti (düzeltilmeyecek ürünler, çekirdeğin ana paketi). "Okundu"
+    işaretleri silinir, CVE'ler olağan tur bütçesiyle yeniden sorulur; o zamana dek eski durum görünür. Seviye ve olay değişmez."""
+    if conn.execute("SELECT 1 FROM feed_items WHERE source='heimdal' AND item_key='patchstatus-rules:1'").fetchone():
+        return
+    conn.execute("DELETE FROM feed_items WHERE source = 'patchstatus'")
+    conn.execute("INSERT INTO feed_items(source, item_key, seen_at) VALUES ('heimdal', 'patchstatus-rules:1', ?)", (now(),))
+
+
 def _demote_exploitdb(conn) -> None:
     """Tek seferlik (2026-12-20 güvenlik incelemesi): Exploit-DB'nin "doğrulanmış" işareti yalnızca OffSec'in exploit'i
     bir kez test ettiğini gösterir; bu kayıtlar artık E2 değil E1 (PoC). Toplayıcı ETag ile "değişmedi" dönebileceği ve
@@ -663,6 +672,7 @@ def _apply_migrations(conn: sqlite3.Connection) -> None:
     _reread_trickest(conn)
     _demote_msf_dos(conn)
     _clear_vendor_placeholders(conn)
+    _recheck_patchstatus(conn)
     # Kaldırılan toplayıcıların son durumu Telegram'daki kaynak sayımında asılı kalmasın (kanıtları durur)
     conn.execute("DELETE FROM source_state WHERE source IN ('therecord', 'helpnetsecurity')")
     # Depo kararını (poc_repos) o depoya dayanan kanıtlarla eşler; onarımdan sonra kurulur, satırlar tek tek taşınmasın

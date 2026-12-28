@@ -202,16 +202,16 @@ def test_patchstatus_few_failures_stay_ok(conn, monkeypatch):
     from collectors import patchstatus
     cves = _e3(conn, 50)
     ok = {"redhat": ("fixed", [], None), "ubuntu": ("fixed", [], None), "debian": ("fixed", [], None)}
-    monkeypatch.setattr(patchstatus, "check", lambda c: {"ubuntu": ok["ubuntu"]} if c == cves[0] else ok)
+    monkeypatch.setattr(patchstatus, "check", lambda c, outage: {"ubuntu": ok["ubuntu"]} if c == cves[0] else ok)
     patchstatus.PatchStatusCollector().run(conn)
-    assert _state(conn) == ("ok", "49 CVE kontrol edildi · 1 CVE okunamadı (Red Hat 1, Debian 1), sonraki turda yeniden denenecek")
+    assert _state(conn) == ("ok", "49 CVE kontrol edildi · 1 CVE okunamadı (Red Hat 1, Debian 1), sonraki turlarda yeniden denenecek")
     assert patchstatus.PatchStatusCollector().due(conn) == [cves[0]]          # eksik olan sonraki turda
 
 
 def test_patchstatus_one_distro_down_keeps_others(conn, monkeypatch):
     from collectors import patchstatus
     _e3(conn, 10)
-    monkeypatch.setattr(patchstatus, "check", lambda c: {"ubuntu": ("fixed", [], None), "debian": ("pending", [], None)})
+    monkeypatch.setattr(patchstatus, "check", lambda c, outage: {"ubuntu": ("fixed", [], None), "debian": ("pending", [], None)})
     patchstatus.PatchStatusCollector().run(conn)
     status, msg = _state(conn)
     assert status == "warn" and "Red Hat 10" in msg
@@ -221,27 +221,5 @@ def test_patchstatus_one_distro_down_keeps_others(conn, monkeypatch):
 def test_patchstatus_network_down_is_error(conn, monkeypatch):
     from collectors import patchstatus
     _e3(conn, 3)
-    monkeypatch.setattr(patchstatus, "check", lambda c: {})
+    monkeypatch.setattr(patchstatus, "check", lambda c, outage: {})
     assert patchstatus.PatchStatusCollector().run(conn)["status"] == "error"
-
-
-def test_patchstatus_retries_transient(monkeypatch):
-    import requests
-    from collectors import patchstatus
-    monkeypatch.setattr(patchstatus, "RETRY_DELAY", 0)
-    calls = []
-
-    def get(url, **kw):
-        calls.append(url)
-        if len(calls) == 1:
-            raise requests.ConnectionError("reset")
-        return mock.Mock(json=lambda: {"ok": 1})
-    monkeypatch.setattr(patchstatus.http, "get", get)
-    assert patchstatus._get_json("https://x") == {"ok": 1} and len(calls) == 2
-    e403 = requests.HTTPError("forbidden")
-    e403.response = mock.Mock(status_code=403)
-    calls.clear()
-    monkeypatch.setattr(patchstatus.http, "get", lambda url, **kw: calls.append(url) or (_ for _ in ()).throw(e403))
-    with pytest.raises(requests.HTTPError):
-        patchstatus._get_json("https://x")
-    assert len(calls) == 1                                                  # kalıcı hata tekrar denenmez

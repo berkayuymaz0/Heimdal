@@ -402,17 +402,7 @@ function renderDetail(dr, v) {
     ? `<dt>Zafiyet türü</dt><dd><a href="https://cwe.mitre.org/data/definitions/${esc(v.cwe.slice(4))}.html" target="_blank" rel="noopener">${esc(v.cwe)}</a>${v.cwe_name ? ` · ${esc(v.cwe_name)}` : ""}${v.cwe_type_label ? ` <span class="badge">${esc(v.cwe_type_label)}</span>` : ""}</dd>`
     : "";
   const fixedRow = fixedVersionsRow(v.fixed_versions);
-  const PATCH = { fixed: ["düzeltildi", "b-ok"], partial: ["kısmen düzeltildi", "b-warn"], pending: ["yama bekliyor", "b-warn"], not_affected: ["etkilenmiyor", ""], no_record: ["kayıt yok", "b-low"] };
-  const DISTRO = { redhat: "Red Hat", ubuntu: "Ubuntu", debian: "Debian" };
-  // Üç dağıtımda da kaydı olmayan (Linux dışı ürünler) CVE'lerde satır gösterilmez
-  const patches = ctx.filter(c => c.kind === "patch_status");
-  if (patches.every(c => (c.value || "").startsWith("no_record"))) patches.length = 0;
-  const patchRow = patches.length
-    ? `<dt>Linux yama durumu</dt><dd>${["redhat", "ubuntu", "debian"].map(d => patches.find(c => c.source === d)).filter(Boolean).map(c => {
-        const [st, extra] = (c.value || "").split(" · "), [label, cls] = PATCH[st] || [st, ""];
-        return `<a href="${esc(safeUrl(c.url))}" target="_blank" rel="noopener noreferrer">${DISTRO[c.source]}</a> <span class="badge ${cls}">${esc(label)}${extra ? " · " + esc(extra) : ""}</span>`;
-      }).join(" ")}<div class="sub">son kontrol: ${esc(day(patches.map(c => c.seen_at).sort().pop()))}</div></dd>`
-    : "";
+  const patchRow = patchStatusRow(ctx);
   const zdi = ctx.filter(c => c.kind === "zdi" || c.kind === "zdi_0day");
   const zdiRow = zdi.length
     ? `<dt>ZDI</dt><dd>${zdi.map(c => `<div>${c.kind === "zdi_0day" ? '<span class="badge b-warn" title="Üretici yama yayımlamadan açıklandı; sonradan yamalanmış olabilir">⏳ yamasız açıklandı</span> ' : ""}<a href="${esc(safeUrl(c.url))}" target="_blank" rel="noopener noreferrer">${esc(c.value)}</a> <span class="sub">· ${esc(day(c.source_date || c.seen_at))}</span></div>`).join("")}</dd>`
@@ -510,6 +500,34 @@ function fixedVersionsRow(f) {
   return `<dt>Düzeltildiği sürüm</dt><dd>${lines}${f.more_products ? `<div class="sub">+${esc(f.more_products)} ürün</div>` : ""}
         ${items.some(i => i.highest_only) ? '<div class="sub">* En yüksek dalın düzeltmesi; eski dallar için üretici bültenine bakın</div>' : ""}
         <div class="sub">${note}</div></dd>`;
+}
+
+// Linux yama durumu: [etiket, renk, açıklama]
+const PATCH = {
+  fixed: ["düzeltildi", "b-ok"],
+  fixed_except_eol: ["düzeltildi · destek dışı sürümler hariç", "b-ok", "Kalan ürünler destek dışı ya da dağıtım düzeltmeyeceğini bildirdi"],
+  partial: ["kısmen düzeltildi", "b-warn", "Bazı paket ya da sürümlerde düzeltme bekleniyor veya yalnız Ubuntu Pro abonelerine açık"],
+  pending: ["yama bekliyor", "b-warn"],
+  wont_fix: ["düzeltilmeyecek", "b-weaponized", "Dağıtım etkilenen ürünlerini düzeltmeyecek"],
+  investigating: ["inceleniyor", "", "Dağıtım etkilenip etkilenmediğini inceliyor"],
+  not_affected: ["etkilenmiyor", ""],
+  no_record: ["kayıt yok", "b-low"],
+};
+const DISTRO = { redhat: "Red Hat", ubuntu: "Ubuntu", debian: "Debian" };
+function patchStatusRow(ctx) {
+  const patches = ctx.filter(c => c.kind === "patch_status");
+  // Üç dağıtımda da kaydı olmayan (Linux dışı ürünler) CVE'lerde satır gösterilmez
+  if (patches.every(c => String(c.value || "").startsWith("no_record"))) return "";
+  const cells = Object.keys(DISTRO).map(d => {
+    const c = patches.find(x => x.source === d);
+    if (!c) return `${DISTRO[d]} <span class="badge b-low" title="Dağıtımın yanıtı okunamadı ya da belgesi çok büyük">okunamadı</span>`;
+    const [st, extra] = String(c.value || "").split(" · ");
+    // Tanınmayan durum (yeni sürümün yazdığı) olduğu gibi gösterilir
+    const [label, cls, title] = Object.hasOwn(PATCH, st) ? PATCH[st] : [st || "bilinmiyor", ""];
+    return `<a href="${esc(safeUrl(c.url))}" target="_blank" rel="noopener noreferrer" title="son kontrol: ${esc(day(c.seen_at))}">${DISTRO[d]}</a>
+      <span class="badge ${cls}"${title ? ` title="${esc(title)}"` : ""}>${esc(label)}${extra ? " · " + esc(extra) : ""}</span>`;
+  });
+  return `<dt>Linux yama durumu</dt><dd>${cells.join(" ")}<div class="sub">son kontrol: ${esc(day(patches.map(c => c.seen_at).sort().pop()))}</div></dd>`;
 }
 function pocSection(v) {
   if (!v.poc_repos.length) return "";

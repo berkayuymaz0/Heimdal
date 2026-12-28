@@ -4,17 +4,24 @@ CVE başına istek gerektirdiği için yalnızca E2/E3 CVE'ler, turda en fazla `
 kontrol edilir (E3 ve son değişenler önce). Debian'ın toplu JSON'u ~100 MB olduğu için OSV kullanılır.
 
 context(kind='patch_status', source=redhat|ubuntu|debian, value):
-  fixed         dağıtımın etkilenen tüm paket/sürümlerinde düzeltme var
-  partial       bazı paket/sürümlerde düzeltildi, bazılarında hâlâ bekliyor
-  pending       dağıtım etkilendiğini kabul ediyor, düzeltme yok
-  not_affected  dağıtım etkilenmiyor (yalnız Red Hat bildirir)
-  no_record     dağıtımın bu CVE için kaydı yok
+  fixed             etkilenen tüm paket/sürümlerde herkese açık düzeltme var
+  fixed_except_eol  düzeltildi; düzeltilmeyen kısım destek dışı ya da dağıtım düzeltmeyeceğini bildirdi
+  partial           bazı paket/sürümlerde düzeltildi, bazılarında hâlâ bekliyor (ya da düzeltme yalnız Ubuntu Pro'da)
+  pending           dağıtım etkilendiğini kabul ediyor, düzeltme yok
+  wont_fix          etkilenen hiçbir ürün düzeltilmeyecek
+  investigating     dağıtım etkilenip etkilenmediğini inceliyor (yalnız Red Hat bildirir)
+  not_affected      dağıtım etkilenmiyor (yalnız Red Hat bildirir)
+  no_record         dağıtımın bu CVE için kaydı yok (404) ya da kaydı geri çekilmiş
+Kararsız kalınan her durumda "düzeltildi" değil, daha temkinli durum yazılır. Okunamayan yanıt önceki durumu değiştirmez.
 Red Hat'in workaround/mitigation açıklaması da context(kind='workaround') olarak yazılır.
 """
 import logging
-import time
+import re
+import threading
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
+
+import requests
 
 from core import db, http
 from .base import Collector
@@ -26,9 +33,13 @@ PAGES = {"redhat": "https://access.redhat.com/security/cve/{cve}",
          "ubuntu": "https://ubuntu.com/security/{cve}",
          "debian": "https://security-tracker.debian.org/tracker/{cve}"}
 RECHECK_DAYS = 7
-# Red Hat'in büyük VEX dosyaları (ör. Log4j ~4 MB) için yeterli; daha büyüğü bozuk/yanlış yanıt sayılır
+# Red Hat'in büyük VEX dosyaları (ör. Log4j ~4 MB, çekirdek ~11 MB) için yeterli. Daha büyüğü (CVE-2023-44487: 34 MB) okunmaz:
+# önceki durum kalır, her tur yeniden indirilmesin diye o CVE yine 7 gün sonra sorulur.
 MAX_BYTES = 20_000_000
-RETRY_DELAY = 2
+TIMEOUT = (10, 30)       # bağlantı, okuma (sn)
+# Bir dağıtım art arda bu kadar CVE'de yanıt vermezse turun kalanında ona sorulmaz: her istek yeniden denemelerle
+# dakikalarca sürebildiği için ağ kesintisinde tur bir saati aşıyordu. Diğer dağıtımlar sürer.
+MAX_FAILURES = 16
 SOURCES = {"redhat": "Red Hat", "ubuntu": "Ubuntu", "debian": "Debian"}
 # Turda ~1.200 istek atılır; birkaç geçici hata (zaman aşımı, 5xx) olağandır. O CVE'ler kaydedilmediği için sonraki
 # turda yeniden denenir; kaynak ancak hatalar bu oranı aşarsa (ör. bir dağıtım tamamen erişilemez) "uyarı"ya geçer.
@@ -39,22 +50,42 @@ class _NoRecord(Exception):
     pass
 
 
-def _transient(e: Exception) -> bool:
-    status = getattr(getattr(e, "response", None), "status_code", None)
-    return status is None or status == 429 or status >= 500
+class _Outage:
+    """Turdaki art arda bağlantı hataları, dağıtım başına."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._failures = dict.fromkeys(SOURCES, 0)
+        self.down: set[str] = set()
+
+    def answered(self, src: str) -> None:
+        with self._lock:
+            self._failures[src] = 0
+
+    def failed(self, src: str) -> None:
+        with self._lock:
+            self._failures[src] += 1
+            if self._failures[src] >= MAX_FAILURES:
+                self.down.add(src)
+
+    def names(self) -> str:
+        return ", ".join(name for src, name in SOURCES.items() if src in self.down)
 
 
-def _get_json(url: str):
-    """404 → _NoRecord. Geçici hatada (ağ, zaman aşımı, 429, 5xx) bir kez daha dener."""
-    for attempt in (1, 2):
-        try:
-            return http.get(url, timeout=30, max_bytes=MAX_BYTES).json()
-        except Exception as e:
-            if getattr(getattr(e, "response", None), "status_code", None) == 404:
-                raise _NoRecord() from None
-            if attempt == 2 or not _transient(e):
-                raise
-            time.sleep(RETRY_DELAY)
+# Büyük belgeler bellekte ~7 kat yer tutar: aynı anda yalnızca biri çözülür
+_parsing = threading.Lock()
+
+
+def _get_json(url: str, parse=lambda doc: doc):
+    """404 → _NoRecord. Geçici hatayı http.get kendisi yeniden dener."""
+    try:
+        r = http.get(url, timeout=TIMEOUT, max_bytes=MAX_BYTES)
+    except requests.HTTPError as e:
+        if getattr(e.response, "status_code", None) == 404:
+            raise _NoRecord() from None
+        raise
+    with _parsing:
+        return parse(r.json())
 
 
 def redhat_status(doc: dict) -> tuple[str, list[str], str | None]:
@@ -67,12 +98,21 @@ def redhat_status(doc: dict) -> tuple[str, list[str], str | None]:
     workaround = next((" ".join((r.get("details") or "").split()) for r in rem
                        if r.get("category") in ("workaround", "mitigation") and r.get("details")
                        and not _GENERIC_MITIGATION.search(" ".join(r["details"].split()))), None)
-    if st.get("fixed") and (st.get("known_affected") or st.get("under_investigation")):
-        status = "partial"
-    elif st.get("fixed"):
-        status = "fixed"
-    elif st.get("known_affected") or st.get("under_investigation"):
+
+    def products(category):
+        return {p for r in rem if r.get("category") == category for p in r.get("product_ids") or []}
+    affected = set(st.get("known_affected") or [])
+    # Yalnızca no_fix_planned: "none_available" (henüz yok, ertelendi) düzeltme beklemeyi sürdürür. Hem düzeltmesi hem
+    # "düzeltilmeyecek" notu olan ürün çelişkilidir, bekliyor sayılır.
+    waiting = affected - (products("no_fix_planned") - products("vendor_fix"))
+    if st.get("fixed"):
+        status = "partial" if waiting or st.get("under_investigation") else "fixed_except_eol" if affected else "fixed"
+    elif waiting:
         status = "pending"
+    elif st.get("under_investigation"):
+        status = "investigating"
+    elif affected:
+        status = "wont_fix"
     elif st.get("known_not_affected"):
         status = "not_affected"
     else:
@@ -80,32 +120,102 @@ def redhat_status(doc: dict) -> tuple[str, list[str], str | None]:
     return status, errata, workaround
 
 
-def osv_status(doc: dict) -> str:
+# Debian'ın düzeltme yayımlamayacağı kayıtlar: sürüm destek dışı ya da sorun Debian paketini pratikte etkilemiyor.
+# "no-dsa" (acil güncelleme çıkmayacak) OSV'de yer almaz; düzeltmesi yoksa bekliyor sayılır.
+_DEBIAN_NO_FIX = {"end-of-life", "unimportant"}
+_UBUNTU_RELEASE = re.compile(r"^Ubuntu:.*?(\d\d)\.(\d\d)(:LTS)?")
+
+
+def _has_fix(entry: dict) -> bool:
+    """Her sürüm aralığı bir düzeltmeyle kapanıyor mu? last_affected düzeltme değildir; sonradan yeniden açılan aralık açıktır."""
+    ranges = entry.get("ranges") or []
+    for r in ranges:
+        kinds = [k for ev in r.get("events") or [] for k in ev]
+        if "last_affected" in kinds or not kinds.count("fixed") or kinds.count("fixed") < kinds.count("introduced"):
+            return False
+    return bool(ranges)
+
+
+def _ubuntu_expired(ecosystem: str, today: date) -> bool:
+    """Ubuntu sürümünün herkese açık desteği bitti mi? LTS 5 yıl (Mayıs sonu), ara sürüm 9 ay."""
+    m = _UBUNTU_RELEASE.match(ecosystem)
+    if not m:
+        return False
+    months = (today.year - 2000 - int(m[1])) * 12 + today.month - int(m[2])
+    return months > (61 if m[3] else 9)
+
+
+def _pro_only(entry: dict, ecosystem: str) -> bool:
+    """Düzeltme yalnız Ubuntu Pro abonelerine mi? FIPS, Realtime gibi zaten yalnız aboneye verilen ürünler sayılmaz."""
+    if re.match(r"Ubuntu:Pro:\D", ecosystem):
+        return False
+    availability = (entry.get("ecosystem_specific") or {}).get("availability") or ""
+    return ecosystem.startswith("Ubuntu:Pro:") or "Ubuntu Pro" in availability
+
+
+def osv_status(doc: dict, today: date | None = None) -> str:
     affected = doc.get("affected") or []
-    if not affected:
+    if doc.get("withdrawn") or not affected:
         return "no_record"
-    fixed = [any("fixed" in ev for r in a.get("ranges") or [] for ev in r.get("events") or []) for a in affected]
-    return "fixed" if all(fixed) else "partial" if any(fixed) else "pending"
+    today = today or datetime.now(timezone.utc).date()
+    names = [(a.get("package") or {}).get("name") or "" for a in affected]
+    if "linux" in names:
+        # Çekirdekte ana paket belirler: bulut ve donanım türevlerinin (linux-aws, linux-hwe-5.8 …) çoğu bırakılmış
+        # sürümlerdir ve OSV'de sonsuza dek açık kalır
+        affected = [a for a, n in zip(affected, names) if not n.startswith("linux-") or n.startswith("linux-firmware")]
+    kinds, any_fix = set(), False
+    for a in affected:
+        ecosystem = (a.get("package") or {}).get("ecosystem") or ""
+        fix = _has_fix(a)
+        any_fix |= fix
+        if fix and not _pro_only(a, ecosystem):
+            kinds.add("fixed")
+        elif not fix and (a.get("ecosystem_specific") or {}).get("urgency") in _DEBIAN_NO_FIX:
+            kinds.add("no_fix")
+        else:
+            kinds.add("expired" if _ubuntu_expired(ecosystem, today) else "open")
+    if "open" not in kinds and "fixed" in kinds:
+        return "fixed" if kinds == {"fixed"} else "fixed_except_eol"
+    if kinds == {"no_fix"}:
+        return "wont_fix"
+    return "partial" if any_fix else "pending"
 
 
-def check(cve: str) -> dict:
-    """{kaynak: (durum, url, ek)} ; geçici hatada o kaynak sonuçta yer almaz."""
+def _parse_redhat(doc):
+    if not doc.get("vulnerabilities"):
+        raise ValueError("yanıt VEX belgesi değil")
+    return redhat_status(doc)
+
+
+def _parse_osv(doc):
+    if not doc.get("id"):
+        raise ValueError("yanıt OSV kaydı değil")
+    return osv_status(doc), [], None
+
+
+_REQUESTS = {"redhat": (REDHAT, _parse_redhat), "ubuntu": (OSV, _parse_osv), "debian": (OSV, _parse_osv)}
+
+
+def check(cve: str, outage: _Outage) -> dict:
+    """{kaynak: (durum, url, ek)}. Okunamayan kaynak sonuçta yer almaz; belgesi boyut sınırını aşanın değeri None'dır."""
     out = {}
-    year = cve.split("-")[1]
-    try:
-        status, errata, workaround = redhat_status(_get_json(REDHAT.format(year=year, cve=cve.lower())))
-        out["redhat"] = (status, errata, workaround)
-    except _NoRecord:
-        out["redhat"] = ("no_record", [], None)
-    except Exception as e:
-        log.warning("patchstatus: %s Red Hat okunamadı (%s: %s)", cve, type(e).__name__, str(e)[:200])
-    for src, prefix in (("ubuntu", "UBUNTU"), ("debian", "DEBIAN")):
+    for src, (url, parse) in _REQUESTS.items():
+        if src in outage.down:
+            continue
         try:
-            out[src] = (osv_status(_get_json(OSV.format(prefix=prefix, cve=cve))), [], None)
+            out[src] = _get_json(url.format(year=cve.split("-")[1], cve=cve.lower() if src == "redhat" else cve,
+                                            prefix=src.upper()), parse)
         except _NoRecord:
             out[src] = ("no_record", [], None)
+        except http.ResponseTooLarge as e:
+            log.warning("patchstatus: %s %s belgesi çok büyük, okunmadı (%s)", cve, SOURCES[src], e)
+            out[src] = None
         except Exception as e:
             log.warning("patchstatus: %s %s okunamadı (%s: %s)", cve, SOURCES[src], type(e).__name__, str(e)[:200])
+            if isinstance(e, requests.RequestException):
+                outage.failed(src)
+                continue
+        outage.answered(src)
     return out
 
 
@@ -123,24 +233,34 @@ class PatchStatusCollector(Collector):
             f"SELECT v.cve_id FROM vulns v LEFT JOIN feed_items f ON f.source = 'patchstatus' AND f.item_key = v.cve_id"
             f" WHERE v.e_level >= 2 AND {db.NOT_REJECTED} AND COALESCE(v.record_status, 'ok') = 'ok'"
             f" AND (f.seen_at IS NULL OR f.seen_at < ?)"
-            f" ORDER BY f.seen_at IS NOT NULL, v.e_level DESC, v.last_change DESC NULLS LAST, v.published DESC"
+            # Hiç okunmayanlar (NULL) başta, sonra en uzun süredir beklenenler. last_change'i olmayanlar (hiç
+            # yükselmemiş, ilk taramadan gelen kayıtlar) kendi seviyelerinin sonunda, yayın tarihine göre
+            f" ORDER BY f.seen_at, v.e_level DESC, v.last_change DESC NULLS LAST, v.published DESC"
             f" LIMIT ?", (cutoff, self.per_run))]
 
     def collect(self):
         todo = self.due(self._conn)
+        outage = _Outage()
         with ThreadPoolExecutor(max_workers=self.workers) as pool:
-            self._results = list(zip(todo, pool.map(check, todo)))
+            self._results = list(zip(todo, pool.map(lambda cve: check(cve, outage), todo)))
+        down = f" · {outage.names()} yanıt vermiyor, kalan CVE'ler bu tur sorulmadı" if outage.down else ""
         # Hiçbir dağıtımdan yanıt alınamadıysa ağ yok demektir. Tek bir dağıtım erişilemezse diğerlerinin
-        # sonuçları yine yazılır (eksik CVE'ler kaydedilmez, sonraki turda yeniden denenir).
+        # sonuçları yine yazılır (eksik CVE'ler okundu sayılmaz, sonraki turlarda yeniden denenir).
         if todo and not any(r for _, r in self._results):
-            raise RuntimeError(f"{len(todo)} CVE'nin hiçbiri kontrol edilemedi (ağ hatası?)")
+            raise RuntimeError(f"{len(todo)} CVE'nin hiçbiri kontrol edilemedi (ağ hatası?){down}")
         missing = {s: sum(1 for _, r in self._results if s not in r) for s in SOURCES}
+        oversized = {s: sum(1 for _, r in self._results if s in r and r[s] is None) for s in SOURCES}
         failed = sum(1 for _, r in self._results if len(r) < len(SOURCES))
         self._checked = len(todo) - failed
         self._note = ""
+
+        def by_source(counts):
+            return ", ".join(f"{SOURCES[s]} {n}" for s, n in counts.items() if n)
+        if any(oversized.values()):
+            self._note += (f" · {sum(oversized.values())} belge boyut sınırını aştığı için okunmadı"
+                           f" ({by_source(oversized)}), önceki durum korunur")
         if failed:
-            detail = ", ".join(f"{SOURCES[s]} {n}" for s, n in missing.items() if n)
-            self._note = f" · {failed} CVE okunamadı ({detail}), sonraki turda yeniden denenecek"
+            self._note += f"{down} · {failed} CVE okunamadı ({by_source(missing)}), sonraki turlarda yeniden denenecek"
             if failed > max(2, WARN_RATIO * len(todo)):
                 self._item_errors += failed       # sistematik sorun: kaynak "uyarı" durumuna geçer
         return iter(())
@@ -150,16 +270,23 @@ class PatchStatusCollector(Collector):
 
     def after_sync(self, conn, records):
         ts = db.now()
+        # Eksik okunan CVE sonraki turda yeniden sorulur ama hiç okunmayanların önüne geçmez: bir dağıtım günlerce
+        # kapalıyken sıra hep aynı CVE'lerde takılırdı
+        retry = (datetime.now(timezone.utc) - timedelta(days=RECHECK_DAYS, seconds=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
         for cve, res in getattr(self, "_results", []):
-            for src, (status, errata, workaround) in res.items():
+            for src, result in res.items():
+                if result is None:
+                    continue
+                status, errata, workaround = result
                 conn.execute("DELETE FROM context WHERE cve_id = ? AND source = ? AND kind = 'patch_status'", (cve, src))
                 value = status + (f" · {len(errata)} RHSA" if errata else "")
                 db.add_context(conn, cve, src, "patch_status", value, (errata[0] if errata else
                                                                        PAGES[src].format(cve=cve)))
                 if workaround:
                     db.add_context(conn, cve, src, "workaround", workaround[:600], PAGES[src].format(cve=cve))
-            if len(res) == 3:   # tüm kaynaklar okunduysa 7 gün sonra yeniden; eksikse sonraki turda tekrar
+            if res:
                 conn.execute("INSERT INTO feed_items(source, item_key, seen_at) VALUES ('patchstatus', ?, ?)"
-                             " ON CONFLICT(source, item_key) DO UPDATE SET seen_at = excluded.seen_at", (cve, ts))
+                             " ON CONFLICT(source, item_key) DO UPDATE SET seen_at = excluded.seen_at",
+                             (cve, ts if len(res) == len(SOURCES) else retry))
         self._results = []
         return set()

@@ -283,7 +283,7 @@ def test_patch_status_collector_and_filter(conn, monkeypatch):
     from collectors import patchstatus
     db.add_evidence(conn, "CVE-2026-0700", "cisa_kev", "active", "k")
     recompute(conn, {"CVE-2026-0700"}, emit_events=False)
-    monkeypatch.setattr(patchstatus, "check", lambda cve: {"redhat": ("fixed", ["https://rh/RHSA-1"], None),
+    monkeypatch.setattr(patchstatus, "check", lambda cve, outage: {"redhat": ("fixed", ["https://rh/RHSA-1"], None),
                                                           "ubuntu": ("pending", [], None), "debian": ("no_record", [], None)})
     patchstatus.PatchStatusCollector().run(conn)
     got = dict(conn.execute("SELECT source, value FROM context WHERE kind='patch_status'").fetchall())
