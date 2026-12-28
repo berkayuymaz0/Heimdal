@@ -506,6 +506,102 @@ def test_other_flaw_now_exploited_keeps_the_denial(text):
     assert denial(text)[0] == "denial"
 
 
+# ---------------- üçüncü denetim turu ----------------
+
+def _spellings(texts):
+    """"not" içeren cümleler üç yazımla: has not / hasn't / hasn’t."""
+    return [t.replace(" not been", n + " been") for t in texts for n in (" not", "n't", "n’t")]
+
+
+@pytest.mark.parametrize("text", _spellings([
+    "We have not been made aware of any active exploitation.",
+    "Acme has not been made aware of any exploitation of this vulnerability.",
+    "We have not been notified of any active exploitation of this vulnerability.",
+    "We have not been informed of any active exploitation of this vulnerability.",
+    "We have not been alerted to any active exploitation of this vulnerability.",
+    "There have not been reports of active exploitation.",
+    "There have not been confirmed reports of active exploitation.",
+    "There has not been active exploitation of this vulnerability.",
+    "There have not been known attacks exploiting this vulnerability.",
+    "The issue has not been reported to be exploited in the wild.",
+    "The vulnerability has not been publicly reported as being exploited.",
+    "The vulnerability has not been confirmed as actively exploited.",
+    "The vulnerability has not been observed in active exploitation.",
+    "It has not been seen in attacks.",
+    "The issue has not been observed in the wild.",
+    "Active exploitation of this vulnerability has not been identified.",
+]))
+def test_not_been_denial_in_every_spelling(text):
+    assert classify(text)[0] is None
+    assert denial(text)[0] == "denial"
+
+
+@pytest.mark.parametrize("text", _spellings([
+    "We have not been able to identify any active exploitation of this vulnerability.",
+    "The advisory has not been updated to reflect active exploitation.",
+    "The vulnerability has not been widely exploited in the wild.",
+]))
+def test_not_been_is_not_active_in_every_spelling(text):
+    assert classify(text)[0] is None
+
+
+@pytest.mark.parametrize("text", _spellings([
+    "This issue has not been fixed and is being actively exploited in the wild.",
+    "This vulnerability has been exploited in the wild, but customer data has not been accessed in the attacks.",
+    "The vulnerability has been exploited in the wild, but details have not been shared about the attacks.",
+    "The vulnerability is being actively exploited in the wild, but the attackers have not been linked to earlier attacks.",
+]))
+def test_unrelated_not_been_keeps_the_claim_in_every_spelling(text):
+    assert classify(text)[0] == "active"
+    assert denial(text)[0] is None
+
+
+@pytest.mark.parametrize("text", _spellings([
+    "Technical details have not been published to prevent further exploitation.",
+    "Details of the vulnerability have not been disclosed due to ongoing exploitation.",
+    "This product has not been affected by the exploited vulnerability.",
+    "Customer environments have not been compromised in these attacks.",
+    "Customers have not been informed of the attacks yet.",
+    "A patch has not been released for this actively exploited zero-day.",
+    "Customers have not been impacted by the active exploitation of this vulnerability.",
+]))
+def test_unrelated_not_been_is_not_a_denial_in_every_spelling(text):
+    assert denial(text)[0] is None
+
+
+@pytest.mark.parametrize("text", [
+    "Exploitation was confirmed on a host with an active session.",
+    "Exploitation of this vulnerability has been confirmed when an active administrator session exists.",
+    "Successful exploitation was observed when the plugin is active.",
+    "Exploitation was confirmed on Active Directory domain controllers.",
+    "Exploitation has been confirmed by Rapid7 on default configurations.",
+    "Exploitation was confirmed by Bishop Fox on FortiOS 7.4.2.",
+    "Exploitation was confirmed by Tenable on version 8.2.",
+    "Exploitation was confirmed by Trend Micro ZDI.",
+    "Exploitation was confirmed by Python script.",
+    "Exploitation was observed by Metasploit.",
+    "Successful exploitation was confirmed in a real-world configuration.",
+    "Exploitation attempts were observed to crash the service.",
+    "Exploitation has been observed by multiple vendors.",
+    "Exploitation was confirmed on Windows 2022.",
+])
+def test_weak_attack_sign_is_not_active(text):
+    assert classify(text)[0] is None
+
+
+@pytest.mark.parametrize("text", [
+    "Exploitation has been observed by GreyNoise starting December 3.",
+    "Exploitation attempts have been observed since 12 December.",
+    "Active exploitation was detected in October.",
+    "Exploitation was detected by CERT-UA.",
+    "Exploitation has been observed by Microsoft Threat Intelligence.",
+    "Exploitation of this vulnerability was observed on 12 December 2026.",
+    "Exploitation has been seen in real-world attacks.",
+])
+def test_attack_sign_is_active(text):
+    assert classify(text)[0] == "active"
+
+
 # Denetim sonrası elle yazılıp değerlendirilen çeşitlemeler
 @pytest.mark.parametrize("text", [
     "There haven’t yet been any confirmed reports of in-the-wild exploitation.",
@@ -625,7 +721,6 @@ def test_variation_is_not_active(text):
     "Aucun correctif n'est disponible, mais la vulnérabilité est activement exploitée.",
     "Le correctif n'est pas disponible, mais cette faille est activement exploitée.",
     "Exploitation was detected in our honeypots.",
-    "Exploitation has been observed by multiple vendors.",
     "CISA has no further details, but the vulnerability has been exploited in ransomware attacks.",
     "While there is no patch, the vulnerability is being actively exploited in the wild.",
     "Although no patch is available, this vulnerability has been exploited in the wild.",
