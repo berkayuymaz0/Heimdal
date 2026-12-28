@@ -35,8 +35,8 @@ ssh -i ~/.ssh/heimdal_vds root@SUNUCU_IP 'bash /opt/heimdal/deploy/vds/harden.sh
 
 `harden.sh` şifreyle SSH girişini kapatır, yalnızca SSH, 80 ve 443 portlarını açık bırakır, otomatik güvenlik güncellemelerini açar ve
 2 GB swap ekler. SSH portunu kendisi bulur (`sshd` ayarı, dinlenen port ve o anki bağlantının portu) ve güvenlik duvarını açmadan önce
-izin verir. Port bulunamazsa ya da giriş yapan kullanıcının kesin çalışacak bir anahtarı yoksa (süresi geçmiş, `from=` veya `command=` ile kısıtlı, başkasına ait
-dosyadaki anahtar sayılmaz) hiçbir şeyi değiştirmeden durur ve nedenini yazar.
+izin verir. Port bulunamazsa ya da giriş yapan kullanıcının kesin çalışacak bir anahtarı yoksa (süresi geçmiş, `from=` veya `command=` ile kısıtlı,
+`cert-authority` ya da başkasına ait dosyadaki anahtar sayılmaz) hiçbir şeyi değiştirmeden durur ve nedenini yazar.
 
 Bittiğinde bu pencereyi kapatmadan yeni bir pencerede yukarıdaki deneme komutunu yinele. Anahtarı kaybedersen
 sağlayıcının konsolundan girmen gerekir.
@@ -123,6 +123,15 @@ yinelenirse yinelensin orada güncellemeden önceki sürüm durur. Önce günlü
 ```bash
 systemctl stop heimdal
 git -C /opt/heimdal reset --hard "$(cat /etc/heimdal/geri-donus)"
+```
+
+`cat: /etc/heimdal/geri-donus: No such file` derse kayıt yoktur (henüz güncelleme yapılmadı ya da `setup.sh` o an çalışan sürümü
+belirleyemeyip uyarı yazdı); `reset` bir şeyi değiştirmeden hata verir. Sürümü kendin seç: sunucudaki kodun geçmişinde en üstteki şu anki sürüm,
+altındakiler öncekilerdir. Tarihe bakıp güncellemeden önce çalışanın kodunu yaz:
+
+```bash
+git -C /opt/heimdal reflog --date=iso
+git -C /opt/heimdal reset --hard SURUM_KODU
 ```
 
 Veritabanı yeni sürüme göçmüş olabileceği için güncellemeden önceki yedeği de geri yükle:

@@ -100,7 +100,7 @@ case "$(option authenticationmethods)" in
   any|publickey) ;;
   *) nochange "sshd birden cok giris adimi istiyor (AuthenticationMethods); sifreyi kapatmak girisi engelleyebilir." ;;
 esac
-has_key || nochange "$LOGIN icin kullanilabilir SSH anahtari yok; once anahtarini ekle (ssh-copy-id)."
+has_key || nochange "$LOGIN icin kesin calisacak bir SSH anahtari yok; kisitsiz bir anahtar ekle (ssh-copy-id). authorized_keys'te from= ya da command= ile kisitli, suresi gecmis (expiry-time) ve cert-authority satirlari sayilmaz."
 
 # root girisi zaten kapaliysa gevsetme. Ama root ile (konsoldan) calistirildiysa onun anahtari SSH'de ise yaramaz:
 # sifreyi kapatmak SSH'ye baska kullaniciyla gireni disarida birakabilir.

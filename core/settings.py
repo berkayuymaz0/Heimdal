@@ -104,7 +104,8 @@ _lock = threading.Lock()
 
 
 def public_mode() -> bool:
-    """Herkese açık mod (HEIMDAL_PUBLIC). Railway'de açıktır, yalnızca 0 kapatır; başka yerde kapalıdır, yalnızca 1 açar.
+    """Herkese açık mod (HEIMDAL_PUBLIC). Railway'de açıktır, yalnızca 0 kapatır; başka yerde kapalıdır, yalnızca 1
+    (ya da true, yes, on) açar.
     Boş ya da tanınmayan değer bunu değiştirmez: Railway'de bir yazım hatası yönetim uçlarını dışarıya açmasın."""
     global _public_warned
     railway = bool(os.environ.get("RAILWAY_ENVIRONMENT") or os.environ.get("RAILWAY_ENVIRONMENT_NAME"))

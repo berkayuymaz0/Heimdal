@@ -441,6 +441,26 @@ def test_code_pulled_but_never_started_is_not_a_way_back(server):
 def test_readme_returns_to_the_recorded_version():
     t = read("deploy/vds/README.md")
     assert 'reset --hard "$(cat /etc/heimdal/geri-donus)"' in t and "ORIG_HEAD" not in t
+    assert "git -C /opt/heimdal reflog" in t and "reset --hard SURUM_KODU" in t         # kayıt yoksa
+
+
+def test_missing_return_version_changes_nothing(tmp_path):
+    """README'deki geri dönüş komutu, kayıt dosyası yokken kodu olduğu yerde bırakır."""
+    repo = tmp_path / "depo"
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", str(repo)]
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    for n in "12":
+        (repo / "f").write_text(n)
+        subprocess.run([*git, "add", "f"], check=True)
+        subprocess.run([*git, "commit", "-qm", n], check=True)
+    r = subprocess.run(["bash", "-c", f'git -C "{repo}" reset --hard "$(cat {tmp_path}/yok)"'], capture_output=True, text=True)
+    assert r.returncode != 0 and (repo / "f").read_text() == "2"
+
+
+@pytest.mark.parametrize("value", ["1", "true", "yes", "on"])
+def test_docs_name_every_value_that_opens_public_mode(value):
+    table = next(ln for ln in read("README.md").splitlines() if ln.startswith("| `HEIMDAL_PUBLIC` |"))
+    assert f"`{value}`" in table and value in read("deploy/vds/heimdal.env.example")
 
 
 def test_readme_download_stops_without_a_backup(tmp_path):
@@ -609,8 +629,10 @@ def test_harden_stops_if_the_ssh_socket_port_is_unknown(server):
     ('expiry-time="20990101",expiry-time="20200101" ', False), ('from="10.0.0.0/8" ', False), ("cert-authority ", False), ("no-pty ", True)])
 def test_harden_accepts_only_keys_that_surely_work(server, options, ok):
     server.add_key(options)
-    assert (server.run("harden.sh").returncode == 0) is ok
+    r = server.run("harden.sh")
+    assert (r.returncode == 0) is ok
     if not ok:
+        assert all(w in r.stderr for w in ("from=", "command=", "suresi gecmis", "cert-authority"))     # neden sayılmadığı yazar
         _nothing_changed(server)
 
 

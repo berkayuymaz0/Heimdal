@@ -129,7 +129,7 @@ Son sütun, ayarın 🔑 panelinden de girilip girilemediğini gösterir. "Yaln�
 | `TELEGRAM_COMMANDS` | Bot komutları (varsayılan 1; `0` kapatır) | yalnızca ortam |
 | `HEIMDAL_PUBLIC_URL` | Telegram mesajlarındaki bağlantıların adresi. Railway'de boşsa Railway alan adı kullanılır, başka yerde boşsa mesajda panel bağlantısı olmaz | evet |
 | `HEIMDAL_VAPID_SUB` | Web Push iletişim adresi (`mailto:...` veya `https://...`) | evet |
-| `HEIMDAL_PUBLIC` | [Herkese açık mod](#herkese-açık-mod): Railway'de açıktır, yalnızca `0` kapatır; başka yerde kapalıdır, yalnızca `1` açar | yalnızca ortam |
+| `HEIMDAL_PUBLIC` | [Herkese açık mod](#herkese-açık-mod): Railway'de açıktır, yalnızca `0` kapatır; başka yerde kapalıdır, yalnızca `1` (ya da `true`, `yes`, `on`) açar | yalnızca ortam |
 | `HEIMDAL_DATA_DIR` | Veritabanı, yedekler ve VAPID anahtarının klasörü (varsayılan depodaki `data/`) | yalnızca ortam |
 | `HEIMDAL_SCAN_INTERVAL` | Tarama döngüsü, saniye (varsayılan 300) | yalnızca ortam |
 | `HEIMDAL_SCANNER` | `0`: sunucu taramaz; elle tarama, Telegram durum mesajı, günlük özet ve bot komutları da kapanır (varsayılan 1) | yalnızca ortam |
