@@ -25,11 +25,17 @@ const hits = host => host.all(n => (n.attrs.class || "").startsWith("hit"));
   assert.ok(speed("speedA").startsWith("Açıklamadan önce (0-day) · 40 CVE"), speed("speedA"));
   assert.ok(p.tip(hits(p.$("speedP"))[1]).startsWith("Açıklamadan sonra 0–7 gün · 90 CVE"));
 
-  // 2) Boş seri bunu yazar; ölçek uydurmaz
-  assert.strictEqual(texts(p.$("ups")).filter(t => t === "Bu dönemde yükselme yok").length, 3);
+  // 2) Boş seri bunu yazar; ölçek uydurmaz. Kayıtsız günü olan dönem için "bu dönemde yok" denmez
+  const none30 = "Kayıtlı günlerde yükselme yok", full = await statsPage(series(30, { events_since: ago(200) }));
+  assert.strictEqual(texts(full.$("ups")).filter(t => t === "Bu dönemde yükselme yok").length, 3);
+  assert.strictEqual(full.$("t3s").textContent, "son 30 gün");
+  assert.strictEqual(texts(p.$("ups")).filter(t => t === none30).length, 3);
+  assert.ok(!texts(p.$("ups")).includes("Bu dönemde yükselme yok"));
+  for (const id of ["t3s", "t2s"]) assert.strictEqual(p.$(id).textContent, "son 30 günün yalnızca 11 günü kayıtlı");
+  assert.strictEqual(p.$("tks").textContent, "son 30 gün");                      // KEV tarihi CISA'nındır
   assert.ok(!texts(p.$("ups")).some(t => t.startsWith("ölçek")));
   p = await statsPage(series(30, { daily: [{ date: ago(2), 1: 4, 2: 0, 3: 0, kev: 0 }] }));
-  assert.strictEqual(texts(p.$("ups")).filter(t => t === "Bu dönemde yükselme yok").length, 2);
+  assert.strictEqual(texts(p.$("ups")).filter(t => t === none30).length, 2);
 
   // 3) Kayıt başlamadan önceki günler taralıdır (yalnızca renk değil) ve sıfır gibi okunmaz
   const shade = page => page.$("ups").all(n => n.attrs.class === "norec");
@@ -38,12 +44,16 @@ const hits = host => host.all(n => (n.attrs.class || "").startsWith("hit"));
   assert.ok(p.tip(hits(p.$("ups"))[0]).includes("kayıt başlamamıştı") && p.tip(hits(p.$("ups"))[28]).endsWith("E3 aktif: 0"));
   assert.ok(/^Heimdal \d+ \S+ \d{4} tarihinden beri kaydediyor/.test(p.$("upsNote").textContent), p.$("upsNote").textContent);
   const late = texts((await statsPage(series(365, { events_since: ago(3) }), { width: 330 })).$("ups"));   // dar: yazılar çakışmaz
-  assert.ok(late.includes("Bu dönemde yükselme yok") && !late.includes("kayıt yok"));
+  assert.ok(late.includes(none30) && !late.includes("kayıt yok"));
   assert.strictEqual(shade(await statsPage(series(30, { events_since: ago(200) }))).length, 0);
   const none = await statsPage(series(30, { events_since: null }));
-  assert.ok(shade(none).length === 3 && !texts(none.$("ups")).includes("Bu dönemde yükselme yok"));
+  assert.ok(shade(none).length === 3 && !texts(none.$("ups")).some(t => t.endsWith("yükselme yok")));
+  assert.deepStrictEqual([none.$("t3").textContent, none.$("t3s").textContent], ["–", "henüz kayıt yok"]);
   assert.ok(none.$("upsNote").textContent.includes("henüz"));
   assert.strictEqual(p.$("kev").all(n => n.attrs.class === "norec").length, 0);   // KEV tarihi CISA'nındır
+
+  assert.ok(!texts(p.$("kev")).includes("UTC") && !p.tip(hits(p.$("kev"))[3]).includes("UTC"));
+  assert.ok(p.tip(hits(p.$("ups"))[3]).includes("(UTC)"));
 
   // 4) Dönem: yalnızca düğmelerdeki değerler; 180 gün ve üstünde yıl yazılır
   for (const [search, days] of [["?days=9999", 90], ["?days=abc", 90], ["", 90], ["?days=-30", 90], ["?days=365", 365]])
@@ -51,7 +61,6 @@ const hits = host => host.all(n => (n.attrs.class || "").startsWith("hit"));
   const axis = async days => texts((await statsPage(series(days))).$("kev")).filter(t => /^\d+ (?!toplam)\S+( \d{4})?$/.test(t));
   assert.ok((await axis(90)).every(t => !/\d{4}$/.test(t)) && (await axis(180)).every(t => /\d{4}$/.test(t)));
   assert.ok((await axis(90)).length > 1 && (await axis(180)).length > 1);
-  assert.strictEqual(p.$("t3s").textContent, "son 30 gün");
 
   // 5) Üretici çubukları klavyeyle odaklanabilen gerçek bağlantılardır
   const [a] = p.$("vendors").all(n => n.tag === "a");

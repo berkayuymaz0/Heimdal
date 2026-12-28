@@ -53,7 +53,7 @@ function table(cols, rows) {
 }
 
 // ---- dikey zaman çubukları (küçük çoklu; her satırın ölçeği kendine ait ve yazılı) ----
-// opts.empty: hiç değeri olmayan satırın yazısı. opts.recorded: kaydın başladığı gün (null: hiç başlamadı); öncesi
+// opts.utc: günler UTC günüdür (CISA'nın KEV tarihi değildir). opts.empty: hiç değeri olmayan satırın yazısı. opts.recorded: kaydın başladığı gün (null: hiç başlamadı); öncesi
 // taranır, çünkü o günlerin değeri sıfır değil bilinmiyordur
 function timeBars(host, days, rows, opts = {}) {
   host.innerHTML = "";
@@ -75,7 +75,7 @@ function timeBars(host, days, rows, opts = {}) {
     const empty = !total && nUnknown < days.length;
     if (nUnknown) {
       el("rect", { class: "norec", x: labelW, y: y0, width: nUnknown * step, height: rowH, fill: "url(#hatch)" }, svg);
-      if (nUnknown * step > 70 && !(empty && plotW - nUnknown * step < 150)) {   // boş satırın yazısıyla çakışmasın
+      if (nUnknown * step > 70 && !(empty && plotW - nUnknown * step < 190)) {   // boş satırın yazısıyla çakışmasın
         const t = el("text", { x: labelW + nUnknown * step / 2, y: y0 + rowH / 2 + 4, "text-anchor": "middle", class: "scale" }, svg);
         t.textContent = "kayıt yok";
       }
@@ -87,7 +87,7 @@ function timeBars(host, days, rows, opts = {}) {
       const g = el("g", { class: "row" }, svg);
       if (v > 0) el("path", { class: "mark", d: barPath(x, y0 + rowH - Math.max(h, 2), bw, Math.max(h, 2), true), fill: r.color }, g);
       const hit = el("rect", { class: "hit", x: labelW + j * step, y: y0, width: step, height: rowH }, g);
-      hit.addEventListener("mousemove", e => showTip(e, `${dayTr(d)} (UTC)<br>${unknown(d) ? "kayıt başlamamıştı" : `${esc(r.label)}: <b>${fmt(v)}</b>`}`));
+      hit.addEventListener("mousemove", e => showTip(e, `${dayTr(d)}${opts.utc ? " (UTC)" : ""}<br>${unknown(d) ? "kayıt başlamamıştı" : `${esc(r.label)}: <b>${fmt(v)}</b>`}`));
       hit.addEventListener("mouseleave", hideTip);
     });
     if (empty) {
@@ -102,7 +102,7 @@ function timeBars(host, days, rows, opts = {}) {
   // tarih ekseni: en çok 6 etiket, dar ekranda sığdığı kadar
   const labels = Math.max(2, Math.min(6, Math.floor(plotW / (withYear() ? 84 : 50))));
   const yA = rows.length * (rowH + gapY) - gapY + 15, every = Math.ceil(days.length / labels);
-  const utc = el("text", { x: 0, y: yA }, svg); utc.textContent = "UTC";
+  if (opts.utc) el("text", { x: 0, y: yA }, svg).textContent = "UTC";
   days.forEach((d, j) => {
     if (j % every) return;
     const t = el("text", { x: labelW + j * step + step / 2, y: yA, "text-anchor": "middle" }, svg); t.textContent = dayTr(d);
@@ -208,8 +208,13 @@ function render() {
   const days = daysList(data.since, data.days), by = Object.fromEntries(data.daily.map(d => [d.date, d]));
   const get = k => d => (by[d] || {})[k] || 0;
   const sum = k => days.reduce((s, d) => s + get(k)(d), 0);
-  $("t3").textContent = fmt(sum("3")); $("t2").textContent = fmt(sum("2")); $("tk").textContent = fmt(sum("kev"));
-  for (const id of ["t3s", "t2s", "tks"]) $(id).textContent = `son ${data.days} gün`;
+  // Yükselmeleri Heimdal kaydeder; kayıttan önceki günler sıfır değil bilinmiyordur
+  const recorded = data.events_since ? days.filter(d => d >= data.events_since).length : 0;
+  $("t3").textContent = recorded ? fmt(sum("3")) : "–"; $("t2").textContent = recorded ? fmt(sum("2")) : "–";
+  $("tk").textContent = fmt(sum("kev"));
+  $("tks").textContent = `son ${data.days} gün`;
+  $("t3s").textContent = $("t2s").textContent = !recorded ? "henüz kayıt yok"
+    : recorded < days.length ? `son ${data.days} günün yalnızca ${recorded} günü kayıtlı` : `son ${data.days} gün`;
   const fast = data.speed.active.filter(b => b.label === "0–7 gün").reduce((s, b) => s + b.count, 0);
   $("tf").textContent = fmt(fast);
 
@@ -217,11 +222,12 @@ function render() {
     { label: "E3 aktif", color: "var(--e3)", get: get("3") },
     { label: "E2 silahlanmış", color: "var(--e2)", get: get("2") },
     { label: "E1 PoC", color: "var(--e1)", get: get("1") },
-  ], { aria: "Günlük seviye yükselmeleri", empty: "Bu dönemde yükselme yok", recorded: data.events_since });
+  ], { aria: "Günlük seviye yükselmeleri", utc: true, recorded: data.events_since,
+    empty: recorded < days.length ? "Kayıtlı günlerde yükselme yok" : "Bu dönemde yükselme yok" });
   $("upsNote").textContent = data.events_since
     ? `Heimdal ${dayTr(data.events_since, true)} tarihinden beri kaydediyor.`
       + (data.events_since > data.since ? " Taralı günlerdeki yükselmeler bilinmiyor." : "")
-    : "Heimdal henüz yükselme kaydetmedi.";
+    : "Heimdal henüz kayda başlamadı.";
   $("upsT").innerHTML = table([{ h: "Gün (UTC)", v: r => r }, { h: "E3", n: 1, v: get("3") }, { h: "E2", n: 1, v: get("2") }, { h: "E1", n: 1, v: get("1") }],
     days.filter(d => get("3")(d) + get("2")(d) + get("1")(d)).reverse());
 

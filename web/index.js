@@ -338,7 +338,7 @@ function dueBadge(v) {
 // "2026-12-16" < "2026-12-16T19:22" olduğundan KEV eklenmesi aynı günkü CVE yayınının önüne geçiyordu
 const timeKey = s => /^\d{4}-\d{2}-\d{2}$/.test(s) ? s + "T23:59:59Z" : s;
 const earlyDisclosure = v => v.disclosed_at && v.published && v.disclosed_at < v.published.slice(0, 10);
-// 0-day yalnızca açıklamadan önceki sömürüdür. Kayıttan önceki PoC için öyle denmez: eski CVE'lerde numara sonradan verilmiştir
+// 0-day yalnızca açıklamadan önceki sömürüdür. Kayıttan önceki PoC için öyle denmez: CVE kaydı çoğu zaman PoC'den sonra yayımlanır
 function speedText(v) {
   const published = v.published?.slice(0, 10), ref = v.disclosed_at || published;
   const has = kind => Array.isArray(v.evidence) && v.evidence.some(e => e.kind === kind && e.confidence === "high");

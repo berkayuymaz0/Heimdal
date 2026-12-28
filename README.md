@@ -285,10 +285,11 @@ Her grafiğin altında tablo görünümü vardır.
 - **Süreler.** Radar kartları kayan penceredir (şu andan geriye 24, gündemde 48 saat). İstatistik sayfasının dönemi UTC günleriyledir:
   dönemin ilk gününün başından şu ana kadar.
 - **Kayıt başlangıcı.** Yükselmeleri Heimdal kaydeder: kaydın başladığı günden öncesi grafikte taralıdır, çünkü o günlerin sayısı
-  sıfır değil bilinmiyordur. Grafik yükselmenin olduğu günü gösterir (CVE sonradan düşse de); "son 24 saatte" sayıları yalnızca seviyesini koruyanları sayar.
+  sıfır değil bilinmiyordur; sayaç kartı dönemin kaç gününün kayıtlı olduğunu yazar. Kayıt, ilk yükselmeyle ya da (daha önceyse) ilk görülen CVE ile başlar. Grafik yükselmenin olduğu günü gösterir (CVE sonradan düşse de); "son 24 saatte" sayıları yalnızca seviyesini koruyanları sayar.
 - **Tek kuruma dayanan E3**, *Diğer → Tek kuruma dayanan E3* filtresiyle aynı tanımdır: kaynaklar değil kurumlar sayılır (CISA KEV + CISA SSVC = CISA).
 - **Exploit hızı.** İlk sömürü tüm zamanları, ilk public exploit seçilen dönemde yayımlanan CVE'leri kapsar. Kayıttan önceki PoC "0-day" değil
-  "CVE kaydından önce" diye yazılır: eski kayıtlarda CVE numarası sonradan verilmiştir.
+  "CVE kaydından önce" diye yazılır: CVE kaydı çoğu zaman PoC'den günler ya da haftalar sonra yayımlanır; çok eski kayıtlarda numara
+  sonradan verilmiştir.
 
 ## Exploit hızı ve KEV yama son tarihi
 
@@ -320,7 +321,7 @@ Her grafiğin altında tablo görünümü vardır.
   Heimdal'ın yükselmeyi gördüğü andır.
 - Detay panelinde "Exploit hızı": ilk kamuya açıklamadan ilk public exploit'e, ilk silahlanmış exploit'e ve ilk sömürüye kaç gün
   geçtiği. Yalnızca açıklamadan önceki **sömürü** "0-day" diye yazılır; CVE kaydından önceki PoC "CVE kaydından N gün önce"dir
-  (eski kayıtlarda numara sonradan verilmiştir). İlk açıklama: CVE kaydının yayını, üretici/CERT bülteni (MSRC,
+  (kayıt çoğu zaman PoC'den sonra yayımlanır). İlk açıklama: CVE kaydının yayını, üretici/CERT bülteni (MSRC,
   Apple, Chrome, Android, Fortinet, Cisco, Palo Alto, Ivanti, CISA ICS), ZDI advisory'si ve Project Zero'nun yama
   tarihinden en erkeni. CVE kaydı çoğu zaman bültenden haftalar-aylar sonra yayımlanır (Chrome CVE-2019-5786: bülten
   Mart, kayıt Haziran); yalnızca kayda göre ölçülse 0-day'ler şişerdi. Sıralama: *exploit hızı*; filtre: *Diğer → Exploit hızı*.

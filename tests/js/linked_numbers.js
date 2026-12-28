@@ -8,7 +8,7 @@ const { statsPage, radarCards, num } = require("./stats_pages.js");
   for (const a of $("vendors").all(n => n.tag === "a"))
     out.push({ where: "üretici çubuğu", shown: num(a.attrs["aria-label"].match(/([\d.]+) E3/)[1]), url: a.attrs.href });
   const links = (id, where, rx) => {
-    for (const [, url, n] of $(id).innerHTML.matchAll(rx)) out.push({ where, shown: num(n), url: url.replace(/&amp;/g, "&") });
+    for (const [, url, n] of $(id).innerHTML.matchAll(rx)) out.push({ where, shown: num(n), url: url.replace(/&amp;/g, "&") });      // [^"]+: kaçırılmamış tırnak adresi keser
   };
   links("vendorsT", "üretici tablosu", /href="([^"]+)">[^<]*<\/a><\/td><td class="n">([\d.]+)</g);
   links("singleAll", "tek kurum", /href="([^"]+)">[^<\d]*([\d.]+) CVE/g);

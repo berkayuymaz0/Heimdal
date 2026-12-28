@@ -44,24 +44,25 @@ def stats():
     raised_24h: son yükselmesi son 24 saatte olan CVE'ler. Dönem içinde düşüp yeniden yükselen CVE bunda vardır ama
     dönemin başındaki seviyesini aşmadıysa events_24h'te yoktur; bu yüzden toplamları birkaç kayıt farklı olabilir."""
     conn = db.connect()
-    conn.execute("BEGIN")      # bütün sayılar aynı andan okunur
-    levels = {r[0]: r[1] for r in conn.execute(f"SELECT e_level, COUNT(*) FROM vulns WHERE {db.LISTED} GROUP BY e_level")}
-    risen = Counter(raised_since(conn, iso_since(24)).values())
-    poc = {r[0]: r[1] for r in conn.execute("SELECT verdict, COUNT(*) FROM poc_repos WHERE verdict IS NOT NULL"
-                                         " GROUP BY verdict")}
-    out = {
-        "levels": {str(k): levels.get(k, 0) for k in range(4)},
-        "events_24h": {str(k): risen[k] for k in range(1, 4)},
-        "raised_24h": listed_count(conn, levels="3,2,1", date_field="change", days="1"),
-        "published_exploitable_24h": listed_count(conn, date_field="published", days="1"),
-        "ransomware": listed_count(conn, levels=ALL_LEVELS, ransomware="1"),
-        "trending_48h": listed_count(conn, levels=ALL_LEVELS, trending="1"),
-        "poc_repos": poc,
-        "poc_suspicious_cves": listed_count(conn, levels=ALL_LEVELS, poc="suspicious"),
-        "total": sum(levels.values()),
-    }
-    conn.close()
-    return out
+    try:
+        conn.execute("BEGIN")      # bütün sayılar aynı andan okunur
+        levels = {r[0]: r[1] for r in conn.execute(f"SELECT e_level, COUNT(*) FROM vulns WHERE {db.LISTED} GROUP BY e_level")}
+        risen = Counter(raised_since(conn, iso_since(24)).values())
+        poc = {r[0]: r[1] for r in conn.execute("SELECT verdict, COUNT(*) FROM poc_repos WHERE verdict IS NOT NULL"
+                                             " GROUP BY verdict")}
+        return {
+            "levels": {str(k): levels.get(k, 0) for k in range(4)},
+            "events_24h": {str(k): risen[k] for k in range(1, 4)},
+            "raised_24h": listed_count(conn, levels="3,2,1", date_field="change", days="1"),
+            "published_exploitable_24h": listed_count(conn, date_field="published", days="1"),
+            "ransomware": listed_count(conn, levels=ALL_LEVELS, ransomware="1"),
+            "trending_48h": listed_count(conn, levels=ALL_LEVELS, trending="1"),
+            "poc_repos": poc,
+            "poc_suspicious_cves": listed_count(conn, levels=ALL_LEVELS, poc="suspicious"),
+            "total": sum(levels.values()),
+        }
+    finally:
+        conn.close()
 
 
 SPEED_BUCKETS = [("0–7 gün", 0, 7), ("8–30 gün", 8, 30), ("31–90 gün", 31, 90), ("91–365 gün", 91, 365),
@@ -155,12 +156,14 @@ def kev_lead(conn, since_date: str) -> dict:
 def stats_series(days: int = Query(90, ge=7, le=365)):
     """İstatistik sayfası verisi. Dönem UTC günleriyledir: since gününün başından şu ana kadar (son gün yarımdır).
     Listede görünmeyen CVE'ler (geri çekilmiş, kaydı olmayan) hiçbir sayıya girmez.
-    events_since: Heimdal'ın olay kaydetmeye başladığı gün; öncesinde yükselme sayısı sıfır değil, bilinmiyordur."""
+    events_since: Heimdal'ın kayda başladığı gün (ilk olay ya da ilk görülen CVE, hangisi önceyse); öncesinde yükselme sayısı sıfır değil, bilinmiyordur."""
     conn = db.connect()
     since = iso_since(days * 24)[:10]
     try:
         conn.execute("BEGIN")      # bütün sayılar aynı andan okunur
-        first_event = conn.execute("SELECT MIN(at) FROM events").fetchone()[0]
+        # İlk tarama olay yazmaz: kayıt, ilk olaydan önce ilk CVE'nin görülmesiyle başlamıştır
+        started = min(filter(None, (conn.execute("SELECT MIN(at) FROM events").fetchone()[0],
+                                    conn.execute("SELECT MIN(first_seen) FROM vulns").fetchone()[0])), default=None)
         ups = conn.execute(
             "SELECT substr(e.at, 1, 10) d, e.new_level, COUNT(DISTINCT e.cve_id) FROM events e JOIN vulns v USING (cve_id)"
             f" WHERE {RISE_SQL} AND e.at >= ? AND {db.LISTED} GROUP BY d, e.new_level", (since,)).fetchall()
@@ -200,7 +203,7 @@ def stats_series(days: int = Query(90, ge=7, le=365)):
     for d, n in kev:
         daily.setdefault(d, {"date": d, "1": 0, "2": 0, "3": 0, "kev": 0})["kev"] = n
     return {
-        "days": days, "since": since, "events_since": first_event and first_event[:10],
+        "days": days, "since": since, "events_since": started and started[:10],
         "daily": sorted(daily.values(), key=lambda x: x["date"]),
         "vendors": _merge_vendors(vendor_rows)[:15],
         "sources": sorted(sources.values(), key=lambda x: -(x["active"] + x["weaponized"] + x["poc"])),

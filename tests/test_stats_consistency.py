@@ -2,6 +2,7 @@
 import json
 import random
 import shutil
+import sqlite3
 import subprocess
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -111,6 +112,30 @@ def test_series_returns_events_since(conn, get):
     assert d["events_since"] == day(200) and [x["date"] for x in d["daily"]] == [day(3)]
 
 
+def test_recording_starts_with_the_first_seen_cve(conn, get):
+    """İlk tarama yükselme olayı yazmaz: kayıt, ilk olaydan önce ilk görülen CVE ile başlamıştır."""
+    vuln(conn, "CVE-2026-0001", 0, first_seen=iso(24 * 9))
+    assert get("/api/stats/series", days=30)["events_since"] == day(9)
+    vuln(conn, "CVE-2026-0002", 3, first_seen=iso(24 * 5))
+    event(conn, "CVE-2026-0002", 0, 3, iso(24 * 4))
+    assert get("/api/stats/series", days=30)["events_since"] == day(9)
+
+
+def test_stats_closes_its_connection_on_error(conn, monkeypatch):
+    from api.routes import stats
+    opened, connect = [], db.connect
+
+    def tracked():
+        opened.append(connect())
+        return opened[-1]
+    monkeypatch.setattr(stats.db, "connect", tracked)
+    monkeypatch.setattr(stats, "raised_since", lambda *a: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        stats.stats()
+    with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+        opened[0].execute("SELECT 1")
+
+
 def test_period_is_whole_utc_days(conn, get):
     """Dönemin ilk günü de tamdır: gün, isteğin yapıldığı saatten kesilmez."""
     vuln(conn, "CVE-2026-0001", 3)
@@ -207,10 +232,13 @@ def linked_numbers(stats: dict, series: dict) -> list[dict]:
     return json.loads(r.stdout)
 
 
+ODD_VENDOR = 'Şirket & "Oğul" %20 + #1 <A.Ş.>'         # adreste ve HTML'de özel olan karakterler
+
+
 @pytest.mark.skipif(shutil.which("node") is None, reason="node yüklü değil")
 def test_every_linked_number_equals_its_list(conn, get):
     rng = random.Random(26)
-    vendors = ("Acme", "Acme Inc.", "ACME", "Cisco", "Cisco Systems", "Fortinet", "n/a", None)
+    vendors = ("Acme", "Acme Inc.", "ACME", "Cisco", "Cisco Systems", "Fortinet", ODD_VENDOR, "n/a", None)
     for i in range(400):
         cve, ago = f"CVE-2026-{1000 + i}", rng.choice((1, 20, 30, 24 * 5))
         level = rng.choice((0, 1, 2, 3, 3))
@@ -237,6 +265,8 @@ def test_every_linked_number_equals_its_list(conn, get):
     assert places == {"kart:level3", "kart:level2", "kart:level1", "kart:all_levels", "kart:urgent24", "kart:new24",
                       "kart:ransomware", "kart:trending", "kart:suspicious", "üretici çubuğu", "üretici tablosu",
                       "tek kurum", "çelişki"}
+    for where in ("üretici çubuğu", "üretici tablosu"):
+        assert ODD_VENDOR in [dict(parse_qsl(urlsplit(n["url"]).query)).get("vendor") for n in numbers if n["where"] == where]
     for n in numbers:
         assert n["shown"] > 0, n                          # veri her sayıyı sınıyor
         assert get("/api/vulns", **dict(parse_qsl(urlsplit(n["url"]).query)))["total"] == n["shown"], n
