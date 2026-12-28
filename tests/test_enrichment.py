@@ -246,7 +246,14 @@ def since(conn):
     return datetime.strptime(keys(conn, "since:")[0][6:], nvd.FMT).replace(tzinfo=timezone.utc)
 
 
-def test_nvd_incremental_resumes_after_budget(dbx, api):  # noqa: F811
+class FrozenClock(datetime):
+    @classmethod
+    def now(cls, tz=None):
+        return NOW
+
+
+def test_nvd_incremental_resumes_after_budget(dbx, api, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(nvd, "datetime", FrozenClock)       # iki tur arasında saniye değişirse sıradaki pencere de okunur
     set_state(dbx, f"since:{ts(days=1)}")
     api.items = many(5000)
     assert run(dbx, 2)["status"] == "ok"

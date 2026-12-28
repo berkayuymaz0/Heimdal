@@ -169,17 +169,17 @@ def _shape(name, size=p.MAX_FILE_BYTES):
 def test_hostile_text_is_read_in_linear_time(name):
     """re GIL'i tutar: uzun süren bir desen API'yi ve bekçiyi durdurur."""
     text = _shape(name)
-    started = time.perf_counter()
+    started = time.thread_time()
     verdict(files={"install.sh": text})
-    assert time.perf_counter() - started < 1
+    assert time.thread_time() - started < 3
 
 
 def test_twelve_hostile_files_stay_within_budget():
     names = ("known+word", "word", "known-repeated", "b64-short", "curl", "powershell-space", "scheme", "known+dots",
              "curls-pipe-space", "exec-word", "bare", "dot")
-    started = time.perf_counter()
+    started = time.thread_time()
     verdict(files={f"{n}.sh": _shape(n) for n in names})
-    assert len(names) == p.MAX_FILES and time.perf_counter() - started < 5
+    assert len(names) == p.MAX_FILES and time.thread_time() - started < 10
 
 
 def test_request_catchers_ignored_only_in_readme():

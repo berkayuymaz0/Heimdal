@@ -1,4 +1,5 @@
 """Kesinti ve yanlış veri korumaları: tarama motoru, snapshot koruması, kısmi hatalar, push gönderimi, şema."""
+import json
 import sqlite3
 import threading
 import time
@@ -406,3 +407,13 @@ def test_circl_oversized_page_is_split(monkeypatch):
     pages = list(CirclCollector()._pages("seen", "2026-11-27"))
     assert [s["uuid"] for p in pages for s in p] == [r["uuid"] for r in rows]
     assert calls == [(1, 1000), (2, 1000)] + [(p, 100) for p in range(11, 21)] + [(3, 1000)]
+
+
+def test_deeply_nested_cve_record_is_only_unreadable(monkeypatch):
+    """Binlerce iç içe köşeli ayraç json'da ValueError değil RecursionError verir: turu değil yalnızca o kaydı durdurur."""
+    from collectors import cvelist
+    body = "[" * 200_000
+    monkeypatch.setattr(cvelist, "http_get", lambda *a, **k: type("R", (), {"json": lambda self: json.loads(body)})())
+    with pytest.raises(RecursionError):
+        json.loads(body)
+    assert cvelist._fetch("CVE-2026-0001") == ("CVE-2026-0001", None, cvelist.UNDECODABLE)

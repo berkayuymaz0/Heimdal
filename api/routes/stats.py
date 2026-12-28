@@ -115,7 +115,6 @@ def _merge_vendors(rows) -> list[dict]:
             for g in sorted(groups.values(), key=lambda g: -g["count"])]
 
 
-# CISA'nın kendi kayıtları ve KEV'i aktaran kaynaklar "önce" sayılmaz (EUVD, KEV verisini otomatik aktarır)
 # CISA'nın kendi kayıtları (KEV, SSVC kararı, ICS bildirimi ve CIRCL'deki CISA KEV kopyası) "KEV'den önce" sayılmaz.
 # Başka kaynakların KEV kopyaları ayrıca elenmez: kopya, kaynağından önce tarihli olamaz. ENISA bazen KEV'den önce
 # listeler (EUVD'nin "exploited since" tarihi sonradan KEV gününe kayabilir; ilk görülen tarih saklanır).

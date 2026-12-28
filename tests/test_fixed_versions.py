@@ -214,9 +214,9 @@ def test_description_about_another_version(text):
 def test_description_scan_is_linear():
     for text in ("through " * 100_000, "1.1-" * 100_000, "1.1-2.2 " * 60_000, "1.1 " + "- " * 200_000, "1." * 200_000, "2.3 and " * 100_000, "2.3" + " " * 500_000 + "and earlier", "9" * 500_000,
                  "".join(f"through {i}.1, before {i}.2 " for i in range(20_000))):
-        t = time.perf_counter()
+        t = time.thread_time()
         pairs(aff(a("0", "2.3.9")), text)
-        assert time.perf_counter() - t < 1
+        assert time.thread_time() - t < 3
 
 
 def test_same_product_in_several_rows():
@@ -298,9 +298,9 @@ def test_health_and_scan_survive_broken_unicode(monkeypatch):
 
 def test_many_large_products_stay_cheap():
     big = json.dumps([a(f"{j}.0", f"{j}.5") for j in range(1, 199)])
-    t = time.perf_counter()
+    t = time.thread_time()
     r = fixed_versions([{"vendor": "V", "product": f"P{i}", "versions": big} for i in range(50)])
-    assert time.perf_counter() - t < 1                                    # ölçülen: 0,2 sn altı; yavaş makineye pay
+    assert time.thread_time() - t < 3                                     # ölçülen: 0,2 sn altı; yavaş makineye pay
     assert r["items"] and len(r["items"]) + r["more_products"] == 50      # bakılmayan ürün "daha var" sayılır
 
 

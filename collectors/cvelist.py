@@ -281,7 +281,7 @@ def _fetch(cve: str, deadline: float = RECORD_DEADLINE) -> tuple[str, dict | Non
         return cve, None, str(status) if status in (404, 429) else str(e)
     try:
         rec = r.json()
-    except ValueError:
+    except (ValueError, RecursionError):      # RecursionError: aşırı iç içe JSON
         rec = None
     return (cve, rec, None) if isinstance(rec, dict) else (cve, None, UNDECODABLE)
 
@@ -327,8 +327,8 @@ class CveListCollector(Collector):
     refresh_limit = 100          # her turda yeniden okunan en eski kayıt (değişenlere ve birikime ek)
     refresh_after_hours = 24     # bundan yeni okunmuş kayıt yenilenmez
     first_run_days = 3
-    missing_recheck_days = 7
-    delta_overlap_minutes = 30   # deltaLog yayın/önbellek gecikmesine karşı örtüşme   # kaydı bulunamayan (rezerve/hatalı) CVE'ler bu sıklıkla yeniden denenir
+    missing_recheck_days = 7     # kaydı bulunamayan (rezerve/hatalı) CVE'ler bu sıklıkla yeniden denenir
+    delta_overlap_minutes = 30   # deltaLog yayın/önbellek gecikmesine karşı örtüşme
 
     # _delta_cves'in bu turda bulduğu: kaydedilecek ETag, yeni imleç, deltaLog'un kapsamadığı aralık (başı, sonu)
     _pending: dict = {}

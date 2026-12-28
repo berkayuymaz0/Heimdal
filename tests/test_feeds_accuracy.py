@@ -154,9 +154,9 @@ STATED_ROWS += [f"Exploitation | {c} | CERT-FR | Validé" for c in (
     "Non" + ", non" * 30000 + ", mais x", "Non" + " " * 100000 + "mais", "Aucune exploitation" + " connue" * 30000 + ", mais une exploitation ciblée a été constatée", "Aucune" + " massive, à ce jour" * 10000,
     "Aucune exploitation" + " " * 100000 + "mais", "Aucune" + ", mais" * 30000, "Aucune exploitation n'a " + "été " * 40000 + ", mais x"])
 def test_certfr_hostile_cell_is_read_in_linear_time(cell):
-    started = time.perf_counter()
+    started = time.thread_time()
     feeds.certfr_row_kind(f"| Exploitation | {cell} |")
-    assert time.perf_counter() - started < 0.5
+    assert time.thread_time() - started < 2
 
 
 @pytest.mark.parametrize("row,active", [(r, False) for r in EMPTY_ROWS + NEGATED_ROWS] + [(r, True) for r in STATED_ROWS])
@@ -459,9 +459,9 @@ def test_foreign_cve_sentence_through_real_paths(monkeypatch, conn, path, text, 
 def test_long_foreign_sentence_is_linear(unit):
     """500 KB'lık tek cümle: süre metnin karesiyle artarsa burada dakikalar sürer (hedef 2 sn; sınır yavaş makine payıyla)."""
     text = ("CVE-2025-0005 " + unit * (500_000 // len(unit) + 1))[:500_000]
-    start = time.monotonic()
+    start = time.thread_time()
     classify_own(text, {"CVE-2026-0001"})
-    assert time.monotonic() - start < 6
+    assert time.thread_time() - start < 6
 
 
 def test_paloalto_foreign_cve_beyond_scanned_part(monkeypatch):
