@@ -149,9 +149,12 @@ def renew(conn, old_endpoint: str, endpoint: str, p256dh: str, auth: str) -> boo
     """Tarayıcının yenilediği aboneliği eskisinin yerine koyar; tercihler (eşik, gündem) eski kayıttan gelir. Eski
     kayıt yoksa False. Tek işlemdir ve kayıt sayısını artırmaz; yeni adres zaten kayıtlıysa iki kayıt birleşir.
     Değerler doğrulanmış olmalı (valid_endpoint, valid_subscription)."""
+    lookup = "SELECT 1 FROM push_subscriptions WHERE endpoint = ?"
+    if not conn.execute(lookup, (old_endpoint,)).fetchone():
+        return False   # bilinmeyen adres yazma kilidi almasın
     try:
         conn.execute("BEGIN IMMEDIATE")
-        found = conn.execute("SELECT 1 FROM push_subscriptions WHERE endpoint = ?", (old_endpoint,)).fetchone()
+        found = conn.execute(lookup, (old_endpoint,)).fetchone()   # bu arada silinmiş ya da taşınmış olabilir
         if found:
             if endpoint != old_endpoint:
                 conn.execute("DELETE FROM push_subscriptions WHERE endpoint = ?", (endpoint,))
@@ -183,10 +186,11 @@ def _push(sub_row, payload: dict) -> tuple[bool, int | None]:
         return True, None
     except WebPushException as e:
         status = getattr(e.response, "status_code", None)
-        log.warning("push başarısız (%s): %s", status, e)
+        # Ayrıntı yazılmaz: servisin yanıtı da ağ hatasının metni de abonelik adresini (gizli) içerebilir
+        log.warning("push başarısız (%s): %s", status, type(e).__name__)
         return False, status
     except Exception as e:  # ağ hatası, zaman aşımı
-        log.warning("push başarısız: %s", type(e).__name__)   # metni abonelik adresini (gizli) içerebilir
+        log.warning("push başarısız: %s", type(e).__name__)
         return False, None
 
 
@@ -203,8 +207,10 @@ def _record(conn, endpoint: str, results: list[tuple[bool, int | None]]) -> None
 
 
 def send(conn, sub_row, payload: dict) -> bool:
+    """Tek bildirim (test düğmesi). Tarama turu olmadığı için başarısızlığı tur sayacına yazılmaz."""
     ok, status = _push(sub_row, payload)
-    _record(conn, sub_row["endpoint"], [(ok, status)])
+    if ok or status in (404, 410):
+        _record(conn, sub_row["endpoint"], [(ok, status)])
     return ok
 
 

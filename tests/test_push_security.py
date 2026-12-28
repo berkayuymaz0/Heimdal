@@ -86,14 +86,14 @@ def test_keys_accepted_with_and_without_padding():
 class FakePushService(BaseAdapter):
     """Ağ yerine geçer; istenen durum kodunu döner ve istekleri kaydeder."""
 
-    def __init__(self, status, headers=None):
+    def __init__(self, status, headers=None, body=b""):
         super().__init__()
-        self.status, self.headers, self.calls = status, headers or {}, []
+        self.status, self.headers, self.body, self.calls = status, headers or {}, body, []
 
     def send(self, request, **kw):
         self.calls.append(request.url)
         r = requests.Response()
-        r.status_code, r.url, r.request, r._content = self.status, request.url, request, b""
+        r.status_code, r.url, r.request, r._content = self.status, request.url, request, self.body
         r.headers.update(self.headers)
         return r
 
@@ -107,8 +107,8 @@ def push_service(tmp_path, monkeypatch):
     monkeypatch.setattr(notifier, "KEY_PATH", tmp_path / "vapid.pem")
     notifier._vapid()
 
-    def make(status, headers=None):
-        fake = FakePushService(status, headers)
+    def make(status, headers=None, body=b""):
+        fake = FakePushService(status, headers, body)
         monkeypatch.setattr(notifier._PUSH_SESSION, "adapters", {"https://": fake, "http://": fake})
         return fake
     return make

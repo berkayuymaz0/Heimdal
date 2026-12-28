@@ -6,7 +6,7 @@ const src = fs.readFileSync(__dirname + "/../../web/sw.js", "utf8");
 console.warn = () => {};   // yenileme hatası senaryosunun günlüğü çıktıyı kirletmesin
 const on = {}, shown = [], opened = [];
 // Abonelik yenileme için sahte tarayıcı ve sunucu; her senaryo ayarlar
-const cache = {}, push_ = { current: null, granted: true }, server = { renew: 200, sent: [] };
+const cache = {}, push_ = { current: null, granted: true, made: 0 }, server = { renew: 200, sent: [] };
 new Function("self", src)({
   addEventListener: (name, fn) => { on[name] = fn; },
   skipWaiting() {},
@@ -14,6 +14,7 @@ new Function("self", src)({
   registration: { showNotification: async (title, opts) => { shown.push({ title, ...opts }); }, pushManager: {
     getSubscription: async () => push_.current,
     subscribe: async o => {
+      push_.made++;
       if (!push_.granted) throw new Error("NotAllowedError");
       assert.deepStrictEqual([...o.applicationServerKey], [1, 2, 3]);
       return sub("abone");
@@ -79,6 +80,9 @@ async function push(payload) {
     [renewed("eski", "yeni"), [S, { subscription: { endpoint: "yeni" }, min_level: 2, notify_trending: true }]]);
   // Tercih bilinmiyorsa uydurulmaz: sonraki sayfa açılışı kaydeder
   assert.deepStrictEqual(await change({ newSubscription: sub("yeni") }), []);
+  // Eski adres hiç bilinmiyorsa abonelik de oluşturulmaz (sunucuya bildirilemeyecek sahipsiz abonelik kalırdı)
+  push_.made = 0;
+  assert.deepStrictEqual([await change({}), push_.made], [[], 0]);
   assert.deepStrictEqual(await change({ oldSubscription: sub("eski"), newSubscription: sub("yeni") }, { renew: 404 }), [renewed("eski", "yeni")]);
   // Sunucu hatasında ya da izin geri alınmışsa saklanan bilgi değişmez, hata dışarı sızmaz
   assert.deepStrictEqual(await change({ oldSubscription: sub("eski"), newSubscription: sub("yeni") }, { saved: prefs, renew: 500 }), [renewed("eski", "yeni")]);

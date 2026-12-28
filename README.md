@@ -315,7 +315,8 @@ seviyelerle listelenir. Aktif sömürü (E3) içeren yükselme bildirimi ekranda
 Bir kaynağın ilk çalıştırması (bootstrap) bildirim üretmez.
 
 Panel sunucudaki durumu gösterir. Sayfa açılışında abonelik sunucuya sorulur (`POST /api/push/status`); kayıt silinmişse
-kayıtlı eşikle, izin sormadan yeniden yapılır. Tarayıcı aboneliği yenilerse (`pushsubscriptionchange`) ya da VAPID anahtarı
+tarayıcıdan yeni bir abonelik alınıp kayıtlı eşikle, izin sormadan yeniden yapılır; yarıda kesilen yenileme sonraki
+açılışta tamamlanır. Test düğmesinin başarısızlığı 5 tur sayımına girmez. Tarayıcı aboneliği yenilerse (`pushsubscriptionchange`) ya da VAPID anahtarı
 değişmişse yeni adres eskisinin yerine geçer (`POST /api/push/renew`), eşik ve gündem tercihi korunur. Abonelik adresi
 gizli bilgi sayılır: yalnızca istek gövdesinde gönderilir, günlüğe yazılmaz.
 

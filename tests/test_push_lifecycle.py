@@ -9,7 +9,7 @@ pytest.importorskip("httpx2")
 from fastapi.testclient import TestClient  # noqa: E402
 
 from core import db, notifier  # noqa: E402
-from tests.test_push_security import AU, K, OK, _sub, mod  # noqa: E402, F401
+from tests.test_push_security import AU, K, OK, _real_key, _sub, mod, push_service  # noqa: E402, F401
 
 OLD, NEW = OK, "https://fcm.googleapis.com/fcm/send/yeni"
 SECRET = "https://fcm.googleapis.com/fcm/send/gizli-adres"
@@ -94,6 +94,26 @@ def test_gone_removes_at_once(round_, status, pos):
     assert _rows() == []
 
 
+def test_test_message_does_not_use_up_rounds(monkeypatch):
+    """Test düğmesi tur değildir: başarısızlığı sayaca yazılmaz; ulaşması sıfırlar, iptal edilmiş abonelik silinir."""
+    _save(OLD)
+    conn = db.connect()
+
+    def send(result):
+        monkeypatch.setattr(notifier, "_push", lambda s, p: result)
+        ok = notifier.send(conn, conn.execute("SELECT * FROM push_subscriptions").fetchone(), {})
+        conn.commit()
+        return ok
+    for result in [BAD] * notifier.MAX_FAILS + [(False, None)]:
+        assert send(result) is False
+    assert [r["fail_count"] for r in _rows()] == [0]
+    conn.execute("UPDATE push_subscriptions SET fail_count = 4")
+    assert send(BAD) is False and [r["fail_count"] for r in _rows()] == [4]
+    assert send(GOOD) is True and [r["fail_count"] for r in _rows()] == [0]
+    assert send(GONE) is False and _rows() == []
+    conn.close()
+
+
 def test_network_error_log_hides_endpoint(monkeypatch, caplog):
     def fail(*a, **kw):
         raise OSError(f"Max retries exceeded with url: {SECRET}")
@@ -165,6 +185,17 @@ def test_renew_is_atomic(tmp_path):
     assert _rows() == before
 
 
+def test_renew_unknown_does_not_wait_for_writer(tmp_path):
+    """Bilinmeyen eski adres yazma kilidi istemez: tarama yazarken de hemen yanıtlanır."""
+    writer, conn = db.connect(), db.connect()
+    conn.execute("PRAGMA busy_timeout = 0")
+    writer.execute("BEGIN IMMEDIATE")
+    assert notifier.renew(conn, OLD, *notifier.valid_subscription(_sub(NEW))) is False
+    writer.rollback()
+    writer.close()
+    conn.close()
+
+
 # ---------------- durum ----------------
 
 def test_status(mod):
@@ -202,10 +233,14 @@ def test_new_endpoints_respect_body_limit(mod, path):
     assert r.status_code == 413
 
 
-def test_endpoint_stays_out_of_logs(mod, caplog):
+def test_endpoint_stays_out_of_logs(mod, caplog, push_service):
     c = TestClient(mod.app)
     with caplog.at_level(logging.INFO):
         c.post("/api/push/status", json={"endpoint": SECRET})
         c.post("/api/push/renew", json={"old_endpoint": SECRET, "subscription": _sub(NEW)})
         c.post("/api/push/renew", json={"old_endpoint": SECRET, "subscription": "x"})
-    assert "gizli-adres" not in caplog.text
+        # Push servisinin hata yanıtı adresi yineleyebilir
+        _save(SECRET, p256dh=_real_key())
+        push_service(404, body=b"no such subscription: /fcm/send/gizli-adres")
+        assert c.post("/api/push/test", json={"endpoint": SECRET}).status_code == 502
+    assert "404" in caplog.text and "gizli-adres" not in caplog.text

@@ -13,20 +13,25 @@ const reply = (status, body) => ({ ok: status < 400, status, json: async () => {
 const KEY = "AQID", bytes = (...b) => Uint8Array.from(b).buffer;   // "AQID" = 1, 2, 3
 
 // server: { "/api/push/status": gövde => yanıt, ... }; verilmeyen uç 200 {ok: true} döner
-async function open({ sub = null, permission = "granted", server = {}, stored = {}, register = "ok", subscribe } = {}) {
-  const els = {}, calls = [], toasts = [], saved = { ...stored }, cached = {}, asked = [];
+// browser: sayfa açılışları arasında kalan tarayıcı durumu (abonelik, localStorage, Cache Storage); iki açılışta aynısı verilir
+async function open({ sub = null, permission = "granted", server = {}, stored = {}, register = "ok", subscribe, unsubscribe,
+  storage = "ok", browser = { current: null, n: 0, saved: { ...stored }, cached: {} } } = {}) {
+  const els = {}, calls = [], toasts = [], asked = [], { saved, cached } = browser;
   const el = id => els[id] ??= { id, textContent: "", innerHTML: "", disabled: false, value: "3", checked: false, open: false,
     attrs: {}, on: null, setAttribute(k, v) { this.attrs[k] = v; }, classList: { toggle: (c, v) => { el(id).on = v; } } };
-  let current = null, n = 0;
   const make = (endpoint, key) => ({ endpoint, options: { applicationServerKey: key }, toJSON: () => ({ endpoint }),
-    unsubscribe: async () => { calls.push(["tarayıcı:iptal", endpoint]); current = null; return true; } });
-  if (sub) current = make(sub.endpoint, "key" in sub ? sub.key : bytes(1, 2, 3));
+    unsubscribe: async () => {
+      if (unsubscribe) return unsubscribe();
+      calls.push(["tarayıcı:iptal", endpoint]); browser.current = null; return true;
+    } });
+  if (sub) browser.current = { endpoint: sub.endpoint, key: "key" in sub ? sub.key : bytes(1, 2, 3) };
   const reg = { pushManager: {
-    getSubscription: async () => current,
+    getSubscription: async () => browser.current && make(browser.current.endpoint, browser.current.key),
     subscribe: async o => {
       if (subscribe) return subscribe();
       calls.push(["tarayıcı:abone", [...o.applicationServerKey].join()]);
-      return current = make(`yeni-${++n}`, o.applicationServerKey.buffer);
+      browser.current = { endpoint: `yeni-${++browser.n}`, key: o.applicationServerKey.buffer };
+      return make(browser.current.endpoint, browser.current.key);
     } } };
   const env = {
     navigator: { serviceWorker: { ready: Promise.resolve(reg), register: async () => {
@@ -36,7 +41,8 @@ async function open({ sub = null, permission = "granted", server = {}, stored = 
     window: { PushManager: {}, Notification: {}, isSecureContext: true },
     Notification: { permission, requestPermission: async () => { asked.push(1); return permission; } },
     document: { getElementById: el },
-    localStorage: { getItem: k => saved[k] ?? null, setItem: (k, v) => { saved[k] = v; } },
+    localStorage: storage !== "ok" ? new Proxy({}, { get() { throw new Error("SecurityError"); } })
+      : { getItem: k => saved[k] ?? null, setItem: (k, v) => { saved[k] = String(v); }, removeItem: k => { delete saved[k]; } },
     caches: { open: async () => ({ put: async (k, r) => { cached[k] = await r.json(); }, delete: async k => delete cached[k] }) },
     fetch: async (url, opt = {}) => {
       const body = opt.body ? JSON.parse(opt.body) : undefined;
@@ -50,21 +56,47 @@ async function open({ sub = null, permission = "granted", server = {}, stored = 
   await settle();
   const click = async id => { await el(id).onclick(); await settle(); };
   const to = url => calls.filter(c => c[0] === url).map(c => c[1]);
-  return { el, calls, toasts, saved, cached, asked, click, to };
+  return { el, calls, toasts, saved, cached, asked, click, to, state: () => el("pushState").textContent };
 }
+// Kayıtları tutan sunucu: rows adres -> eşik; cap kota; fail[uç] = kaç istek 500 alacak
+function backend(rows, { cap = 99 } = {}) {
+  const fail = {}, bodies = [], on = (name, fn) => ["/api/push/" + name, b => {
+    bodies.push(name);
+    if (fail[name] > 0) { fail[name]--; return reply(500); }
+    return fn(b);
+  }];
+  const server = Object.fromEntries([
+    on("status", b => reply(200, { known: b.endpoint in rows, min_level: rows[b.endpoint] ?? null, notify_trending: false })),
+    on("renew", b => {
+      if (!(b.old_endpoint in rows)) return reply(404, { detail: "Abonelik bulunamadı" });
+      const level = rows[b.old_endpoint];
+      delete rows[b.old_endpoint]; rows[b.subscription.endpoint] = level;
+      return reply(200, { ok: true });
+    }),
+    on("subscribe", b => {
+      if (!(b.subscription.endpoint in rows) && Object.keys(rows).length >= cap) return reply(503, { detail: "Abonelik kapasitesi dolu" });
+      rows[b.subscription.endpoint] = b.min_level;
+      return reply(200, { ok: true });
+    }),
+    on("unsubscribe", b => { delete rows[b.endpoint]; return reply(200, { ok: true }); }),
+  ]);
+  return { rows, server, fail };
+}
+const GONE = () => reply(404, { detail: "Abonelik bulunamadı" });
 const status = (known, min_level = null, notify_trending = false) => () => reply(200, { known, min_level, notify_trending });
 
 (async () => {
   // 1) Sunucu aboneliği bilmiyorsa kayıtlı tercihle bir kez, izin sormadan yeniden kaydedilir
-  let p = await open({ sub: { endpoint: "a" }, server: { "/api/push/status": status(false) },
+  let p = await open({ sub: { endpoint: "a" }, server: { "/api/push/status": status(false), "/api/push/renew": GONE },
     stored: { pushLevel: "2", pushTrend: "1" } });
-  assert.deepStrictEqual(p.to("/api/push/subscribe"), [{ subscription: { endpoint: "a" }, min_level: 2, notify_trending: true }]);
+  assert.deepStrictEqual(p.to("/api/push/subscribe"), [{ subscription: { endpoint: "yeni-1" }, min_level: 2, notify_trending: true }],
+    "ölü olabilecek adres yeniden kaydedilmez, yenisi alınır");
   assert.strictEqual(p.el("pushState").textContent, "açık (E2 ve üstü + gündem)");
   assert.deepStrictEqual([p.asked, p.toasts], [[], []]);
-  assert.deepStrictEqual(Object.values(p.cached), [{ endpoint: "a", min_level: 2, notify_trending: true }]);
+  assert.deepStrictEqual(Object.values(p.cached), [{ endpoint: "yeni-1", min_level: 2, notify_trending: true }]);
 
   // 2) Yeniden kayıt reddedilirse "açık" denmez, tekrar denenmez; elle açılabilir
-  p = await open({ sub: { endpoint: "a" }, server: { "/api/push/status": status(false),
+  p = await open({ sub: { endpoint: "a" }, server: { "/api/push/status": status(false), "/api/push/renew": GONE,
     "/api/push/subscribe": () => reply(503, { detail: "Abonelik kapasitesi dolu" }) } });
   assert.strictEqual(p.to("/api/push/subscribe").length, 1);
   assert.ok(p.el("pushState").textContent.startsWith("sunucuda kayıtlı değil"));
@@ -101,8 +133,9 @@ const status = (known, min_level = null, notify_trending = false) => () => reply
   assert.deepStrictEqual(p.to("/api/push/subscribe"), [{ subscription: { endpoint: "yeni-1" }, min_level: 1, notify_trending: false }]);
   // Yeni abonelik alınamazsa kullanıcı öğrenir, panel "açık" kalmaz
   p = await open({ sub: { endpoint: "a", key: bytes(9) }, subscribe: async () => { throw new Error("AbortError"); } });
-  assert.strictEqual(p.el("pushState").textContent, "kapalı");
-  assert.deepStrictEqual(p.toasts, ["Bildirim aboneliği yenilenemedi; bildirimleri yeniden açın"]);
+  assert.strictEqual(p.state(), "yenileme yarım kaldı, bildirim gelmez (sayfa yeniden açılınca denenir)");
+  assert.deepStrictEqual(p.toasts, ["Bildirim aboneliği yenilenemedi; sayfa yeniden açılınca denenecek"]);
+  assert.deepStrictEqual([p.el("pushEnable").disabled, p.el("pushDisable").disabled, p.el("pushTest").disabled], [false, false, true]);
   // Anahtarını bildirmeyen tarayıcıda abonelik yerinde kalır
   p = await open({ sub: { endpoint: "a", key: null }, server: { "/api/push/status": status(true, 3) } });
   assert.strictEqual(p.to("tarayıcı:iptal").length, 0);
@@ -138,11 +171,25 @@ const status = (known, min_level = null, notify_trending = false) => () => reply
   p = await open({ sub: { endpoint: "a" }, server: { "/api/push/status": status(true, 3), "/api/push/test": () => reply(500) } });
   await p.click("pushTest");
   assert.deepStrictEqual(p.toasts, ["Test başarısız: sunucu 500"]);
-  // Abonelik bu arada silindiyse panel "açık" kalmaz
-  p = await open({ sub: { endpoint: "a" }, server: { "/api/push/status": status(true, 3),
-    "/api/push/test": () => reply(404, { detail: "Abonelik bulunamadı" }) } });
-  await p.click("pushTest");
-  assert.ok(p.el("pushState").textContent.startsWith("sunucuda kayıtlı değil"));
+  // Hata aboneliğin silinmesiyse (kayıt yok ya da push servisi 410 dedi) panel "açık" kalmaz; yeniden kayıt yapılmaz
+  for (const code of [404, 502]) {
+    const b = backend({ a: 3 });
+    p = await open({ sub: { endpoint: "a" }, server: { ...b.server, "/api/push/test": () => { delete b.rows.a; return reply(code, { detail: "yok" }); } } });
+    p.el("pushLevel").value = "1";
+    await p.click("pushTest");
+    assert.ok(p.state().startsWith("sunucuda kayıtlı değil"), p.state());
+    assert.deepStrictEqual([p.to("/api/push/subscribe"), b.rows, p.el("pushLevel").value], [[], {}, "1"]);
+    // Elle açılınca ölü adres değil yenisi kaydedilir
+    await p.click("pushEnable");
+    assert.deepStrictEqual([b.rows, p.state()], [{ "yeni-1": 1 }, "açık (E1 ve üstü)"]);
+  }
+  // Test hatasından sonra durum da alınamazsa "açık" denmez
+  {
+    const b = backend({ a: 3 });
+    p = await open({ sub: { endpoint: "a" }, server: { ...b.server, "/api/push/test": () => { b.fail.status = 1; return reply(502, { detail: "x" }); } } });
+    await p.click("pushTest");
+    assert.strictEqual(p.state(), "durum sunucudan alınamadı");
+  }
 
   // 10) Kapatma: önce tarayıcı aboneliği biter; sunucuya ulaşılamasa da sonraki açılışta geri gelmez
   p = await open({ sub: { endpoint: "a" }, server: { "/api/push/status": status(true, 3),
@@ -150,5 +197,82 @@ const status = (known, min_level = null, notify_trending = false) => () => reply
   await p.click("pushDisable");
   assert.deepStrictEqual(p.calls.slice(-2).map(c => c[0]), ["tarayıcı:iptal", "/api/push/unsubscribe"]);
   assert.deepStrictEqual([p.el("pushState").textContent, p.toasts, p.cached], ["kapalı", ["Bildirimler kapatıldı"], {}]);
+
+  // 11) Yarım kalan yenileme sonraki açılışta tamamlanır; tercih sunucudaki kayıttan gelir (yereldeki eski değerden değil)
+  const oldKey = { endpoint: "a", key: bytes(9) }, dead = async () => { throw new Error("AbortError"); };
+  const fresh = () => ({ current: null, n: 0, saved: { pushLevel: "3" }, cached: {} });
+  const never = () => new Promise(() => {});   // sekme bu adımda kapandı
+  const cuts = {
+    "iptalden önce kapandı": { opts: { unsubscribe: never } },
+    "iptal başarısız": { opts: { unsubscribe: dead } },
+    "abone olunamadı": { opts: { subscribe: dead } },
+    "abone olurken kapandı": { opts: { subscribe: never } },
+    "renew 500": { fail: { renew: 1 } },
+    "renew sırasında kapandı": { renew: never },
+    "renew işlendi, yanıtı kayboldu": { renew: (b, real) => { real(b); return never(); } },
+  };
+  for (const [name, cut] of Object.entries(cuts)) {
+    const browser = fresh(), b = backend({ a: 2 }, { cap: 1 });
+    Object.assign(b.fail, cut.fail);
+    const real = b.server["/api/push/renew"];
+    await open({ browser, sub: oldKey, ...cut.opts, server: { ...b.server, ...(cut.renew && { "/api/push/renew": x => cut.renew(x, real) }) } });
+    p = await open({ browser, server: b.server });
+    assert.deepStrictEqual(b.rows, { [browser.current.endpoint]: 2 }, name);
+    assert.ok(p.state().startsWith("açık"), name);
+    assert.deepStrictEqual([p.asked, p.toasts], [[], []], name);
+    p = await open({ browser, server: b.server });
+    assert.deepStrictEqual(p.calls.map(c => c[0]), ["/api/push/key", "/api/push/status"], name + ": iş bitti, işaret kalmadı");
+  }
+  // Sunucunun tanımadığı adres yenilenirken kesilirse de sürer; bu yolda kayıt /subscribe ile yapılır
+  for (const [name, opts, fail] of [["iptalden önce", { unsubscribe: never }], ["abonelik", { subscribe: dead }], ["renew", {}, { renew: 1 }],
+    ["subscribe", {}, { subscribe: 1 }]]) {
+    const browser = fresh(), b = backend({});
+    browser.saved.pushLevel = "2";
+    Object.assign(b.fail, fail);
+    p = await open({ browser, sub: { endpoint: "a" }, ...opts, server: b.server });
+    assert.deepStrictEqual(b.rows, {}, name);
+    p = await open({ browser, server: b.server });
+    assert.deepStrictEqual(b.rows, { [browser.current.endpoint]: 2 }, name);
+    assert.ok(browser.current.endpoint !== "a" && p.state() === "açık (E2 ve üstü)", name);
+  }
+  // Ölü adres her açılışta en çok bir kez yenilenir
+  p = await open({ sub: { endpoint: "a" }, server: { "/api/push/status": status(false), "/api/push/renew": GONE,
+    "/api/push/subscribe": () => reply(503, { detail: "dolu" }) } });
+  assert.strictEqual(p.to("tarayıcı:abone").length, 1);
+
+  // 12) Arada kapatan kullanıcının aboneliği geri gelmez, sunucudaki eski kayıt da silinir
+  {
+    const browser = fresh(), b = backend({ a: 2 });
+    p = await open({ browser, sub: oldKey, subscribe: dead, server: b.server });
+    await p.click("pushDisable");
+    assert.deepStrictEqual([p.state(), b.rows], ["kapalı", {}]);
+    p = await open({ browser, server: b.server });
+    assert.deepStrictEqual([p.calls, p.asked, p.state()], [[], [], "kapalı"]);
+  }
+  // 13) Arada izin geri alındıysa abone olunmaz, izin sorulmaz; izin sonradan verilse de kendiliğinden açılmaz
+  for (const permission of ["denied", "default"]) {
+    const browser = fresh(), b = backend({ a: 2 });
+    await open({ browser, sub: oldKey, subscribe: dead, server: b.server });
+    p = await open({ browser, permission, server: b.server });
+    assert.deepStrictEqual([p.calls, p.asked, browser.current], [[], [], null]);
+    p = await open({ browser, server: b.server });
+    assert.deepStrictEqual([p.calls, browser.current, p.state()], [[], null, "kapalı"]);
+  }
+  // Kayıtlı tercih tek başına abonelik başlatmaz
+  p = await open({ browser: { ...fresh(), cached: { "/push-abonelik": { endpoint: "a", min_level: 2, notify_trending: false } } } });
+  assert.deepStrictEqual(p.calls, []);
+
+  // 14) localStorage kullanılamıyorsa da bildirimler çalışır
+  {
+    const b = backend({ a: 2 });
+    p = await open({ storage: "yok", sub: oldKey, server: b.server });
+    assert.deepStrictEqual([b.rows, p.state()], [{ "yeni-1": 2 }, "açık (E2 ve üstü)"]);
+    p = await open({ storage: "yok", server: backend({}).server });
+    assert.strictEqual(p.state(), "kapalı");
+    await p.click("pushEnable");
+    assert.strictEqual(p.state(), "açık (E3 ve üstü)");
+    await p.click("pushDisable");
+    assert.strictEqual(p.state(), "kapalı");
+  }
   console.log("JS push testleri geçti");
 })().catch(e => { console.error(e); process.exit(1); });
