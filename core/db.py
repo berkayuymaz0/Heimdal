@@ -374,6 +374,21 @@ MIGRATIONS = {
 
 
 def _migrate(conn: sqlite3.Connection) -> None:
+    """Göçü tek işlemde uygular. Veri doldurma adımları o turda eklenen kolonlara bakar; yarıda kesilen göç
+    kalıcı ALTER bıraksaydı doldurma bir daha çalışmazdı. Hata olursa her şey geri alınır ve bağlantı kapatılır.
+    Yazma kilidi kolon denetiminden önce alınır: aynı anda başlayan iki süreçten ikincisi bekler.
+    Buradan çağrılan yardımcılar commit ya da executescript çağırmamalıdır."""
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        _apply_migrations(conn)
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        conn.close()
+        raise
+
+
+def _apply_migrations(conn: sqlite3.Connection) -> None:
     added = set()
     for table, cols in MIGRATIONS.items():
         have = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
@@ -405,7 +420,6 @@ def _migrate(conn: sqlite3.Connection) -> None:
         from core.trend import author_of
         rows = conn.execute("SELECT uuid, source FROM sightings WHERE type = 'seen'").fetchall()
         conn.executemany("UPDATE sightings SET author = ? WHERE uuid = ?", [(author_of(s), u) for u, s in rows])
-        conn.execute("CREATE INDEX IF NOT EXISTS ix_sightings_author ON sightings(type, author, ts)")
     if "vulns.disclosed_at" in added and {"published", "first_poc_at"} <= vcols:
         from core.exploitability import refresh_speed
         refresh_speed(conn)
@@ -420,6 +434,7 @@ def _migrate(conn: sqlite3.Connection) -> None:
     _start_cwe_backfill(conn)
     _repair_text_evidence(conn)
     _demote_exploitdb(conn)
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_sightings_author ON sightings(type, author, ts)")
     conn.execute("CREATE INDEX IF NOT EXISTS ix_vulns_last_change ON vulns(e_level, last_change)")
     conn.execute("CREATE INDEX IF NOT EXISTS ix_vulns_last_change2 ON vulns(last_change)")
     conn.execute("CREATE INDEX IF NOT EXISTS ix_vulns_trending ON vulns(trending_at)")
@@ -427,7 +442,6 @@ def _migrate(conn: sqlite3.Connection) -> None:
     conn.execute("CREATE INDEX IF NOT EXISTS ix_vulns_kev ON vulns(kev_date)")
     conn.execute("CREATE INDEX IF NOT EXISTS ix_vulns_vendor ON vulns(vendor COLLATE NOCASE)")
     conn.execute("CREATE INDEX IF NOT EXISTS ix_vulns_cwe ON vulns(cwe)")
-    conn.commit()
 
 
 def restrict_permissions(path: Path | str | None = None) -> None:

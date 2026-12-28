@@ -1,10 +1,12 @@
-"""Veri bütünlüğü: yarım yazılan turun geri alınması ve kanıtıyla uyuşmayan seviyelerin onarımı."""
+"""Veri bütünlüğü: yarım yazılan turun geri alınması, kanıtıyla uyuşmayan seviyelerin onarımı ve tek işlemde göç."""
+import sqlite3
+
 import pytest
 
 from collectors import cvelist, vulnrichment
 from collectors.circl import CirclCollector
 from collectors.base import Collector
-from core import db, exploitability, maintenance, notifier
+from core import db, exploitability, maintenance, notifier, trend
 from core.scanner import Scanner
 
 CVE = "CVE-2026-1000"
@@ -362,3 +364,82 @@ def test_vulnrichment_error_computes_levels_of_written_records(dbx, monkeypatch)
     assert r["status"] == "error"
     assert dbx.execute("SELECT COUNT(*) FROM evidence").fetchone()[0] == 5
     assert _mismatch(dbx) == 0 and len(level_events(dbx)) == 5
+
+
+def _old_file(tmp_path):
+    """sightings.author kolonu henüz olmayan, bir bahsetmesi bulunan eski veritabanı."""
+    p = tmp_path / "old.db"
+    db.connect(p).close()
+    db._initialized.clear()
+    raw = sqlite3.connect(p)
+    raw.execute("DROP INDEX IF EXISTS ix_sightings_author")
+    raw.execute("ALTER TABLE sightings DROP COLUMN author")
+    raw.execute("INSERT INTO vulns(cve_id, first_seen, updated) VALUES (?, 'x', 'x')", (CVE,))
+    raw.execute("INSERT INTO sightings(uuid, cve_id, type, source, ts) VALUES ('u', ?, 'seen',"
+                " 'https://infosec.exchange/@a/1', '2026-12-01T00:00:00Z')", (CVE,))
+    raw.commit()
+    raw.close()
+    return p
+
+
+def _columns(p, table):
+    raw = sqlite3.connect(p)
+    try:
+        return {r[1] for r in raw.execute(f"PRAGMA table_info({table})")}
+    finally:
+        raw.close()
+
+
+def test_interrupted_migration_resumes(tmp_path, monkeypatch):
+    p = _old_file(tmp_path)
+    used, real = [], db._migrate
+    with monkeypatch.context() as m:
+        m.setattr(trend, "author_of", lambda s: 1 / 0)
+        m.setattr(db, "_migrate", lambda conn: (used.append(conn), real(conn)))
+        with pytest.raises(ZeroDivisionError):
+            db.connect(p)
+    assert "author" not in _columns(p, "sightings")                # ALTER da geri alınır
+    assert str(p.resolve()) not in db._initialized
+    with pytest.raises(sqlite3.ProgrammingError):                  # bağlantı kapatılmış
+        used[0].execute("SELECT 1")
+    c = db.connect(p)
+    assert c.execute("SELECT COUNT(*) FROM sightings WHERE author IS NULL").fetchone()[0] == 0
+    assert c.execute("SELECT 1 FROM sqlite_master WHERE name='ix_sightings_author'").fetchone()
+    c.close()
+
+
+def test_migration_is_one_transaction(tmp_path):
+    """Kolon denetimi yazma kilidi alındıktan sonra yapılır; veri doldurma yardımcıları ara commit yapmaz."""
+    p = _old_file(tmp_path)
+    raw = sqlite3.connect(p)
+    for table, col in (("vulns", "e3_groups"), ("vulns", "disclosed_at"), ("evidence", "source_date"),
+                       ("events", "source")):
+        raw.execute(f"ALTER TABLE {table} DROP COLUMN {col}")
+    raw.execute("DELETE FROM feed_items")                          # tek seferlik onarımlar yeniden çalışsın
+    raw.commit()
+    raw.row_factory = sqlite3.Row
+    seen = []
+    raw.set_trace_callback(seen.append)
+    db._migrate(raw)
+    raw.close()
+    control = [s for s in seen if s.split()[0].upper() in ("BEGIN", "COMMIT", "ROLLBACK", "SAVEPOINT", "RELEASE")]
+    assert control == ["BEGIN IMMEDIATE", "COMMIT"]
+    assert (seen[0], seen[-1]) == ("BEGIN IMMEDIATE", "COMMIT")
+
+
+def test_second_connect_changes_nothing(tmp_path):
+    p = _old_file(tmp_path)
+    db.connect(p).close()
+    db._initialized.clear()
+
+    def snapshot():
+        raw = sqlite3.connect(p)
+        try:
+            return list(raw.iterdump())
+        finally:
+            raw.close()
+    before = snapshot()
+    c = db.connect(p)
+    assert not c.in_transaction and c.total_changes == 0
+    c.close()
+    assert snapshot() == before
