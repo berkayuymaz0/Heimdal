@@ -387,3 +387,42 @@ def test_groups_own_observation_and_vendor_citing_cisa():
     assert group_of("rapid7", "x — “Rapid7 observed exploitation; it was added to CISA KEV.”") == "Rapid7"
     assert group_of("fortinet", "x — “exploited in the wild, see CISA KEV”") == "Fortinet"
     assert group_of("certcc", "x — “added to CISA's KEV”") == "CISA"        # aktaran CERT'te kural aynı
+
+
+# ---------------- Aynı adreste düşük güvenli sömürü bildirimi ve yüksek güvenli PoC ----------------
+
+REPO = "https://github.com/a/cve-2026-1000-poc"
+
+
+def _report(uuid, typ, source=REPO):
+    return {"uuid": uuid, "vulnerability": CVE, "type": typ, "source": source, "creation_timestamp": db.now()}
+
+
+def _circl_round(c, monkeypatch, *reports):
+    from collectors.circl import CirclCollector
+    col = CirclCollector()
+    monkeypatch.setattr(col, "_pages", lambda typ, date_from: iter([[r for r in reports if r["type"] == typ]]))
+    assert col.run(c)["status"] == "ok"
+    return [tuple(r) for r in c.execute("SELECT kind, confidence FROM evidence WHERE source='circl'")]
+
+
+@pytest.mark.parametrize("same_round", [True, False])
+def test_high_poc_wins_over_low_active_report_at_same_url(dbx, monkeypatch, same_round):
+    db.set_source_state(dbx, "circl", "ok")
+    exploited, poc = _report("s1", "exploited"), _report("s2", "published-proof-of-concept")
+    if same_round:
+        rows = _circl_round(dbx, monkeypatch, exploited, poc)
+    else:
+        assert _circl_round(dbx, monkeypatch, exploited) == [("active", "low")] and lvl(dbx) == 0
+        rows = _circl_round(dbx, monkeypatch, poc)
+    assert rows == [("poc", "high")] and lvl(dbx) == 1
+    # Aynı bildirimler ve aynı adresi veren yeni bir sömürü bildirimi: satır, seviye ve olay değişmez, E3 olmaz
+    rows = _circl_round(dbx, monkeypatch, exploited, poc, _report("s3", "exploited"), _report("s4", poc["type"]))
+    assert rows == [("poc", "high")] and lvl(dbx) == 1 and pending(dbx) == [("level", 1)]
+
+
+def test_suspicious_poc_stays_low_after_exploited_report(dbx):
+    db.add_evidence(dbx, CVE, "circl", "poc", REPO, "PoC", confidence="low")       # depo analizinin kararı
+    assert not db.add_evidence(dbx, CVE, "circl", "active", REPO, "bildirim", confidence="low")
+    assert not db.add_evidence(dbx, CVE, "circl", "poc", REPO, "PoC", confidence="high")
+    assert dbx.execute("SELECT kind, confidence FROM evidence").fetchone()[:] == ("poc", "low")

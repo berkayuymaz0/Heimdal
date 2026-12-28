@@ -753,7 +753,8 @@ def add_evidence(conn, cve_id: str, source: str, kind: str, url: str = "", detai
         return True
     # Aynı kayıt daha yüksek bir türle yeniden geldi (ör. vendor advisory'si "PoC var"dan "sömürülüyor"a güncellendi,
     # URL aynı): tür yükseltilir ve değişiklik yeni kanıt sayılır; tarih eski türün değil yükselmenin tarihidir. Düşürme yapılmaz; yalnızca yüksek güvenli tür yükseltir.
-    # Düşük güvenli "active" yüksek güvenle yeniden gelirse de yükselir (Rapid7 aktardığı yazıya kendi gözlemini ekledi).
+    # Düşük güvenli "active" satırının yerini yüksek güvenli her tür alır: aynı beyan güçlenmiştir (Rapid7 aktardığı yazıya
+    # kendi gözlemini ekledi) ya da aynı adres PoC'tir (CIRCL'de bir deponun hem "exploited" hem PoC bildirimi).
     # PoC'ta güven yükseltilmez: düşük güven depo analizinin kararıdır, liste her turda geri almamalı.
     old = conn.execute("SELECT kind, confidence FROM evidence WHERE cve_id = ? AND source = ? AND url = ?",
                        (cve_id, source, url or "")).fetchone()
@@ -774,7 +775,7 @@ _KIND_RANK = {"active": 3, "weaponized": 2, "poc": 1}
 def outranks(kind: str, confidence: str, old) -> bool:
     """Yeni gelen kanıt, kayıtlı (tür, güven) çiftini yükseltir mi? Kurallar add_evidence'ta açıklanır."""
     return confidence == "high" and (_KIND_RANK.get(kind, 0) > _KIND_RANK.get(old[0], 0)
-                                     or (kind == old[0] == "active" and old[1] == "low"))
+                                     or (old[0] == "active" and old[1] == "low"))
 
 
 def add_context(conn, cve_id: str, source: str, kind: str, value: str | None, url: str = "",
