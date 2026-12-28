@@ -522,17 +522,25 @@ _HEADER_WORDS = {"date", "dates", "référence", "références", "reference", "r
                  "type", "commentaire", "commentaires", "catégorie", "contenu", "description", "lien", "liens", "cve",
                  "identifiant", "identifiants", "vulnérabilité", "vulnérabilités"}
 
+_NO_CONTENT = re.compile(r"[\s*_–—-]*|n/?a", re.I)
+# Sömürünün olmadığını söyleyen ikinci hücre. Yalnızca tarihin bilinmediğini söyleyen değil ("Date inconnue", "Non datée")
+_NOT_EXPLOITED = re.compile(
+    r"[\s*_]*(?:aucune?\b(?! date)|pas (?:de |d['’])(?!date)|inconnue?s?\b"
+    r"|non(?: (?:connu|confirmé|observé|constaté|signalé|avéré)e?s?\b|[\s*_.]*$))", re.I)
+
 
 def certfr_row_kind(row: str, below: str = "") -> str | None:
     """Zaman çizelgesi satırının türü; sütun başlığıysa None. Başlık: "Exploitation" satırında ikinci hücresi başlık
     sözcüğü olan ("Exploitation | Date | Référence") ya da altında ayraç olup hiçbir hücresinde rakam bulunmayan satır.
-    Tarihsiz gerçek satırlar ("Depuis plusieurs semaines", "En cours") sayılır."""
+    Tarihsiz gerçek satırlar ("Depuis plusieurs semaines", "Date inconnue") sayılır; içi boş ya da sömürüyü yadsıyan
+    ("Aucune connue", "Non") "Exploitation" satırı sayılmaz."""
     cells = [c.strip().lower() for c in row.strip().strip("|").split("|")]
     exploitation = cells[0] == "exploitation" and len(cells) > 1
     if (_TABLE_RULE.fullmatch(below.strip()) and not re.search(r"\d", row)) or (exploitation and cells[1] in _HEADER_WORDS):
         return None
     if exploitation:
-        return "active"
+        nothing = all(_NO_CONTENT.fullmatch(c) for c in cells[1:]) or _NOT_EXPLOITED.match(cells[1])
+        return None if nothing else "active"
     if any(w in row.lower() for w in ("preuve de concept", "preuves de concept", "code d'exploitation")):
         return "poc"
     return None

@@ -275,14 +275,17 @@ def _repair_text_evidence(conn) -> None:
 
 
 def certfr_header_verdict(cve: str, detail: str | None) -> str | None:
-    """CERT-FR tablosunun başlık satırından ("Exploitation | Date | Référence") doğmuş kanıt mı: 'delete', saklanan
-    metinde bu CVE'nin gerçek bir PoC satırı da varsa 'poc'; başlık değilse ya da gerçek sömürü satırı da varsa None."""
+    """CERT-FR tablosunun sömürü bildirmeyen satırından (başlık "Exploitation | Date | Référence", boş ya da "Aucune"
+    diyen satır) doğmuş kanıt mı: 'delete', saklanan metinde bu CVE'nin gerçek bir PoC satırı da varsa 'poc'; böyle bir
+    satır değilse ya da gerçek sömürü satırı da varsa None."""
     from collectors.feeds import certfr_row_kind
     from core.textclass import _CVE
-    # Boru içinde boş hücre yeni satır demektir: eski sürümler tabloyu tek satıra düşürerek saklıyordu
-    rows = [r.strip(" |…") for r in re.split(r"\|\s*\|", (detail or "").rsplit(" — “", 1)[-1].rstrip("”"))]
-    if not re.match(r"exploitation\s*\|", rows[0], re.I):
-        return None                                          # tablo satırı değil: cümleden çıkarılmış kanıt
+    snip = (detail or "").rsplit(" — “", 1)[-1].rstrip("”").strip(" |…")
+    # Eski sürümler tabloyu tek satıra düşürerek saklıyordu: "|---|" varsa "| |" satır sonudur, yoksa boş hücredir
+    flat = re.search(r"\|\s*:?-{3,}", snip)
+    rows = [r.strip(" |") for r in re.split(r"\|\s*\|", snip)] if flat else [snip]
+    if not re.match(r"exploitation\s*(?:\||$)", rows[0], re.I) or flat and "exploitation" in map(str.lower, rows):
+        return None                                          # tablo satırı değil ya da boş hücre yüzünden ayrılamıyor
     kinds = set()
     for row, below in zip(rows, [*rows[1:], ""]):
         named = {c.upper() for c in _CVE.findall(row)}
@@ -293,7 +296,8 @@ def certfr_header_verdict(cve: str, detail: str | None) -> str | None:
 
 def _repair_certfr_headers(conn) -> None:
     """Tek seferlik onarım (2026-12-28 denetimi, B1): CERT-FR zaman çizelgesinin sütun başlığı "aktif sömürü" sayılıp
-    yanlış E3 üretiyordu. Yalnızca başlıktan doğduğu belli olan kanıt silinir; düşüşler iz bırakır, bildirim gitmez.
+    yanlış E3 üretiyordu. Yalnızca başlıktan (ya da boş/olumsuz satırdan) doğduğu belli olan kanıt silinir; düşüşler iz
+    bırakır, bildirim gitmez.
     Ayrıca bağımsız kaynak grupları değişen kurallarla (Rapid7'nin kendi gözlemi, CISA'yı anan üretici bülteni) bir kez
     yeniden hesaplanır."""
     tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}

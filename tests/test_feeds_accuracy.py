@@ -73,6 +73,25 @@ def test_certfr_header_rule(rows, kind):
     assert feeds.certfr_table(rows, {C}).get(C, (None,))[0] == kind
 
 
+EMPTY_ROWS = ["Exploitation | | |", "Exploitation | - | - |", "Exploitation | – | — |", "Exploitation | N/A | n/a |"]
+NEGATED_ROWS = [f"Exploitation | {c} | CERT-FR | Validé" for c in (
+    "Aucune", "Aucune connue", "Aucune connue à ce jour", "**Aucune**", "Non", "Non.", "Non connue", "Pas de cas connu",
+    "Pas d'exploitation connue", "Pas d’exploitation connue", "Inconnue")]
+STATED_ROWS = [f"Exploitation | {c} | CERT-FR | Validé" for c in (
+    "Date inconnue", "Depuis plusieurs semaines", "Non datée", "Aucune date", "Pas de date précise", "-", "", "12 mai 2026")]
+
+
+@pytest.mark.parametrize("row,active", [(r, False) for r in EMPTY_ROWS + NEGATED_ROWS] + [(r, True) for r in STATED_ROWS])
+def test_certfr_empty_or_negated_exploitation_row(conn, row, active):
+    content = f"| Type | Date | Référence | Confiance |\n|---|---|---|---|\n| {row} |"
+    assert _kinds(feeds.certfr_table(content, {C})) == ({C: "active"} if active else {})
+    _seed(conn, C, row.strip(" |"))                       # onarım aynı kuralı saklanan satıra uygular
+    recompute(conn, {C}, emit_events=False)
+    _repair(conn)
+    assert _evidence(conn) == ({C: "active"} if active else {})
+    assert conn.execute("SELECT e_level FROM vulns").fetchone()[0] == (3 if active else 0)
+
+
 def _certfr(monkeypatch, kind, doc):
     _json(monkeypatch, doc)
     link = f"https://www.cert.cyber.gouv.fr/{kind}/CERTFR-2026-ALE-001/"
