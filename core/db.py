@@ -7,6 +7,8 @@ import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .poctrust import evidence_url, repo_root
+
 log = logging.getLogger("heimdal")
 DATA_DIR = Path(os.environ.get("HEIMDAL_DATA_DIR") or Path(__file__).resolve().parent.parent / "data")
 DB_PATH = DATA_DIR / "heimdal.db"
@@ -135,7 +137,8 @@ CREATE TABLE IF NOT EXISTS poc_repos (
     score INTEGER,
     reasons TEXT,                -- JSON listesi
     analyzed_at TEXT,
-    error TEXT
+    error TEXT,                  -- son deneme başarısızsa nedeni; karar önceki başarılı analizinkidir (yoksa NULL)
+    retry_at TEXT                -- başarısız deneme bu andan önce yinelenmez
 );
 CREATE INDEX IF NOT EXISTS ix_poc_repos_cve ON poc_repos(cve_id);
 
@@ -353,6 +356,70 @@ def _repair_last_change(conn) -> None:
     conn.execute("INSERT INTO feed_items(source, item_key, seen_at) VALUES ('heimdal', 'last-change:1', ?)", (now(),))
 
 
+def _repair_github_urls(conn) -> None:
+    """Tek seferlik onarım: aynı GitHub deposu harf farkı ya da sondaki '/' yüzünden ayrı kanıt ve ayrı analiz satırı
+    olabiliyordu; adresler artık yazılırken kullanılan tek biçime (poctrust.evidence_url) getirilir.
+
+    Çakışan kanıtlarda satırı seviyeye en çok katkı veren kazanır (önce yüksek güvenli olanın türü): CVE'nin en güçlü
+    yüksek güvenli kanıtı, dolayısıyla seviyesi değişmez. first_seen en eskisidir; source_date aynı tür ve güvendeki
+    satırların en eskisidir (ilk PoC/sömürü tarihi de değişmez). Şüpheli bir deponun başka yazımla yüksek güvende
+    kalmış kanıtını burası değil, bir sonraki PoC analizi turu düşürür: o düşüş zaman çizelgesinde görünür.
+    Aynı deponun iki analizi varsa hatasız ve en yenisi kalır; kararları farklıysa depo yeniden analiz edilir."""
+    if conn.execute("SELECT 1 FROM feed_items WHERE source='heimdal' AND item_key='github-url:1'").fetchone():
+        return
+    cols = "cve_id, source, kind, url, detail, confidence, first_seen, source_date"
+    groups: dict[tuple, list] = {}
+    for r in conn.execute(f"SELECT {cols} FROM evidence WHERE url LIKE '%github.com/%'"):
+        groups.setdefault((r[0], r[1], evidence_url(r[3])), []).append(tuple(r))
+    moved, merged = [], set()
+    for (cve, source, url), rows in groups.items():
+        if len(rows) == 1:
+            if rows[0][3] != url:
+                moved.append((url, cve, source, rows[0][3]))
+            continue
+        best = max(rows, key=lambda r: (r[5] == "high", _KIND_RANK.get(r[2], 0)))
+        dates = [r[7] for r in rows if r[7] and (r[2], r[5]) == (best[2], best[5])]
+        conn.executemany("DELETE FROM evidence WHERE cve_id = ? AND source = ? AND url = ?",
+                         [(cve, source, r[3]) for r in rows])
+        conn.execute(f"INSERT INTO evidence({cols}) VALUES (?,?,?,?,?,?,?,?)",
+                     (cve, source, best[2], url, best[4], best[5], min(r[6] for r in rows), min(dates, default=None)))
+        merged.add(cve)
+    conn.executemany("UPDATE evidence SET url = ? WHERE cve_id = ? AND source = ? AND url = ?", moved)
+
+    repos: dict[str, list] = {}
+    for r in conn.execute("SELECT url, verdict, analyzed_at, error FROM poc_repos"):
+        repos.setdefault(repo_root(r[0]) or r[0], []).append(tuple(r))
+    for url, rows in repos.items():
+        rows.sort(key=lambda r: (r[1] is not None, r[3] is None, r[2] or ""), reverse=True)
+        conn.executemany("DELETE FROM poc_repos WHERE url = ?", [(r[0],) for r in rows[1:]])
+        if rows[0][0] != url:
+            conn.execute("UPDATE poc_repos SET url = ? WHERE url = ?", (url, rows[0][0]))
+        if len({r[1] for r in rows}) > 1:
+            conn.execute("UPDATE poc_repos SET analyzed_at = NULL WHERE url = ?", (url,))
+    # Deponun oluşturulma tarihi artık depoya bağlı bütün CVE'lerin ilk PoC tarihine girer
+    from core.exploitability import refresh_speed
+    refresh_speed(conn, merged | {r[0] for r in conn.execute("SELECT e.cve_id FROM evidence e JOIN poc_repos p"
+                                                             " ON p.url = e.url")})
+    conn.execute("INSERT INTO feed_items(source, item_key, seen_at) VALUES ('heimdal', 'github-url:1', ?)", (now(),))
+    if moved or merged:
+        log.info("GitHub adresleri tek biçime getirildi: %d kanıt, %d CVE'de çakışan satır birleştirildi",
+                 len(moved), len(merged))
+
+
+CLEAR_ERROR_REPOS = "poctrust-errors:1"
+
+
+def _clear_error_repos(conn) -> None:
+    """Tek seferlik onarım: eski sürüm GitHub hatasını "belirsiz" karar sayıp depoyu 30 gün denemiyordu. Karara
+    dokunulmaz (doğrusu bilinmiyor); analyzed_at boşaltılır, depo süresi dolanların payından yeniden analiz edilir."""
+    if conn.execute("SELECT 1 FROM feed_items WHERE source='heimdal' AND item_key=?", (CLEAR_ERROR_REPOS,)).fetchone():
+        return
+    n = conn.execute("UPDATE poc_repos SET analyzed_at = NULL WHERE error IS NOT NULL").rowcount
+    conn.execute("INSERT INTO feed_items(source, item_key, seen_at) VALUES ('heimdal', ?, ?)", (CLEAR_ERROR_REPOS, now()))
+    if n:
+        log.info("hatayla sonuçlanmış %d PoC deposu yeniden analiz edilecek", n)
+
+
 def _demote_exploitdb(conn) -> None:
     """Tek seferlik (2026-12-20 güvenlik incelemesi): Exploit-DB'nin "doğrulanmış" işareti yalnızca OffSec'in exploit'i
     bir kez test ettiğini gösterir; bu kayıtlar artık E2 değil E1 (PoC). Toplayıcı ETag ile "değişmedi" dönebileceği ve
@@ -450,6 +517,7 @@ MIGRATIONS = {
     # Bahsetmenin yazarı (core/trend.author_of): gündem farklı kişileri sayar, otomatik hesapları ayırır
     "sightings": {"author": "TEXT"},
     # source: olayı tetikleyen kaynak (iz sürmek için)
+    "poc_repos": {"retry_at": "TEXT"},
     "events": {"kind": "TEXT NOT NULL DEFAULT 'level'", "source": "TEXT"},
     "push_subscriptions": {"notify_trending": "INTEGER NOT NULL DEFAULT 0"},
 }
@@ -518,8 +586,12 @@ def _apply_migrations(conn: sqlite3.Connection) -> None:
     _demote_exploitdb(conn)
     _repair_certfr_headers(conn)
     _repair_last_change(conn)
+    _repair_github_urls(conn)
+    _clear_error_repos(conn)
     # Kaldırılan toplayıcıların son durumu Telegram'daki kaynak sayımında asılı kalmasın (kanıtları durur)
     conn.execute("DELETE FROM source_state WHERE source IN ('therecord', 'helpnetsecurity')")
+    # Depo kararını (poc_repos) o depoya dayanan kanıtlarla eşler; onarımdan sonra kurulur, satırlar tek tek taşınmasın
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_evidence_url ON evidence(url)")
     conn.execute("CREATE INDEX IF NOT EXISTS ix_sightings_author ON sightings(type, author, ts)")
     conn.execute("CREATE INDEX IF NOT EXISTS ix_vulns_last_change ON vulns(e_level, last_change)")
     conn.execute("CREATE INDEX IF NOT EXISTS ix_vulns_last_change2 ON vulns(last_change)")
@@ -623,6 +695,7 @@ def add_evidence(conn, cve_id: str, source: str, kind: str, url: str = "", detai
     """
     if not ensure_vuln(conn, cve_id):
         return False
+    url = evidence_url(url)
     ts = now()
     sd = norm_date(source_date)
     if sd and sd > ts[:10]:

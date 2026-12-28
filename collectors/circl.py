@@ -9,7 +9,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
 
-from core import db, http, trend
+from core import db, http, poctrust, trend
 from core.exploitability import recompute, refresh_speed
 from .base import Collector, norm_cve
 
@@ -48,7 +48,7 @@ def is_shadowserver(source: str) -> bool:
 
 def classify_sighting(s: dict) -> dict | None:
     """Bir sighting'i kanıta çevirir; kanıt değilse None. Shadowserver ayrıca toplanır."""
-    typ, src = s.get("type"), (s.get("source") or "").strip()
+    typ, src = s.get("type"), poctrust.evidence_url((s.get("source") or "").strip())
     if typ == "seen" or is_shadowserver(src):
         return None
     parsed = urlparse(src)

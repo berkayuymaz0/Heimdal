@@ -33,7 +33,8 @@ def stats():
         (since,))}
     trending = conn.execute(f"SELECT COUNT(*) FROM vulns WHERE (trending_at >= ? OR hype_at >= ?) AND {db.LISTED}",
         (iso_since(48), iso_since(48))).fetchone()[0]
-    poc = {r[0]: r[1] for r in conn.execute("SELECT verdict, COUNT(*) FROM poc_repos GROUP BY verdict")}
+    poc = {r[0]: r[1] for r in conn.execute("SELECT verdict, COUNT(*) FROM poc_repos WHERE verdict IS NOT NULL"
+                                         " GROUP BY verdict")}
     pub24 = conn.execute(
         f"SELECT COUNT(*) FROM vulns WHERE published >= ? AND e_level >= 1 AND {db.LISTED}", (since,)).fetchone()[0]
     ransomware = conn.execute(f"SELECT COUNT(*) FROM vulns WHERE ransomware = 1 AND {db.LISTED}").fetchone()[0]

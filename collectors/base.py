@@ -4,7 +4,7 @@ import re
 from collections import Counter
 from datetime import date, timedelta
 
-from core import db, http
+from core import db, http, poctrust
 from core.exploitability import recompute, refresh_speed
 from core.http import NotModified
 from core.textclass import _SENT, NEGATION, classify, classify_per_cve
@@ -257,7 +257,8 @@ class Collector:
         keep: set[tuple[str, str]] = set()
         new = 0
         for r in records:
-            keep.add((r["cve"], r.get("url") or ""))
+            r["url"] = poctrust.evidence_url(r.get("url") or "")     # saklanan biçim: silme karşılaştırması onunla yapılır
+            keep.add((r["cve"], r["url"]))
             if not r.get("silent") and self._add(conn, r, first_run):
                 new += 1
                 touched.add(r["cve"])

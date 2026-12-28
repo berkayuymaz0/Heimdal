@@ -239,8 +239,11 @@
       <p style="margin-top:14px">Sonuç: <span class="badge b-ok">✓ güvenilir</span> (≥20 yıldız, 1+ yıllık hesap, işaret yok) ·
         <span class="badge">? belirsiz</span> · <span class="badge b-warn">⚠ şüpheli</span> · <span class="badge b-low">✕ kaldırılmış</span>.
         Şüpheli veya kaldırılmış depoya dayanan kanıt <b>düşük güvene indirilir</b> ve seviyeyi yükseltmez.</p>
-      <p>Analiz GitHub API sınırı yüzünden kademelidir. Sıra: önce seviyesi yalnızca GitHub PoC depolarına dayanan CVE'ler,
-        sonra EPSS ve CVSS'i yüksek olanlar. Henüz analiz edilmemiş depoların kanıt satırında
+      <p>GitHub'a ulaşılamaması karar değildir: önceki karar olduğu gibi kalır ve depo 6 saat sonra yeniden denenir. Karar,
+        aynı depoyu PoC olarak gösteren bütün CVE'lerde görünür.</p>
+      <p>Analiz GitHub API sınırı yüzünden kademelidir. Her turun yarısı son 14 günde görülen yeni depolara, %40'ı birikmiş
+        depolara, kalanı 30 günlük süresi dolan analizlere ayrılır. Yeni ve birikmiş depolarda önce seviyesi yalnızca GitHub
+        PoC depolarına dayanan CVE'ler, sonra EPSS ve CVSS'i yüksek olanlar gelir. Henüz analiz edilmemiş depoların kanıt satırında
         "henüz güven analizi yapılmadı — kodu incelemeden çalıştırmayın" uyarısı görünür.</p>
       <p class="note">Bu analiz bir ön elemedir, güvence değildir. "Güvenilir" işaretli bir PoC'yi bile kodunu okumadan ve izole bir ortam dışında çalıştırmayın.</p>
     </section>

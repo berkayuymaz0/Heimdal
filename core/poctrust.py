@@ -17,7 +17,7 @@ CODE_EXT = (".py", ".sh", ".ps1", ".js", ".go", ".c", ".rb", ".php", ".bat")
 MAX_FILE_BYTES = 200_000
 MAX_FILES = 8
 
-_REPO_RE = re.compile(r"^https?://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?(?:[/?#].*)?$")
+_REPO_RE = re.compile(r"^https?://(?:www\.)?github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/*([/?#].*)?$", re.I)
 # Depo kökü veya dosya ağacı dışındaki GitHub sayfaları (advisory, issue, commit...) PoC deposu değildir
 _NON_REPO_PATH = re.compile(r"^https?://github\.com/[^/]+/[^/]+/(?:security|issues|pull|commit|commits|compare|releases"
                             r"|discussions|wiki|actions|blob)(?:[/?#]|$)", re.I)
@@ -44,8 +44,24 @@ def parse_repo_url(url: str) -> tuple[str, str] | None:
 
 
 def repo_root(url: str) -> str | None:
+    """Deponun tek biçimli adresi: küçük harfli, sonunda '/' yok (GitHub sahip ve depo adında harf ayırmaz)."""
     p = parse_repo_url(url)
-    return f"https://github.com/{p[0]}/{p[1]}" if p else None
+    return f"https://github.com/{p[0]}/{p[1]}".lower() if p else None
+
+
+def evidence_url(url: str) -> str:
+    """Kanıtın saklanacak adresi. Depo adresi (sonundaki '/', '.git', '?tab=…', '#readme' dahil) repo_root biçimine
+    gelir; yoksa aynı depo ikinci bir kanıt satırı olur. Klasör bağlantısının (/tree/…) yalnızca sahip/depo kısmı
+    değişir, klasör yolu harf ayırır. Dosya, advisory, gist ve başka siteler olduğu gibi kalır."""
+    if "github.com/" not in (url or "").lower():
+        return url or ""
+    root = repo_root(url)
+    if root is None:
+        return url
+    rest = _REPO_RE.match(url).group(3) or ""
+    if rest.startswith("/tree/"):
+        return root + rest
+    return url if rest.startswith("/") else root
 
 
 def is_poc_repo_url(url: str, from_poc_list: bool) -> bool:

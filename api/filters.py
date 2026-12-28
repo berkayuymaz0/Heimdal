@@ -194,6 +194,14 @@ def parse(params: dict) -> Filters:
     return f
 
 
+def _repo_verdict(verdicts: str) -> str:
+    """Bu kararlardan birini almış bir PoC deposu olan CVE'ler. Depo birden çok CVE'nin PoC'si olabilir: analiz
+    kaydındaki CVE'nin yanında, kanıtı o depoya dayanan bütün CVE'ler sayılır."""
+    return (f"v.cve_id IN (SELECT p.cve_id FROM poc_repos p WHERE p.verdict IN ({verdicts})"
+            " UNION SELECT e.cve_id FROM poc_repos p JOIN evidence e ON e.url = p.url"
+            f" WHERE p.verdict IN ({verdicts}))")
+
+
 def build(f: Filters, include_levels: bool = True, now: datetime | None = None) -> tuple[list[str], list, list[dict]]:
     """(where parçaları, argümanlar, uygulanan filtre özeti)."""
     # Sayaçlarla aynı ölçüt (db.NOT_REJECTED): geri çekilmiş kayıt durumu; eski kayıtlar için başlık da
@@ -286,11 +294,10 @@ def build(f: Filters, include_levels: bool = True, now: datetime | None = None) 
         where.append("v.ssvc_automatable = 'yes'")
         applied.append({"key": "automatable", "label": "Otomatize edilebilir"})
     if f.poc == "trusted":
-        where.append("EXISTS (SELECT 1 FROM poc_repos p WHERE p.cve_id = v.cve_id AND p.verdict = 'guvenilir')")
+        where.append(_repo_verdict("'guvenilir'"))
         applied.append({"key": "poc", "label": "Güvenilir PoC var"})
     elif f.poc == "suspicious":
-        where.append("EXISTS (SELECT 1 FROM poc_repos p WHERE p.cve_id = v.cve_id"
-                     " AND p.verdict IN ('supheli', 'kaldirilmis'))")
+        where.append(_repo_verdict("'supheli', 'kaldirilmis'"))
         applied.append({"key": "poc", "label": "Şüpheli PoC var"})
     if f.conflict:
         where.append(CONFLICT_SQL)

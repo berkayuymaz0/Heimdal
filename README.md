@@ -302,8 +302,16 @@ Her PoC deposu statik sinyallerle **Güvenilir / Belirsiz / Şüpheli / Kaldır�
 
 Yalnızca PoC deposu olan URL'ler analiz edilir (projenin kendi advisory/issue sayfaları değil). Analiz depo başına
 3 GitHub API isteği kullanır: **tokensız saatte ~15 depo**, `GITHUB_TOKEN` ile tur başına 150 depo. 30 günde bir yenilenir.
-Sıra: önce seviyesi yalnızca GitHub PoC listelerine dayanan CVE'ler, sonra EPSS ve CVSS'i yüksek olanlar. Analiz edilmemiş
-depolar detayda "henüz güven analizi yapılmadı" uyarısıyla gösterilir.
+Turun yarısı son 14 günde görülen yeni depolara, %40'ı birikmiş analiz edilmemiş depolara, %10'u süresi dolanlara ayrılır;
+boş kalan pay sıradakine geçer. İlk iki grupta sıra: önce seviyesi yalnızca GitHub PoC listelerine dayanan CVE'ler, sonra
+EPSS ve CVSS'i yüksek olanlar; süresi dolanlarda en eski analiz önce. Kaynak durumu bekleyen depo sayısını ve yaklaşık
+günü yazar. Analiz edilmemiş depolar detayda "henüz güven analizi yapılmadı" uyarısıyla gösterilir.
+
+- **Hata karar değildir.** Ağ hatası, 5xx veya okunamayan dosya önceki kararı ve kanıtın güvenini değiştirmez; depo 6 saat
+  sonra yeniden denenir. "Kaldırılmış" yalnızca GitHub depo yok (404) ya da erişimi engellendi dediğinde yazılır. Dosyaları
+  okunamayan depo güvenilir sayılmaz. Art arda üç ağ hatası turu bitirir; geçersiz token kaynak durumunda yazılır.
+- **Tek adres.** GitHub depo adresleri küçük harfli ve sonunda `/` olmadan saklanır: aynı depo farklı kaynaklardan farklı
+  yazımla gelse de tek analizle eşleşir. Karar, depoyu PoC olarak gösteren bütün CVE'lerde görünür.
 
 ## Tarayıcı bildirimleri (Web Push)
 

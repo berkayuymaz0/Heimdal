@@ -62,11 +62,11 @@ def test_apply_verdict_lowers_only_matching_repo(tmp_path):
     conn = db.connect(tmp_path / "t.db")
     db.add_evidence(conn, "CVE-2026-1", "poc_github", "poc", "https://github.com/a/b_c")
     db.add_evidence(conn, "CVE-2026-1", "circl", "poc", "https://github.com/a/b_c/tree/main")
-    db.add_evidence(conn, "CVE-2026-2", "poc_github", "poc", "https://github.com/a/bXc")   # LIKE '_' tuzağı
+    db.add_evidence(conn, "CVE-2026-2", "poc_github", "poc", "https://github.com/a/bxc")   # LIKE '_' tuzağı
     assert apply_verdict(conn, "https://github.com/a/b_c", poctrust.SUPHELI) == {"CVE-2026-1"}
     conf = dict(conn.execute("SELECT url, confidence FROM evidence").fetchall())
     assert conf == {"https://github.com/a/b_c": "low", "https://github.com/a/b_c/tree/main": "low",
-                    "https://github.com/a/bXc": "high"}
+                    "https://github.com/a/bxc": "high"}
 
 
 # ---------------- CIRCL sightings ----------------
@@ -236,7 +236,7 @@ def test_apply_verdict_never_promotes_circl_exploited_report(tmp_path, monkeypat
     from core.exploitability import recompute
     monkeypatch.setattr(db, "DB_PATH", tmp_path / "t.db")
     conn = db.connect()
-    cve, repo = "CVE-2024-9264", "https://github.com/nollium/CVE-2024-9264"
+    cve, repo = "CVE-2024-9264", "https://github.com/nollium/cve-2024-9264"
     db.add_evidence(conn, cve, "metasploit", "weaponized", "https://msf/x")
     db.add_evidence(conn, cve, "circl", "active", repo, "Sömürü bildirimi: github.com", confidence="low")
     db.add_evidence(conn, cve, "poc_github", "poc", repo, confidence="low")

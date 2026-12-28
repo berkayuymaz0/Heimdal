@@ -58,7 +58,8 @@ def vulns(request: Request, limit: int = Query(50, ge=1, le=500), offset: int = 
                                              ELSE '1poc' END END), '0low') k
                         FROM evidence e WHERE e.cve_id = v.cve_id GROUP BY source)) AS ev,
                    (SELECT GROUP_CONCAT(verdict || ':' || n) FROM
-                       (SELECT verdict, COUNT(*) n FROM poc_repos p WHERE p.cve_id = v.cve_id GROUP BY verdict)) AS pt
+                       (SELECT verdict, COUNT(*) n FROM poc_repos p WHERE p.cve_id = v.cve_id
+                        OR p.url IN (SELECT e.url FROM evidence e WHERE e.cve_id = v.cve_id) GROUP BY verdict)) AS pt
             FROM vulns v WHERE {w} ORDER BY {filters.SORTS[f.sort]} LIMIT ? OFFSET ?""",
         [*args, limit, offset],
     ).fetchall()
@@ -142,10 +143,15 @@ def vuln_detail(cve_id: str, request: Request):
     aff = conn.execute("SELECT vendor, product, versions, cpes FROM affected WHERE cve_id = ?", (cve_id,)).fetchall()
     events = conn.execute("SELECT old_level, new_level, at, kind, source FROM events WHERE cve_id = ? ORDER BY at",
                           (cve_id,)).fetchall()
+    # PoC deposuna giden kanıt (kök ya da klasör bağlantısı) -> deponun adresi
+    roots = {e["url"]: poctrust.repo_root(e["url"]) for e in ev if e["source"] in ("poc_github", "trickest", "circl")
+             and poctrust.is_poc_repo_url(e["url"], from_poc_list=e["source"] != "circl")}
+    # Hiç analiz edilememiş depo (kararı yok) burada değil, kanıt satırında "henüz analiz yapılmadı" diye görünür
     repos = conn.execute("SELECT url, stars, forks, repo_created, owner_created, verdict, score, reasons,"
-                         " analyzed_at, error FROM poc_repos WHERE cve_id = ? OR url IN (SELECT url FROM evidence"
-                         " WHERE cve_id = ?) ORDER BY CASE verdict WHEN 'guvenilir' THEN 0 WHEN 'belirsiz' THEN 1"
-                         " WHEN 'supheli' THEN 2 ELSE 3 END, stars DESC", (cve_id, cve_id)).fetchall()
+                         " analyzed_at, error FROM poc_repos WHERE verdict IS NOT NULL AND (cve_id = ? OR url IN"
+                         " (SELECT value FROM json_each(?))) ORDER BY CASE verdict WHEN 'guvenilir' THEN 0 WHEN 'belirsiz' THEN 1"
+                         " WHEN 'supheli' THEN 2 ELSE 3 END, stars DESC",
+                         (cve_id, json.dumps([e["url"] for e in ev] + list(roots.values())))).fetchall()
     sightings = {r[0]: r[1] for r in conn.execute(
         "SELECT type, COUNT(*) FROM sightings WHERE cve_id = ? GROUP BY type", (cve_id,))}
     # Önce kişilerin paylaşımları; otomatik hesaplar (CVE botları, yayın siteleri) sona ve ayrıca sayılır
@@ -161,8 +167,6 @@ def vuln_detail(cve_id: str, request: Request):
     groups = cve_groups(conn, cve_id)
     conflict = conn.execute(f"SELECT {CONFLICT_SQL} FROM vulns v WHERE v.cve_id = ?", (cve_id,)).fetchone()[0]
     # Güven analizi henüz yapılmamış PoC depoları: kullanıcı kodu çalıştırmadan önce uyarılsın
-    roots = {e["url"]: poctrust.repo_root(e["url"]) for e in ev if e["source"] in ("poc_github", "trickest", "circl")
-             and poctrust.is_poc_repo_url(e["url"], from_poc_list=e["source"] != "circl")}
     analyzed = {r[0] for r in conn.execute(
         f"SELECT url FROM poc_repos WHERE analyzed_at IS NOT NULL AND url IN ({','.join('?' * len(roots))})",
         list(set(roots.values())))} if roots else set()
