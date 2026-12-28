@@ -302,7 +302,7 @@ Her PoC deposu statik sinyallerle **Güvenilir / Belirsiz / Şüpheli / Kaldır�
   kodda `curl | sh`, 30 günden yeni sahip hesabı, 3 günden yeni ve yıldızsız depo, CVE'nin hiç geçmemesi.
 - Köklü depolarda (≥100 yıldız, ≥2 yıllık hesap) çalıştırılabilir dosya ve arşiv yalnızca bilgidir. Bilinen kurulum
   adreslerinden (`get.docker.com`, `sh.rustup.rs`, `raw.githubusercontent.com/nvm-sh`, `install.python-poetry.org`,
-  `astral.sh`) `curl | sh` işaret sayılmaz; aynı satırda başka bir adres de varsa sayılır.
+  `astral.sh`) `curl | sh` işaret sayılmaz; aynı satırda başka bir indirme komutu veya adres de varsa sayılır.
 - Depo başına en fazla 12 dosya okunur: önce README, kurulum dosyaları ve adında `cve`, `exploit` veya `poc` geçen kod.
 - Güvenilir: ≥20 yıldız, ≥1 yıllık hesap ve hiç sinyal yok.
 
@@ -315,7 +315,8 @@ günü yazar. Analiz edilmemiş depolar detayda "henüz güven analizi yapılmad
 
 - **Hata karar değildir.** Ağ hatası, 5xx veya okunamayan dosya önceki kararı ve kanıtın güvenini değiştirmez; depo 6 saat
   sonra yeniden denenir. "Kaldırılmış" yalnızca GitHub depo yok (404) ya da erişimi engellendi dediğinde yazılır. Tamamı
-  okunamayan (eksik dosya, 200 KB'tan büyük kod dosyası, GitHub'ın kestiği dosya listesi) veya boş depo güvenilir sayılmaz.
+  okunamayan (eksik dosya, 200 KB'tan büyük kod dosyası, GitHub'ın kestiği dosya listesi) veya boş depo güvenilir sayılmaz;
+  tam okunamayan depo önceki şüpheli kararından da aklanmaz.
   Turda denenen depoların hiçbiri okunamazsa kaynak "uyarı" durumuna geçer. Art arda üç ağ hatası turu bitirir; geçersiz token kaynak durumunda yazılır.
 - **Tek adres.** GitHub depo adresleri küçük harfli ve sonunda `/` olmadan saklanır: aynı depo farklı kaynaklardan farklı
   yazımla gelse de tek analizle eşleşir. Karar, depoyu PoC olarak gösteren bütün CVE'lerde görünür.

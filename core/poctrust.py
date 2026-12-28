@@ -28,13 +28,15 @@ NAMED_POC = re.compile(r"cve|exploit|poc", re.I)
 BUILD_WRAPPERS = ("gradle-wrapper.jar", "maven-wrapper.jar")
 _RESERVED_OWNERS = {"advisories", "orgs", "topics", "features", "settings", "marketplace", "sponsors", "apps"}
 
-B64_BLOB = re.compile(r"[A-Za-z0-9+/]{400,}={0,2}")
+# Aşağıdaki desenler saldırganın yazdığı metinde çalışır ve re GIL'i tutar: hepsi metin boyuyla doğrusal kalmalı
+# (sınırsız tekrar ya sol sınırla başlar ya da ardındaki başarısızlıkta geri dönmez)
+B64_BLOB = re.compile(r"(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{400,}={0,2}")
 DECODE_EXEC = re.compile(
     r"(?:exec|eval)\s*\(\s*(?:[\w.]*b64decode|base64\.|bytes\.fromhex|codecs\.decode|zlib\.decompress"
     r"|marshal\.loads|__import__\(\s*['\"](?:base64|zlib|marshal)|compile\()", re.I)
 DECODER = re.compile(r"(?:b64decode|FromBase64String|base64\s+-d|atob\s*\(|exec\s*\(|eval\s*\()", re.I)
 PS_ENC = re.compile(r"powershell(?:\.exe)?[^\n]{0,80}\s-(?:e|en|enc|encodedcommand)\s+[A-Za-z0-9+/=]{20,}", re.I)
-PIPE_SHELL = re.compile(r"(?:curl|wget)\s[^\n|;]{0,200}\|\s*(?:sudo\s+)?(?:ba|z)?sh\b", re.I)
+PIPE_SHELL = re.compile(r"(?:curl|wget)\s[^\n|;]{0,200}\|\s*+(?:sudo\s++)?(?:ba|z)?sh\b", re.I)
 EXFIL = re.compile(r"(discord(?:app)?\.com/api/webhooks/|api\.telegram\.org/bot|pastebin\.com/raw/"
                    r"|transfer\.sh/|ngrok\.io|webhook\.site/)", re.I)
 # İstek yakalama adresleri: README'de çoğunlukla "kendi adresinizi yazın" örneğidir, orada sayılmaz
@@ -45,9 +47,14 @@ REQUEST_CATCHERS = ("webhook.site/", "ngrok.io")
 _KNOWN_INSTALLER = re.compile(
     r"(?:https?://)?(?:(?:get\.docker\.com|sh\.rustup\.rs|install\.python-poetry\.org|astral\.sh)(?=/|$)"
     r"|raw\.githubusercontent\.com/nvm-sh/)(?!\S*\.\.)[\w./+~-]*", re.I | re.A)
-# Adres olmayan argümanlar: -fsSL, -o-, --tlsv1.2, --proto '=https', --retry 3
-_FETCH_OPTION = re.compile(r"-[a-z]*-?|--[a-z][a-z0-9.-]*|=https|\d{1,3}", re.I | re.A)
-_LINE_URL = re.compile(r"\w+://[^\s'\"`<>()|;,]+", re.A)
+# Nereden indirildiğini değiştirmeyen seçenekler: -fsSL, -o-, -qO-, -O -, --tlsv1.2, --proto '=https'. Vekil sunucu (-x),
+# ayar dosyası (-K) ve adres listesi (-i) gibileri burada yoktur: komutu bilinmeyen yaparlar
+_FETCH_OPTION = re.compile(r"-[fsSLqv46]*(?:[oO]-?)?|=https|--(?:fail|silent|show-error|location|proto|tlsv1\.[0-3]"
+                           r"|quiet|no-verbose|compressed|https-only)")
+# Bilinen kurulum komutunun satırında, komutun dışında kalan başka bir indirme komutu ya da adres
+_OTHER_FETCH = re.compile(
+    r"://|(?<!command -v )(?<!which )\b(?:curl|wget|fetch|aria2c|ncat|nc|iwr|irm|invoke-webrequest)\s"
+    r"|[\w-]\.[a-z]{2,63}(?:/|:\d)|(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?![\d.])", re.I | re.A)
 
 
 def parse_repo_url(url: str) -> tuple[str, str] | None:
@@ -126,21 +133,21 @@ def _is_readme(path: str) -> bool:
     return _file_name(path).startswith("readme") and not path.lower().endswith(CODE_EXT)
 
 
-def _known_installer(command: str, line: str) -> bool:
+def _known_installer(command: str) -> bool:
     """curl/wget komutu yalnızca bilinen kurulum adreslerinden mi indiriyor? Tanınmayan her argüman ("$URL", ikinci bir
-    adres, vekil sunucu) ve satırdaki başka her adres komutu bilinmeyen yapar."""
+    adres, vekil sunucu) komutu bilinmeyen yapar."""
     args = [a.strip("'\"`") for a in command.split("|")[0].split()[1:]]
     addresses = [a for a in args if not _FETCH_OPTION.fullmatch(a)]
-    return bool(addresses) and all(_KNOWN_INSTALLER.fullmatch(a) for a in addresses + _LINE_URL.findall(line))
+    return bool(addresses) and all(_KNOWN_INSTALLER.fullmatch(a) for a in addresses)
 
 
 def _pipes_unknown_to_shell(text: str) -> bool:
-    """İnternetten indirilip doğrudan shell'e verilen, bilinen kurulum adresi olmayan bir betik var mı?"""
-    for m in PIPE_SHELL.finditer(text):
-        end = text.find("\n", m.end())
-        if not _known_installer(m.group(), text[text.rfind("\n", 0, m.start()) + 1:end if end >= 0 else None]):
-            return True
-    return False
+    """İnternetten indirilip doğrudan shell'e verilen, bilinen kurulum adresi olmayan bir betik var mı? Bilinen komutun
+    satırında başka bir indirme ya da adres varsa o da bilinmeyen sayılır; her satıra bir kez bakılır."""
+    text = text.replace("\0", " ")
+    if not all(_known_installer(m.group()) for m in PIPE_SHELL.finditer(text)):
+        return True
+    return any("\0" in line and _OTHER_FETCH.search(line) for line in PIPE_SHELL.sub("\0", text).split("\n"))
 
 
 def analyze(meta: dict | None, owner: dict | None, tree: list[dict], files: dict[str, str], cve: str,

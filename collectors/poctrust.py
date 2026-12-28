@@ -150,7 +150,7 @@ class PocTrustCollector(Collector):
     def analyze_repo(self, root: str, cve: str) -> dict:
         """Depoyu okuyup kararını verir. Okuma hatasında karar vermez, hata fırlatır. Tamamı okunamayan depo güvenilir
         sayılmaz. Bazı dosyalar yoksa (404) sonuçta "incomplete" olur ve önceki şüpheli kararı korunur; boyut sınırı
-        (kesik dosya listesi, büyük kod dosyası) kalıcı olduğu için önceki kararı tutmaz."""
+        (kesik dosya listesi, büyük kod dosyası) kalıcıdır, "partial" olarak bildirilir (bkz. _keep_suspicion)."""
         owner_name, repo = poctrust.parse_repo_url(root)
         meta, _ = _api(f"/repos/{owner_name}/{repo}")
         if meta is None:
@@ -186,7 +186,24 @@ class PocTrustCollector(Collector):
             reasons = ["Depo boş, incelenecek kod yok" if empty else "Deponun tamamı okunamadı"] + reasons
         return {"verdict": verdict, "score": score, "reasons": reasons, "stars": meta.get("stargazers_count"),
                 "forks": meta.get("forks_count"), "repo_created": meta.get("created_at"),
-                "owner_created": (owner or {}).get("created_at"), "incomplete": incomplete}
+                "owner_created": (owner or {}).get("created_at"), "incomplete": incomplete,
+                "partial": partial}
+
+    def _keep_suspicion(self, conn, root: str, res: dict) -> dict:
+        """Tamamı okunamayan depo önceki şüpheli kararından aklanamaz: zararlı kod okunmayan kısma taşınmış olabilir.
+        Boyut sınırı kalıcı olduğundan karar yeni tarihle yeniden kaydedilir (6 saatte bir denenmez); eksik dosya geçici
+        olabilir, hata sayılıp yeniden denenir. Onarımın sıraya aldığı depoyu (analyzed_at boş) boyut sınırı tutmaz."""
+        if res["verdict"] == poctrust.SUPHELI or not (res.get("partial") or res.get("incomplete")):
+            return res
+        old = conn.execute("SELECT analyzed_at, score, reasons FROM poc_repos WHERE url = ? AND verdict = ?",
+                           (root, poctrust.SUPHELI)).fetchone()
+        if old and old["analyzed_at"] and res.get("partial"):
+            note = "Deponun tamamı okunamadı, önceki şüpheli kararı korunuyor"
+            reasons = [note] + [r for r in json.loads(old["reasons"] or "[]") if r != note]
+            return {**res, "verdict": poctrust.SUPHELI, "score": old["score"] or 0, "reasons": reasons}
+        if old and res.get("incomplete"):
+            raise RepoError("dosyaların bir kısmı okunamadı, şüpheli kararı korunuyor")
+        return res
 
     def run(self, conn):
         started = time.monotonic()
@@ -203,10 +220,7 @@ class PocTrustCollector(Collector):
             for root, cve in self.queue(conn, self.budget()):
                 conn.commit()          # GitHub beklenirken yazma kilidi tutulmaz
                 try:
-                    res = self.analyze_repo(root, cve)
-                    if res.get("incomplete") and res["verdict"] != poctrust.SUPHELI and conn.execute(
-                            "SELECT 1 FROM poc_repos WHERE url = ? AND verdict = ?", (root, poctrust.SUPHELI)).fetchone():
-                        raise RepoError("dosyaların bir kısmı okunamadı, şüpheli kararı korunuyor")
+                    res = self._keep_suspicion(conn, root, self.analyze_repo(root, cve))
                 except RateLimited as e:
                     note = f"GitHub API limiti doldu (sıfırlanma {_reset_time(e)})"
                     break

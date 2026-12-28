@@ -212,9 +212,41 @@ def test_partly_read_repo_never_trusted(dbx, monkeypatch, api):  # noqa: F811
     _github(monkeypatch, _repo_api(**api))
     res = pt.PocTrustCollector().analyze_repo(URL, CVE)
     assert res["verdict"] == "belirsiz" and "tamamı okunamadı" in res["reasons"][0]
-    _suspicious(dbx)                                               # boyut kalıcıdır: karar 6 saatte bir ertelenmez
-    pt.PocTrustCollector().run(dbx)
-    assert tuple(dbx.execute("SELECT verdict, error FROM poc_repos").fetchone()) == ("belirsiz", None)
+
+
+@pytest.mark.parametrize("api", [{"truncated": True}, {"files": ("README.md", BIG)},
+                                 {"files": ("README.md", BIG), "raw": lambda url: _response(404)}])
+@pytest.mark.parametrize("requeued", [False, True])
+def test_partly_read_repo_keeps_real_suspicion(dbx, monkeypatch, api, requeued):  # noqa: F811
+    """Zararlı kodu büyük bir dosyaya taşımak depoyu aklamaz; boyut kalıcı olduğundan 6 saatte bir de denenmez.
+    Eski kuralla şüpheli bulunup onarımın sıraya aldığı (analyzed_at boş) depo ise aklanabilir."""
+    _suspicious(dbx)
+    dbx.execute("UPDATE poc_repos SET reasons = '[\"eski neden\"]', score = 5" + (", analyzed_at = NULL" if requeued else ""))
+    dbx.commit()
+    _github(monkeypatch, _repo_api(**api))
+    c = pt.PocTrustCollector()
+    c.run(dbx)
+    row = dbx.execute("SELECT * FROM poc_repos").fetchone()
+    if requeued:
+        assert row["verdict"] == ("supheli" if "raw" in api else "belirsiz")      # eksik (404) dosya kararı yine tutar
+        return
+    note, old = json.loads(row["reasons"])
+    assert (row["verdict"], row["score"], row["error"], row["retry_at"]) == ("supheli", 5, None, None)
+    assert "tamamı okunamadı" in note and old == "eski neden" and row["analyzed_at"] > OLD and level(dbx) == 0
+    assert c.queue(dbx, 10) == []
+    dbx.execute("UPDATE poc_repos SET analyzed_at = ?", (OLD,))
+    c.run(dbx)
+    assert json.loads(dbx.execute("SELECT reasons FROM poc_repos").fetchone()[0]) == [note, old]      # not birikmez
+
+
+def test_unexpected_analysis_error_is_that_repos_error(dbx, monkeypatch):  # noqa: F811
+    first, second = _repos(dbx, 1, epss=0.9) + _repos(dbx, 1, epss=0.1, start=1)
+    _github(monkeypatch, _repo_api())
+    monkeypatch.setattr(pt.poctrust, "analyze", mock.Mock(side_effect=[RuntimeError("desen"), (poctrust.BELIRSIZ, 60, [])]))
+    assert pt.PocTrustCollector().run(dbx)["status"] == "ok"
+    rows = {r["url"]: r for r in dbx.execute("SELECT * FROM poc_repos")}
+    assert (rows[first]["verdict"], rows[first]["error"]) == (None, "desen") and rows[first]["retry_at"]
+    assert (rows[second]["verdict"], rows[second]["error"]) == ("belirsiz", None)
 
 
 def test_big_non_code_file_does_not_matter(monkeypatch):
