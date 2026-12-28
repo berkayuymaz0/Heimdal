@@ -503,11 +503,12 @@ function fixedVersionsRow(f) {
   const lines = items.map(i => {
     const name = [i.vendor, i.product].filter(x => x && x !== "n/a").join(" · ") || "–";
     const versions = i.versions.map(x => `${x.branch ? esc(x.branch) + (x.branch.endsWith(" öncesi") ? ": " : " dalı: ") : ""}<b>${esc(x.fixed)}</b>`).join(", ");
-    return `<div>${esc(name)}: ${versions}${i.more ? ` <span class="sub">+${esc(i.more)} sürüm</span>` : ""}</div>`;
+    return `<div>${esc(name)}: ${versions}${i.highest_only ? "*" : ""}${i.more ? ` <span class="sub">+${esc(i.more)} sürüm</span>` : ""}</div>`;
   }).join("");
   const note = items.some(i => i.versions.length > 1)
     ? "Kendi sürüm dalınız için geçerlidir; üretici bülteniyle doğrulayın" : "CVE kaydındaki sürüm aralığından";
   return `<dt>Düzeltildiği sürüm</dt><dd>${lines}${f.more_products ? `<div class="sub">+${esc(f.more_products)} ürün</div>` : ""}
+        ${items.some(i => i.highest_only) ? '<div class="sub">* En yüksek dalın düzeltmesi; eski dallar için üretici bültenine bakın</div>' : ""}
         <div class="sub">${note}</div></dd>`;
 }
 function pocSection(v) {

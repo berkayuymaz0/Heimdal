@@ -188,7 +188,7 @@ def test_fixed_versions_skip_wildcards_and_compound():
     assert fixed_versions(aff) == {"items": [], "more_products": 0}
     versions = json.loads(aff[0]["versions"])
     aff[0]["versions"] = json.dumps([versions[0], versions[2]])
-    assert fixed_versions(aff) == {"items": [{"vendor": "Linux", "product": "Linux", "more": 0, "versions": [
+    assert fixed_versions(aff) == {"items": [{"vendor": "Linux", "product": "Linux", "more": 0, "highest_only": False, "versions": [
         {"branch": "5.10", "fixed": "5.10.200"}]}], "more_products": 0}
 
 

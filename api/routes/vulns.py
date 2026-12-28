@@ -156,7 +156,7 @@ def vuln_detail(cve_id: str, request: Request):
     d["conflict"] = bool(conflict)
     d["cwe_type"] = filters.cwe_type(d.get("cwe"))
     d["cwe_type_label"] = filters.CWE_TYPES[d["cwe_type"]][0] if d["cwe_type"] else None
-    d["fixed_versions"] = fixed_versions(d["affected"])
+    d["fixed_versions"] = fixed_versions(d["affected"], d["description"])
     d["exposure"], d["exposure_reason"] = exposure.classify(
         d.get("cvss_vector"), d.get("ssvc_automatable"), any(e["source"] == "shadowserver" for e in d["evidence"]))
     return d

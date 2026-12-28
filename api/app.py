@@ -18,6 +18,7 @@ Bu modül yalnızca uygulamayı kurar (middleware, router'lar, statik dosyalar);
 Uygulama durumu `app.state` üzerinden paylaşılır: `public` (herkese açık mod) ve `scanner` (tarama motoru).
 """
 import hashlib
+import json
 import logging
 import os
 from contextlib import asynccontextmanager
@@ -70,7 +71,16 @@ def _public_mode() -> bool:
 
 PUBLIC = _public_mode()
 
-app = FastAPI(title="Heimdal", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+
+class SafeJSONResponse(JSONResponse):
+    """Veritabanında JSON olarak saklanan dış metin (ör. PoC gerekçeleri) yarım Unicode karakteri taşıyabilir; UTF-8'e
+    yazılamadığı için yanıt 500 olurdu. O karakter yerine "?" gider."""
+
+    def render(self, content) -> bytes:
+        return json.dumps(content, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8", "replace")
+
+
+app = FastAPI(title="Heimdal", lifespan=lifespan, default_response_class=SafeJSONResponse, docs_url=None, redoc_url=None, openapi_url=None)
 app.state.public = PUBLIC
 app.state.scanner = scanner
 

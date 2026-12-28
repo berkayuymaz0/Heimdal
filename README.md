@@ -285,9 +285,12 @@ Bu bölümdeki özellikler örnek VulnRadar projesinden uyarlandı. **Hiçbiri s
   "CVE-1234-12345", "CVE-2077-00666" gibi) kabul edilmez; eskiden girmiş olanlar günlük bakımda silinir.
 - **Düzeltildiği sürüm**: CVE kaydındaki sürüm aralıklarından (`lessThan`, `changes`, etkilenen sürümden sonraki
   `unaffected`) hesaplanır ve detayda sürüm dalıyla gösterilir ("14.1 dalı: 43.56"). Başka bir aralıkta hâlâ etkilenen,
-  sürüm olmayan ("publication", URL, commit), ön sürüm (rc, beta) ya da güvenle karşılaştırılamayan değer gösterilmez;
+  sürüm olmayan ("publication", URL, commit), ön sürüm (rc, beta) ya da güvenle karşılaştırılamayan değer gösterilmez.
+  CVE'nin açıklaması o sürümü hâlâ etkilenen sayıyorsa ("through 2.3.2", "2.3.2 and earlier") ya da aralığın başı sonundan
+  büyükse (kayıt kendisiyle çelişiyor) değer yazılmaz;
   `lessThanOrEqual` düzeltmeyi söylemediği için sürüm olarak yazılmaz. Aynı ürün kayıtta ayrı satırlarda çakışan aralıklarla
-  farklı sürümlerde düzeliyorsa (platform ya da paket farkı saklanmaz) hiçbiri yazılmaz. Satırın boş olması düzeltme
+  farklı sürümlerde düzeliyorsa (platform ya da paket farkı saklanmaz) hiçbiri yazılmaz. Dalları aynı başlangıçla yazılmış kayıtlarda (Apple) yalnızca en
+  yüksek dalın düzeltmesi yazılır ve `*` ile belirtilir; eski dallar için üretici bültenine bakın. Satırın boş olması düzeltme
   olmadığı anlamına gelmez; üretici bülteniyle doğrulayın.
 - **Geçici çözüm**: Fortinet, Cisco, CISA ICS ve Red Hat CSAF belgelerindeki workaround/mitigation metni detayda gösterilir.
   CISA'nın genel savunma önerileri atlanır.
