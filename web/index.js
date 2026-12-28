@@ -108,7 +108,7 @@ async function loadStats() {
     ["⏫", "Son 24 saatte yükselen", s.raised_24h, "Heimdal'ın gözlemlediği", "urgent24"],
     ["🆕", "Son 24 saatte yayınlanan", s.published_exploitable_24h, "E1+ yeni CVE", "new24"],
     ["💀", "Ransomware ile ilişkili", s.ransomware, "KEV kampanya kullanımı", "ransomware"],
-    ["🔥", "Gündemde", s.trending_48h, "son 48 saatte ani artış", "trending"],
+    ["🔥", "Gündemde", s.trending_48h, "son 48 saatte ani artış ya da 📣", "trending"],
     ["⚠", "Şüpheli PoC'si olan CVE", s.poc_suspicious_cves, `${fmt(sus)} / ${fmt(analyzed)} depo şüpheli`, "suspicious"],
   ].map(([ic, t, v, sub, act]) => `<button class="stat mini${v ? "" : " zero"}" data-act="${act}">
       <span class="ic">${ic}</span><div><b>${fmt(v)}</b><div class="t">${esc(t)}</div><div class="d">${esc(sub)}</div></div></button>`).join("");
@@ -133,7 +133,7 @@ const PRESETS = [
     set: { days: "7", date_field: "published", sort: "published" } },
   { id: "remote", label: "🌐 İnternetten sömürülebilir", tip: "Dışarıdan, giriş gerektirmeden ve kimsenin tıklaması gerekmeden sömürülebilen E2/E3 (internete açık yüzeyler için en acil grup)",
     set: { levels: [3, 2], exposure: "open" } },
-  { id: "trending", label: "🔥 Gündemde", tip: "Sosyal medyada ani artış (seviyeden bağımsız, E0 dahil)",
+  { id: "trending", label: "🔥 Gündemde", tip: "Son 48 saatte bahseden kişi sayısında ani artış ya da 📣 sosyal medyada en çok konuşulan 10 CVE'den biri (seviyeden bağımsız, E0 dahil)",
     set: { levels: [3, 2, 1, 0], trending: true, sort: "trend" } },
   { id: "ransomware", label: "💀 Ransomware", tip: "Ransomware kampanyalarında kullanıldığı bilinenler",
     set: { levels: [3, 2, 1, 0], ransomware: true, sort: "kev" } },

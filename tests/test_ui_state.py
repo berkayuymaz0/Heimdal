@@ -29,3 +29,11 @@ def test_src_covers_all_sources():
     assert names == labels
     label_only = set(re.findall(r'"([^"]+)"', re.search(r"const LABEL_ONLY = new Set\(\[(.*?)\]\)", js, re.S).group(1)))
     assert label_only <= labels and labels - label_only <= filters.KNOWN_SOURCES
+
+
+def test_trend_wording_covers_both_reasons():
+    """🔥 Gündemde iki nedenle konur (core/trend.py, cvemon): yalnızca "ani artış" demek listedeki CVE'ler için yanlıştır."""
+    for name in ("index.js", "istatistik.js", "istatistik.html", "index.html"):
+        for line in (WEB / name).read_text().splitlines():
+            if "ani artış" in line:
+                assert "📣" in line or "en çok konuşulan 10" in line, f"{name}: {line.strip()[:120]}"

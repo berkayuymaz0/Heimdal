@@ -271,7 +271,7 @@ function render() {
 
   $("trending").innerHTML = data.trending.length ? `<ol class="trend">${data.trending.map((t, i) => `<li>
       <span class="sub num">${i + 1}</span><span class="lvl l${t.e_level}">E${t.e_level}</span>
-      <a class="mono" href="/?q=${encodeURIComponent(t.cve_id)}&levels=3,2,1,0">${esc(t.cve_id)}${t.trending ? ' <span role="img" aria-label="gündemde" title="Şu anda gündemde (son 48 saatte ani artış)">🔥</span>' : ""}</a>
+      <a class="mono" href="/?q=${encodeURIComponent(t.cve_id)}&levels=3,2,1,0">${esc(t.cve_id)}${t.trending ? ' <span role="img" aria-label="gündemde" title="Şu anda gündemde: son 48 saatte ani artış ya da sosyal medyada en çok konuşulan 10 CVE arasında">🔥</span>' : ""}</a>
       <span class="t sub">${esc(prodName(t) || t.title || "")}</span>
       <span class="sub num" title="bahseden farklı kişi, son 24 saat / 7 gün (otomatik CVE hesapları hariç)">${fmt(t.seen_24h)} / ${fmt(t.seen_7d)} kişi</span></li>`).join("")}</ol>`
     : '<div class="empty">Son 7 günde bildirim yok</div>';
