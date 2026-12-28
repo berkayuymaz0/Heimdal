@@ -8,7 +8,10 @@ const SRC = { cisa_kev: "CISA KEV", cisa_ssvc: "CISA SSVC", euvd: "ENISA EUVD", 
 const NS = "http://www.w3.org/2000/svg";
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fmt = n => Number(n || 0).toLocaleString("tr-TR");
-const dayTr = d => new Date(d + "T00:00:00Z").toLocaleDateString("tr-TR", { day: "numeric", month: "short", timeZone: "UTC" });
+// Uzun dönemde (180 gün ve üstü) aynı ay iki kez görünebilir: yıl da yazılır
+const withYear = () => !!data && data.days >= 180;
+const dayTr = (d, year = withYear()) => new Date(d + "T00:00:00Z").toLocaleDateString("tr-TR",
+  { day: "numeric", month: "short", timeZone: "UTC", ...(year && { year: "numeric" }) });
 const $ = id => document.getElementById(id);
 
 // ---- tooltip ----
@@ -50,17 +53,33 @@ function table(cols, rows) {
 }
 
 // ---- dikey zaman çubukları (küçük çoklu; her satırın ölçeği kendine ait ve yazılı) ----
+// opts.empty: hiç değeri olmayan satırın yazısı. opts.recorded: kaydın başladığı gün (null: hiç başlamadı); öncesi
+// taranır, çünkü o günlerin değeri sıfır değil bilinmiyordur
 function timeBars(host, days, rows, opts = {}) {
   host.innerHTML = "";
   const W = host.clientWidth || 1000, labelW = 86, padR = 8, rowH = opts.rowH || 70, gapY = 14, axisH = 20;
   const H = rows.length * (rowH + gapY) + axisH;
   const svg = el("svg", { class: "chart", viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": opts.aria || "" }, host);
   const plotW = W - labelW - padR, step = plotW / days.length, bw = Math.max(1, step - 2);   // 2px yüzey boşluğu
+  const unknown = d => opts.recorded !== undefined && (opts.recorded === null || d < opts.recorded);
+  const nUnknown = days.filter(unknown).length;
+  if (nUnknown) {
+    const p = el("pattern", { id: "hatch", width: 6, height: 6, patternUnits: "userSpaceOnUse", patternTransform: "rotate(45)" }, el("defs", {}, svg));
+    el("line", { x1: 0, x2: 0, y1: 0, y2: 6, stroke: "var(--line)", "stroke-width": 2 }, p);
+  }
   rows.forEach((r, i) => {
     const y0 = i * (rowH + gapY), max = niceMax(Math.max(1, ...days.map(d => r.get(d))));
     el("line", { x1: labelW, x2: W - padR, y1: y0 + rowH + .5, y2: y0 + rowH + .5, stroke: "var(--line)" }, svg);
     el("line", { x1: labelW, x2: W - padR, y1: y0 + .5, y2: y0 + .5, stroke: "var(--grid)", "stroke-dasharray": "2 3" }, svg);
     const total = days.reduce((s, d) => s + r.get(d), 0);
+    const empty = !total && nUnknown < days.length;
+    if (nUnknown) {
+      el("rect", { class: "norec", x: labelW, y: y0, width: nUnknown * step, height: rowH, fill: "url(#hatch)" }, svg);
+      if (nUnknown * step > 70 && !(empty && plotW - nUnknown * step < 150)) {   // boş satırın yazısıyla çakışmasın
+        const t = el("text", { x: labelW + nUnknown * step / 2, y: y0 + rowH / 2 + 4, "text-anchor": "middle", class: "scale" }, svg);
+        t.textContent = "kayıt yok";
+      }
+    }
     const lab = el("text", { x: 0, y: y0 + rowH / 2 - 2, class: "v", "font-weight": 600 }, svg); lab.textContent = r.label;
     const tot = el("text", { x: 0, y: y0 + rowH / 2 + 13 }, svg); tot.textContent = `${fmt(total)} toplam`;
     days.forEach((d, j) => {
@@ -68,32 +87,39 @@ function timeBars(host, days, rows, opts = {}) {
       const g = el("g", { class: "row" }, svg);
       if (v > 0) el("path", { class: "mark", d: barPath(x, y0 + rowH - Math.max(h, 2), bw, Math.max(h, 2), true), fill: r.color }, g);
       const hit = el("rect", { class: "hit", x: labelW + j * step, y: y0, width: step, height: rowH }, g);
-      hit.addEventListener("mousemove", e => showTip(e, `${dayTr(d)}<br>${esc(r.label)}: <b>${fmt(v)}</b>`));
+      hit.addEventListener("mousemove", e => showTip(e, `${dayTr(d)} (UTC)<br>${unknown(d) ? "kayıt başlamamıştı" : `${esc(r.label)}: <b>${fmt(v)}</b>`}`));
       hit.addEventListener("mouseleave", hideTip);
     });
+    if (empty) {
+      const t = el("text", { x: W - padR, y: y0 + rowH / 2 + 4, "text-anchor": "end", class: "scale" }, svg);
+      t.textContent = opts.empty;
+    }
+    if (!total) return;
     // Ölçek etiketi çubuklardan sonra çizilir: son günlerin yüksek çubukları yazının üstüne binmesin
     const sc = el("text", { x: W - padR, y: y0 + 11, "text-anchor": "end", class: "scale" }, svg);
     sc.textContent = `ölçek üst: ${fmt(max)}/gün`;
   });
-  // tarih ekseni: ~6 etiket
-  const yA = rows.length * (rowH + gapY) - gapY + 15, every = Math.ceil(days.length / 6);
+  // tarih ekseni: en çok 6 etiket, dar ekranda sığdığı kadar
+  const labels = Math.max(2, Math.min(6, Math.floor(plotW / (withYear() ? 84 : 50))));
+  const yA = rows.length * (rowH + gapY) - gapY + 15, every = Math.ceil(days.length / labels);
+  const utc = el("text", { x: 0, y: yA }, svg); utc.textContent = "UTC";
   days.forEach((d, j) => {
     if (j % every) return;
     const t = el("text", { x: labelW + j * step + step / 2, y: yA, "text-anchor": "middle" }, svg); t.textContent = dayTr(d);
   });
 }
 
-// ---- yatay çubuklar ----
+// ---- yatay çubuklar (href verilen öge klavyeyle de açılan gerçek bir bağlantıdır; aria: ekran okuyucu adı) ----
 function hBars(host, items, opts) {
   host.innerHTML = "";
   if (!items.length) { host.innerHTML = '<div class="empty">Henüz veri yok</div>'; return; }
   const W = host.clientWidth || 500, labelW = opts.labelW || 130, valW = 54, rowH = 22, gap = 4;
-  const H = items.length * (rowH + gap);
-  const svg = el("svg", { class: "chart", viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": opts.aria || "" }, host);
+  const H = items.length * (rowH + gap), linked = items.some(i => i.href);   // role="img" içindeki bağlantılar okunmaz
+  const svg = el("svg", { class: "chart", viewBox: `0 0 ${W} ${H}`, role: linked ? "group" : "img", "aria-label": opts.aria || "" }, host);
   const max = Math.max(1, ...items.map(i => i.value)), plotW = W - labelW - valW;
   items.forEach((it, i) => {
     const y = i * (rowH + gap), w = it.value / max * plotW;
-    const g = el("g", { class: "row" }, svg);
+    const g = el("g", { class: "row" }, it.href ? el("a", { href: it.href, "aria-label": it.aria }, svg) : svg);
     const t = el("text", { x: labelW - 8, y: y + rowH / 2 + 4, "text-anchor": "end", class: "v" }, g);
     t.textContent = it.label.length > 20 ? it.label.slice(0, 19) + "…" : it.label;
     el("path", { class: "mark", d: barPath(labelW, y + 3, Math.max(w, 2), rowH - 6, false), fill: opts.color }, g);
@@ -101,16 +127,17 @@ function hBars(host, items, opts) {
     const hit = el("rect", { class: "hit" + (it.href ? " link" : ""), x: 0, y, width: W, height: rowH }, g);
     hit.addEventListener("mousemove", e => showTip(e, it.tip || `${esc(it.label)}: <b>${fmt(it.value)}</b>`));
     hit.addEventListener("mouseleave", hideTip);
-    if (it.href) hit.addEventListener("click", () => { location.href = it.href; });
   });
 }
 
 // ---- histogram (kategorik kovalar) ----
-function histogram(host, title, buckets, color, unit) {
-  host.innerHTML = `<div class="sub" style="margin-bottom:4px"><b style="color:var(--text)">${esc(title)}</b> · ${fmt(buckets.reduce((s, b) => s + b.count, 0))} CVE</div>`;
+// Açıklamadan önceki kovanın adı kendi başına yeter; ötekiler açıklamadan sonra geçen süredir
+const bucketName = b => b.before ? b.label[0].toLocaleUpperCase("tr-TR") + b.label.slice(1) : `Açıklamadan sonra ${b.label}`;
+function histogram(host, title, buckets, color, scope) {
+  host.innerHTML = `<div class="sub" style="margin-bottom:4px"><b style="color:var(--text)">${esc(title)}</b> · ${esc(scope)} · ${fmt(buckets.reduce((s, b) => s + b.count, 0))} CVE</div>`;
   const W = host.clientWidth || 500, H = 120, top = 14;
   const max = Math.max(1, ...buckets.map(b => b.count)), step = W / buckets.length, bw = step - 8;
-  const wrap = step < 90, axisH = wrap ? 32 : 18;   // dar ekranda kova etiketleri iki satır
+  const wrap = step < 150, axisH = wrap ? 45 : 18;   // dar alanda kova etiketinin her kelimesi ayrı satırda
   const svg = el("svg", { class: "chart", viewBox: `0 0 ${W} ${H + axisH}`, role: "img", "aria-label": title }, host);
   el("line", { x1: 0, x2: W, y1: H + .5, y2: H + .5, stroke: "var(--line)" }, svg);
   const total = buckets.reduce((s, b) => s + b.count, 0) || 1;
@@ -120,14 +147,13 @@ function histogram(host, title, buckets, color, unit) {
     if (b.count) el("path", { class: "mark", d: barPath(x, H - Math.max(h, 2), bw, Math.max(h, 2), true), fill: color }, g);
     const v = el("text", { x: x + bw / 2, y: H - Math.max(h, 2) - 4, "text-anchor": "middle", class: "v" }, g); v.textContent = fmt(b.count);
     const l = el("text", { x: x + bw / 2, y: H + 14, "text-anchor": "middle" }, g);
-    const sp = b.label.indexOf(" ");
-    if (wrap && sp > 0) {
-      [b.label.slice(0, sp), b.label.slice(sp + 1)].forEach((part, k) => {
+    if (wrap) {
+      b.label.split(" ").forEach((part, k) => {
         const ts = el("tspan", { x: x + bw / 2, dy: k ? 13 : 0 }, l); ts.textContent = part;
       });
     } else l.textContent = b.label;
     const hit = el("rect", { class: "hit", x: i * step, y: 0, width: step, height: H + axisH }, g);
-    hit.addEventListener("mousemove", e => showTip(e, `${esc(unit)} ${esc(b.label)}<br><b>${fmt(b.count)}</b> CVE (%${Math.round(b.count / total * 100)})`));
+    hit.addEventListener("mousemove", e => showTip(e, `${esc(bucketName(b))}<br><b>${fmt(b.count)}</b> CVE (%${Math.round(b.count / total * 100)})`));
     hit.addEventListener("mouseleave", hideTip);
   });
 }
@@ -136,8 +162,8 @@ function histogram(host, title, buckets, color, unit) {
 function sourceGrid(host, rows) {
   host.innerHTML = "";
   if (!rows.length) { host.innerHTML = '<div class="empty">Henüz veri yok</div>'; return; }
-  const cols = [["active", "Aktif sömürü (E3)", "var(--e3)"], ["weaponized", "Silah (E2)", "var(--e2)"],
-                ["poc", "PoC (E1)", "var(--e1)"], ["sole_active", "Tek kaynak (E3)", "var(--e3)"]];
+  const cols = [["poc", "PoC kanıtı", "var(--e1)"], ["weaponized", "Silahlanmış exploit kanıtı", "var(--e2)"],
+                ["active", "Aktif sömürü kanıtı", "var(--e3)"]];
   // dar ekranda matris sıkışmasın: en az 640 px çizilir, kart içinde yatay kaydırılır
   const fit = host.clientWidth || 1000, W = Math.max(fit, 640), labelW = W < 760 ? 160 : 170, rowH = 22, headH = 22, gapX = 18;
   host.style.overflowX = W > fit ? "auto" : "";
@@ -156,7 +182,7 @@ function sourceGrid(host, rows) {
       const v = el("text", { x: x0 + (r[k] ? Math.max(w, 2) + 6 : 0), y: y + rowH / 2 + 4 }, g); v.textContent = r[k] ? fmt(r[k]) : "–";
     });
     const hit = el("rect", { class: "hit", x: 0, y, width: W, height: rowH }, g);
-    hit.addEventListener("mousemove", e => showTip(e, `<b>${esc(SRC[r.source] || r.source)}</b><br>aktif: <b>${fmt(r.active)}</b> · silah: <b>${fmt(r.weaponized)}</b> · PoC: <b>${fmt(r.poc)}</b><br>yalnızca bu kaynağın kanıtladığı E3: <b>${fmt(r.sole_active)}</b>`));
+    hit.addEventListener("mousemove", e => showTip(e, `<b>${esc(SRC[r.source] || r.source)}</b><br>${cols.map(([k, title]) => `${title}: <b>${fmt(r[k])}</b> CVE`).join("<br>")}`));
     hit.addEventListener("mouseleave", hideTip);
   });
 }
@@ -166,7 +192,9 @@ const prodName = t => !t.vendor ? (t.product || "") : !t.product ? t.vendor
   : t.product.toLowerCase().startsWith(t.vendor.toLowerCase()) ? t.product : `${t.vendor} ${t.product}`;
 
 // ---- veri ----
-let period = Number(new URLSearchParams(location.search).get("days")) || 90;
+const PERIODS = [30, 90, 180, 365];   // düğmelerdeki dönemler
+let period = Number(new URLSearchParams(location.search).get("days"));
+if (!PERIODS.includes(period)) period = 90;
 let data = null;
 
 function daysList(since, n) {
@@ -189,11 +217,15 @@ function render() {
     { label: "E3 aktif", color: "var(--e3)", get: get("3") },
     { label: "E2 silah", color: "var(--e2)", get: get("2") },
     { label: "E1 PoC", color: "var(--e1)", get: get("1") },
-  ], { aria: "Günlük seviye yükselmeleri" });
-  $("upsT").innerHTML = table([{ h: "Gün", v: r => r }, { h: "E3", n: 1, v: get("3") }, { h: "E2", n: 1, v: get("2") }, { h: "E1", n: 1, v: get("1") }],
+  ], { aria: "Günlük seviye yükselmeleri", empty: "Bu dönemde yükselme yok", recorded: data.events_since });
+  $("upsNote").textContent = data.events_since
+    ? `Heimdal ${dayTr(data.events_since, true)} tarihinden beri kaydediyor.`
+      + (data.events_since > data.since ? " Taralı günlerdeki yükselmeler bilinmiyor." : "")
+    : "Heimdal henüz yükselme kaydetmedi.";
+  $("upsT").innerHTML = table([{ h: "Gün (UTC)", v: r => r }, { h: "E3", n: 1, v: get("3") }, { h: "E2", n: 1, v: get("2") }, { h: "E1", n: 1, v: get("1") }],
     days.filter(d => get("3")(d) + get("2")(d) + get("1")(d)).reverse());
 
-  timeBars($("kev"), days, [{ label: "KEV", color: "var(--accent)", get: get("kev") }], { rowH: 90, aria: "KEV eklemeleri" });
+  timeBars($("kev"), days, [{ label: "KEV", color: "var(--accent)", get: get("kev") }], { rowH: 90, aria: "KEV eklemeleri", empty: "Bu dönemde KEV'e eklenen yok" });
   $("kevT").innerHTML = table([{ h: "Gün", v: r => r }, { h: "Eklenen", n: 1, v: get("kev") }], days.filter(d => get("kev")(d)).reverse());
 
   const L = data.kev_lead || { total: 0, earlier: 0, by_source: [], items: [] };
@@ -203,35 +235,43 @@ function render() {
     : "Bu dönemde KEV'e eklenen kayıt yok";
   hBars($("kevLeadSrc"), L.by_source.map(s => ({ label: SRC[s.source] || s.source, value: s.n })),
     { color: "var(--e3)", aria: "KEV'den önce kanıt veren kaynaklar" });
+  $("kevLeadT").innerHTML = table([{ h: "İlk kanıtı veren kaynak", v: r => SRC[r.source] || r.source }, { h: "CVE", n: 1, v: r => r.n }], L.by_source);
   $("kevLeadItems").innerHTML = L.items.length ? table([
     { h: "CVE", html: r => `<a class="mono" href="/?cve=${encodeURIComponent(r.cve_id)}&q=${encodeURIComponent(r.cve_id)}&levels=3,2,1,0">${esc(r.cve_id)}</a>` },
     { h: "Kaynak", v: r => SRC[r.source] || r.source },
     { h: "KEV", v: r => dayTr(r.kev_date) },
     { h: "Gün önce", n: 1, v: r => r.days }], L.items) : '<div class="empty">Henüz veri yok</div>';
 
-  hBars($("vendors"), data.vendors.map(v => ({ label: v.vendor, value: v.count,
+  hBars($("vendors"), data.vendors.map(v => ({ label: v.vendor, value: v.count, aria: `${v.vendor}: ${fmt(v.count)} E3 CVE, radarda aç`,
     href: `/?levels=3&vendor=${encodeURIComponent(v.vendor)}`, tip: `<b>${esc(v.vendor)}</b>: ${fmt(v.count)} E3 kayıt<br><span class="sub">tıkla: radarda aç</span>` })),
     { color: "var(--e3)", aria: "Vendor'lar" });
   $("vendorsT").innerHTML = table([{ h: "Vendor", html: r => `<a href="/?levels=3&vendor=${encodeURIComponent(r.vendor)}">${esc(r.vendor)}</a>` }, { h: "E3", n: 1, v: r => r.count }], data.vendors);
 
-  histogram($("speedA"), "İlk aktif sömürü", data.speed.active, "var(--e3)", "Açıklamadan sonra");
-  histogram($("speedP"), "İlk public exploit (PoC veya silah)", data.speed.poc, "var(--e1)", "Açıklamadan sonra");
-  $("speedT").innerHTML = table([{ h: "Süre", v: r => r.label }, { h: "İlk sömürü", n: 1, v: r => r.a }, { h: "İlk exploit", n: 1, v: r => r.p }],
-    data.speed.active.map((b, i) => ({ label: b.label, a: b.count, p: data.speed.poc[i].count })));
+  histogram($("speedA"), "İlk aktif sömürü", data.speed.active, "var(--e3)", "tüm zamanlar");
+  histogram($("speedP"), "İlk public exploit (PoC veya silah)", data.speed.poc_recent, "var(--e1)", `son ${data.days} günde yayımlananlar`);
+  $("speedT").innerHTML = table([{ h: "Süre", v: r => r.label }, { h: "İlk sömürü (tüm zamanlar)", n: 1, v: r => r.a },
+    { h: `İlk exploit (son ${data.days} günde yayımlananlar)`, n: 1, v: r => r.p }],
+    data.speed.active.map((b, i) => ({ label: b.before ? `${b.label} / ${data.speed.poc_recent[i].label}` : b.label,
+      a: b.count, p: data.speed.poc_recent[i].count })));
 
   sourceGrid($("sources"), data.sources);
-  $("sourcesT").innerHTML = table([{ h: "Kaynak", v: r => SRC[r.source] || r.source }, { h: "Aktif", n: 1, v: r => r.active },
-    { h: "Silah", n: 1, v: r => r.weaponized }, { h: "PoC", n: 1, v: r => r.poc }, { h: "Tek kaynak (E3)", n: 1, v: r => r.sole_active }], data.sources);
+  $("sourcesT").innerHTML = table([{ h: "Kaynak", v: r => SRC[r.source] || r.source }, { h: "PoC kanıtı", n: 1, v: r => r.poc },
+    { h: "Silahlanmış exploit kanıtı", n: 1, v: r => r.weaponized }, { h: "Aktif sömürü kanıtı", n: 1, v: r => r.active }], data.sources);
+
+  const G = data.single_group_e3;
+  $("singleAll").innerHTML = G.total ? `<a href="/?levels=3&single_source=1">Radarda ${fmt(G.total)} CVE →</a>` : "";
+  hBars($("single"), G.by_group.map(g => ({ label: g.group, value: g.n })), { color: "var(--e3)", aria: "Tek kuruma dayanan E3'ler" });
+  $("singleT").innerHTML = table([{ h: "Kurum", v: r => r.group }, { h: "E3", n: 1, v: r => r.n }], G.by_group);
 
   $("trending").innerHTML = data.trending.length ? `<ol class="trend">${data.trending.map((t, i) => `<li>
       <span class="sub num">${i + 1}</span><span class="lvl l${t.e_level}">E${t.e_level}</span>
-      <a class="mono" href="/?q=${encodeURIComponent(t.cve_id)}&levels=3,2,1,0">${esc(t.cve_id)}</a>
+      <a class="mono" href="/?q=${encodeURIComponent(t.cve_id)}&levels=3,2,1,0">${esc(t.cve_id)}${t.trending ? ' <span role="img" aria-label="gündemde" title="Şu anda gündemde (son 48 saatte ani artış)">🔥</span>' : ""}</a>
       <span class="t sub">${esc(prodName(t) || t.title || "")}</span>
       <span class="sub num" title="bahseden farklı kişi, son 24 saat / 7 gün (otomatik CVE hesapları hariç)">${fmt(t.seen_24h)} / ${fmt(t.seen_7d)} kişi</span></li>`).join("")}</ol>`
     : '<div class="empty">Son 7 günde bildirim yok</div>';
 
   const C = data.conflicts || { count: 0, items: [] };
-  $("conflictN").textContent = C.count ? `· ${fmt(C.count)}` : "";
+  $("conflictAll").innerHTML = C.count ? `<a href="/?conflict=1&levels=3,2,1,0">Radarda ${fmt(C.count)} CVE →</a>` : "";
   $("conflicts").innerHTML = C.items.length ? `<ol class="trend">${C.items.map((t, i) => `<li>
       <span class="sub num">${i + 1}</span><span class="lvl l${t.e_level}">E${t.e_level}</span>
       <a class="mono" href="/?cve=${encodeURIComponent(t.cve_id)}&q=${encodeURIComponent(t.cve_id)}&levels=3,2,1,0">${esc(t.cve_id)}</a>
@@ -249,7 +289,7 @@ async function load() {
     if (!r.ok) throw new Error(`Sunucu hatası (${r.status})`);
     data = await r.json();
     $("err").style.display = "none";
-    $("note").textContent = `${dayTr(data.since)} – bugün`;
+    $("note").textContent = `${dayTr(data.since)} – bugün (UTC günleri)`;
     render();
   } catch (e) {
     $("err").textContent = "İstatistikler yüklenemedi: " + e.message; $("err").style.display = "block";

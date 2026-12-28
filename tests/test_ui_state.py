@@ -7,7 +7,8 @@ import pytest
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node yüklü değil")
-@pytest.mark.parametrize("name", ["ui_state.test.js", "ui_async.test.js", "sw.test.js", "push.test.js"])
+@pytest.mark.parametrize("name", ["ui_state.test.js", "ui_async.test.js", "sw.test.js", "push.test.js",
+                                  "istatistik.test.js"])
 def test_ui_logic(name):
     script = Path(__file__).parent / "js" / name
     r = subprocess.run(["node", str(script)], capture_output=True, text=True, timeout=30)

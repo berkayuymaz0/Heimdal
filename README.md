@@ -209,11 +209,21 @@ altına inerse uyarı verir (Telegram durum mesajında da görünür), %12'nin v
 ## İstatistik
 
 `/istatistik.html` (üst bardaki "📊 İstatistik"): günlük seviye yükselmeleri, KEV eklemeleri, en çok aktif sömürülen
-vendor'lar (yazımlar birleştirilir; tıklayınca radarda aynı sayıda kayıt açılır), kaynak katkısı (hangi kaynak kaç E3'ü tek başına kanıtlıyor), exploit hızı dağılımı ve
+vendor'lar (yazımlar birleştirilir; tıklayınca radarda aynı sayıda kayıt açılır), kaynak katkısı, tek kuruma dayanan E3'ler, exploit hızı dağılımı ve
 **CISA KEV'den önce**: dönemde KEV'e eklenenlerden kaçında CISA dışı bir kaynağın aktif sömürü kanıtının KEV'den önce
 tarihli olduğu (medyan gün farkı, ilk kanıtı veren kaynak; CISA'nın kendi kayıtları — KEV, SSVC, ICS ve CIRCL'deki CISA kopyası — sayılmaz,
 başka kaynakların KEV kopyaları KEV'den önce tarihli olamayacağı için ayrıca elenmez; tarih kaynağın kendi tarihidir).
 Her grafiğin altında tablo görünümü vardır.
+
+- **Sayılar listelerle aynıdır.** Radardaki sayaç kartlarında ve bu sayfada bir listeye bağlanan her sayı, açtığı listenin toplamıdır; geri
+  çekilmiş veya CVE kaydı olmayan CVE'ler ikisinde de sayılmaz. Şüpheli PoC kartı depoları değil CVE'leri sayar.
+- **Süreler.** Radar kartları kayan penceredir (şu andan geriye 24, gündemde 48 saat). İstatistik sayfasının dönemi UTC günleriyledir:
+  dönemin ilk gününün başından şu ana kadar.
+- **Kayıt başlangıcı.** Yükselmeleri Heimdal kaydeder: kaydın başladığı günden öncesi grafikte taralıdır, çünkü o günlerin sayısı
+  sıfır değil bilinmiyordur. Grafik yükselmenin olduğu günü gösterir (CVE sonradan düşse de); "son 24 saatte" sayıları yalnızca seviyesini koruyanları sayar.
+- **Tek kuruma dayanan E3**, *Diğer → Tek kaynağa dayanan E3* filtresiyle aynı tanımdır: kaynaklar değil kurumlar sayılır (CISA KEV + CISA SSVC = CISA).
+- **Exploit hızı.** İlk sömürü tüm zamanları, ilk public exploit seçilen dönemde yayımlanan CVE'leri kapsar. Kayıttan önceki PoC "0-day" değil
+  "CVE kaydından önce" diye yazılır: eski kayıtlarda CVE numarası sonradan verilmiştir.
 
 ## Exploit hızı ve KEV yama son tarihi
 

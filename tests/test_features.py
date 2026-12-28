@@ -147,7 +147,7 @@ def test_stats_series_shape(conn, monkeypatch):
     d = TestClient(appmod.app).get("/api/stats/series?days=30").json()
     assert d["vendors"] == [{"vendor": "Cisco", "count": 1}]
     assert d["daily"][-1]["3"] == 1 and d["daily"][-1]["kev"] == 1
-    assert d["sources"][0]["source"] == "cisa_kev" and d["sources"][0]["sole_active"] == 1
+    assert d["sources"][0]["source"] == "cisa_kev" and d["sources"][0]["active"] == 1
     assert next(b for b in d["speed"]["active"] if b["label"] == "0–7 gün")["count"] == 1
 
 

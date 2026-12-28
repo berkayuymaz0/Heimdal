@@ -71,11 +71,11 @@ async function loadStats() {
   const sus = (s.poc_repos.supheli || 0) + (s.poc_repos.kaldirilmis || 0);
   const analyzed = Object.values(s.poc_repos).reduce((a, b) => a + b, 0);
   const mini = [
-    ["⏫", "24 saatte seviyesi yükselen", E["1"] + E["2"] + E["3"], "Heimdal'ın gözlemlediği", "urgent24"],
-    ["🆕", "24 saatte yayınlanan", s.published_exploitable_24h, "E1+ yeni CVE", "new24"],
+    ["⏫", "Son 24 saatte yükselen", s.raised_24h, "Heimdal'ın gözlemlediği", "urgent24"],
+    ["🆕", "Son 24 saatte yayınlanan", s.published_exploitable_24h, "E1+ yeni CVE", "new24"],
     ["💀", "Ransomware ile ilişkili", s.ransomware, "KEV kampanya kullanımı", "ransomware"],
     ["🔥", "Gündemde", s.trending_48h, "son 48 saatte ani artış", "trending"],
-    ["⚠", "Şüpheli PoC deposu", sus, `${fmt(analyzed)} depo analiz edildi`, "suspicious"],
+    ["⚠", "Şüpheli PoC'si olan CVE", s.poc_suspicious_cves, `${fmt(sus)} / ${fmt(analyzed)} depo şüpheli`, "suspicious"],
   ].map(([ic, t, v, sub, act]) => `<button class="stat mini${v ? "" : " zero"}" data-act="${act}">
       <span class="ic">${ic}</span><div><b>${fmt(v)}</b><div class="t">${esc(t)}</div><div class="d">${esc(sub)}</div></div></button>`).join("");
   document.getElementById("stats").innerHTML = `<div class="stats-main">${main}</div><div class="stats-sub">${mini}</div>`;

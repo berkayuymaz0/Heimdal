@@ -2,10 +2,13 @@
 import os
 import statistics
 
+from collections import Counter
+
 from fastapi import APIRouter, Query, Request
 
 from core import db
-from core.exploitability import CONFLICT_SQL
+from core.exploitability import CONFLICT_SQL, RISE_SQL, raised_since
+from core.provenance import groups
 from core.vendors import vendor_key
 
 from .. import filters
@@ -22,48 +25,77 @@ def config(request: Request):
             "settings": not public, "cwe_types": {k: label for k, (label, _) in filters.CWE_TYPES.items()}}
 
 
+def listed_count(conn, **params) -> int:
+    """/api/vulns'un aynı parametrelerle döndüğü toplam: listeye bağlanan sayılar o listenin süzgeciyle sayılır."""
+    f = filters.parse(params)
+    # Bütün seviyeler isteniyorsa seviye koşulu hiçbir şeyi elemez, yalnızca seçici indekslerin kullanılmasını önler
+    where, args, _ = filters.build(f, include_levels=set(f.levels) != set(filters.ALL_LEVELS))
+    return conn.execute(f"SELECT COUNT(*) FROM vulns v WHERE {' AND '.join(where)}", args).fetchone()[0]
+
+
+ALL_LEVELS = "3,2,1,0"
+
+
 @router.get("/api/stats")
 def stats():
-    """Sayaç kartları. Kart tıklanınca açılan listeyle aynı kayıtları sayar (db.LISTED)."""
+    """Sayaç kartları. Bağlantısı olan her sayı, açtığı listenin toplamıdır (web/index.js, CARD_ACTIONS). Süreler
+    kayan penceredir: şu andan geriye 24 (gündem: 48) saat.
+    events_24h: son 24 saatte yükselip o seviyeyi koruyan CVE'ler (raised_since; günlük özetle aynı sayı).
+    raised_24h: son yükselmesi son 24 saatte olan CVE'ler. Dönem içinde düşüp yeniden yükselen CVE bunda vardır ama
+    dönemin başındaki seviyesini aşmadıysa events_24h'te yoktur; bu yüzden toplamları birkaç kayıt farklı olabilir."""
     conn = db.connect()
-    since = iso_since(24)
+    conn.execute("BEGIN")      # bütün sayılar aynı andan okunur
     levels = {r[0]: r[1] for r in conn.execute(f"SELECT e_level, COUNT(*) FROM vulns WHERE {db.LISTED} GROUP BY e_level")}
-    ev24 = {r[0]: r[1] for r in conn.execute(
-        "SELECT new_level, COUNT(DISTINCT cve_id) FROM events WHERE at >= ? AND kind = 'level' AND notified != 2 GROUP BY new_level",
-        (since,))}
-    trending = conn.execute(f"SELECT COUNT(*) FROM vulns WHERE (trending_at >= ? OR hype_at >= ?) AND {db.LISTED}",
-        (iso_since(48), iso_since(48))).fetchone()[0]
+    risen = Counter(raised_since(conn, iso_since(24)).values())
     poc = {r[0]: r[1] for r in conn.execute("SELECT verdict, COUNT(*) FROM poc_repos WHERE verdict IS NOT NULL"
                                          " GROUP BY verdict")}
-    pub24 = conn.execute(
-        f"SELECT COUNT(*) FROM vulns WHERE published >= ? AND e_level >= 1 AND {db.LISTED}", (since,)).fetchone()[0]
-    ransomware = conn.execute(f"SELECT COUNT(*) FROM vulns WHERE ransomware = 1 AND {db.LISTED}").fetchone()[0]
-    conn.close()
-    return {
+    out = {
         "levels": {str(k): levels.get(k, 0) for k in range(4)},
-        "events_24h": {str(k): ev24.get(k, 0) for k in range(1, 4)},
-        "published_exploitable_24h": pub24,
-        "ransomware": ransomware,
-        "trending_48h": trending,
+        "events_24h": {str(k): risen[k] for k in range(1, 4)},
+        "raised_24h": listed_count(conn, levels="3,2,1", date_field="change", days="1"),
+        "published_exploitable_24h": listed_count(conn, date_field="published", days="1"),
+        "ransomware": listed_count(conn, levels=ALL_LEVELS, ransomware="1"),
+        "trending_48h": listed_count(conn, levels=ALL_LEVELS, trending="1"),
         "poc_repos": poc,
+        "poc_suspicious_cves": listed_count(conn, levels=ALL_LEVELS, poc="suspicious"),
         "total": sum(levels.values()),
     }
-
-
-SPEED_BUCKETS = [("açıklamadan önce", None, -1), ("0–7 gün", 0, 7), ("8–30 gün", 8, 30), ("31–90 gün", 31, 90),
-                 ("91–365 gün", 91, 365), ("1 yıldan fazla", 366, None)]
-
-
-def _speed_buckets(conn, col: str) -> list[dict]:
-    """İlk kamuya açıklamadan ilk kanıta geçen gün sayısının dağılımı. 0-day: kanıt açıklamadan önce."""
-    expr = f"CAST(julianday({col}) - julianday(COALESCE(disclosed_at, substr(published, 1, 10))) AS INTEGER)"
-    rows = conn.execute(f"SELECT {expr} d FROM vulns WHERE {col} IS NOT NULL AND published IS NOT NULL"
-                        " AND COALESCE(record_status, '') NOT IN ('missing', 'rejected')").fetchall()
-    out = []
-    for label, lo, hi in SPEED_BUCKETS:
-        n = sum(1 for (d,) in rows if (lo is None or d >= lo) and (hi is None or d <= hi))
-        out.append({"label": label, "count": n})
+    conn.close()
     return out
+
+
+SPEED_BUCKETS = [("0–7 gün", 0, 7), ("8–30 gün", 8, 30), ("31–90 gün", 31, 90), ("91–365 gün", 91, 365),
+                 ("1 yıldan fazla", 366, None)]
+
+
+def _speed_buckets(conn, col: str, before: str, published_since: str = "") -> list[dict]:
+    """İlk kamuya açıklamadan ilk kanıta geçen gün sayısının dağılımı. before: kanıtı açıklamadan önce olanların
+    (ilk kova) adı. published_since: yalnızca bu günden beri yayımlanan CVE'ler."""
+    expr = f"CAST(julianday({col}) - julianday(COALESCE(disclosed_at, substr(published, 1, 10))) AS INTEGER)"
+    rows = conn.execute(f"SELECT {expr} d FROM vulns WHERE {col} IS NOT NULL AND published >= ? AND {db.LISTED}",
+                        (published_since,)).fetchall()
+    out = []
+    for label, lo, hi in [(before, None, -1), *SPEED_BUCKETS]:
+        n = sum(1 for (d,) in rows if (lo is None or d >= lo) and (hi is None or d <= hi))
+        out.append({"label": label, "count": n, "before": lo is None})
+    return out
+
+
+def _single_group_e3(conn) -> dict:
+    """Aktif sömürü kanıtı tek bir kuruma dayanan E3'ler ("Tek kaynağa dayanan E3" süzgeci) ve o kurumlar
+    (core/provenance.py; ör. CIRCL'in aktardığı CISA KEV kaydı CISA'dır)."""
+    single = f"v.e_level = 3 AND v.e3_groups = 1 AND {db.LISTED}"
+    # Yalnız derleyiciye dayananların kurumu e3_basis'te saklıdır; ötekilerinki kanıtlarından bulunur
+    by_group = Counter(dict(conn.execute(
+        f"SELECT v.e3_basis, COUNT(*) FROM vulns v WHERE {single} AND v.e3_basis IS NOT NULL GROUP BY v.e3_basis").fetchall()))
+    evidence: dict[tuple, list] = {}
+    for cve, vendor, source, detail in conn.execute(
+            f"SELECT v.cve_id, v.vendor, e.source, e.detail FROM vulns v JOIN evidence e ON e.cve_id = v.cve_id"
+            f" AND e.kind = 'active' AND e.confidence = 'high' WHERE {single} AND v.e3_basis IS NULL"):
+        evidence.setdefault((cve, vendor), []).append((source, detail))
+    by_group.update(" + ".join(groups(rows, vendor)) for (_, vendor), rows in evidence.items())
+    return {"total": listed_count(conn, levels="3", single_source="1"),
+            "by_group": [{"group": g, "n": n} for g, n in sorted(by_group.items(), key=lambda x: (-x[1], x[0]))]}
 
 
 def _merge_vendors(rows) -> list[dict]:
@@ -104,9 +136,9 @@ def kev_lead(conn, since_date: str) -> dict:
                     FROM evidence e
                     WHERE e.kind = 'active' AND e.confidence = 'high' AND {NOT_CISA})
                 WHERE rn = 1) f ON f.cve_id = v.cve_id
-            WHERE v.kev_date >= ? AND {db.NOT_REJECTED.replace('record_status', 'v.record_status')}
+            WHERE v.kev_date >= ? AND {db.LISTED}
               AND f.first_date < v.kev_date""", (since_date,)).fetchall()
-    total = conn.execute(f"SELECT COUNT(*) FROM vulns WHERE kev_date >= ? AND {db.NOT_REJECTED}",
+    total = conn.execute(f"SELECT COUNT(*) FROM vulns WHERE kev_date >= ? AND {db.LISTED}",
                          (since_date,)).fetchone()[0]
     days = sorted(r["days"] for r in rows)
     by_source: dict[str, int] = {}
@@ -121,63 +153,64 @@ def kev_lead(conn, since_date: str) -> dict:
 
 @router.get("/api/stats/series")
 def stats_series(days: int = Query(90, ge=7, le=365)):
-    """İstatistik sayfası verisi."""
+    """İstatistik sayfası verisi. Dönem UTC günleriyledir: since gününün başından şu ana kadar (son gün yarımdır).
+    Listede görünmeyen CVE'ler (geri çekilmiş, kaydı olmayan) hiçbir sayıya girmez.
+    events_since: Heimdal'ın olay kaydetmeye başladığı gün; öncesinde yükselme sayısı sıfır değil, bilinmiyordur."""
     conn = db.connect()
-    since = iso_since(days * 24)
+    since = iso_since(days * 24)[:10]
     try:
+        conn.execute("BEGIN")      # bütün sayılar aynı andan okunur
+        first_event = conn.execute("SELECT MIN(at) FROM events").fetchone()[0]
         ups = conn.execute(
-            "SELECT substr(at, 1, 10) d, new_level, COUNT(DISTINCT cve_id) FROM events WHERE kind = 'level'"
-            f" AND notified != 2 AND at >= ? AND cve_id NOT IN (SELECT cve_id FROM vulns WHERE record_status = 'rejected')"
-            " GROUP BY d, new_level", (since,)).fetchall()
-        kev = conn.execute(f"SELECT kev_date, COUNT(*) FROM vulns WHERE kev_date >= ? AND {db.NOT_REJECTED} GROUP BY kev_date",
-                           (since[:10],)).fetchall()
+            "SELECT substr(e.at, 1, 10) d, e.new_level, COUNT(DISTINCT e.cve_id) FROM events e JOIN vulns v USING (cve_id)"
+            f" WHERE {RISE_SQL} AND e.at >= ? AND {db.LISTED} GROUP BY d, e.new_level", (since,)).fetchall()
+        kev = conn.execute(f"SELECT kev_date, COUNT(*) FROM vulns WHERE kev_date >= ? AND {db.LISTED} GROUP BY kev_date",
+                           (since,)).fetchall()
         vendor_rows = conn.execute(
             # Bağlantının açtığı listeyle aynı kayıtlar sayılır (db.LISTED)
             f"SELECT vendor, COUNT(*) n FROM vulns WHERE e_level = 3 AND vendor_key IS NOT NULL AND {db.LISTED}"
             " GROUP BY vendor").fetchall()
         src = conn.execute(
             "SELECT source, kind, COUNT(DISTINCT cve_id) FROM evidence WHERE confidence = 'high'"
-            " GROUP BY source, kind").fetchall()
-        # Tek başına belirleyici: o CVE'nin bu seviyedeki tek yüksek güvenli kaynağı
-        sole = conn.execute(
-            "SELECT source, COUNT(*) FROM (SELECT e.cve_id, MIN(e.source) source FROM evidence e"
-            " JOIN vulns v ON v.cve_id = e.cve_id AND v.e_level = 3 AND COALESCE(v.record_status, '') != 'rejected'"
-            " WHERE e.confidence = 'high' AND e.kind = 'active' GROUP BY e.cve_id"
-            " HAVING COUNT(DISTINCT e.source) = 1) GROUP BY source").fetchall()
+            f" AND cve_id NOT IN (SELECT cve_id FROM vulns WHERE NOT ({db.LISTED})) GROUP BY source, kind").fetchall()
+        single = _single_group_e3(conn)
+        fresh = iso_since(filters.TRENDING_HOURS)
         trending = conn.execute(
-            f"SELECT cve_id, e_level, title, vendor, product, seen_24h, seen_7d FROM vulns WHERE seen_7d > 0 AND {db.NOT_REJECTED}"
-            " ORDER BY seen_7d DESC, seen_24h DESC LIMIT 10").fetchall()
-        speed = {"poc": _speed_buckets(conn, "first_poc_at"), "active": _speed_buckets(conn, "first_active_at")}
-        lead = kev_lead(conn, since[:10])
+            "SELECT cve_id, e_level, title, vendor, product, seen_24h, seen_7d,"
+            " COALESCE(trending_at >= ?, 0) OR COALESCE(hype_at >= ?, 0) AS trending"
+            f" FROM vulns WHERE seen_7d > 0 AND {db.LISTED} ORDER BY seen_7d DESC, seen_24h DESC LIMIT 10",
+            (fresh, fresh)).fetchall()
+        speed = {"active": _speed_buckets(conn, "first_active_at", "açıklamadan önce (0-day)"),
+                 # Eski kayıtlarda CVE numarası çoğu zaman exploit'ten sonra verilmiştir: yalnızca dönemde yayımlananlar
+                 "poc_recent": _speed_buckets(conn, "first_poc_at", "CVE kaydından önce", since)}
+        lead = kev_lead(conn, since)
+        conflict_count = listed_count(conn, levels=ALL_LEVELS, conflict="1")
         conflicts = conn.execute(
             f"SELECT v.cve_id, v.e_level, v.title, v.vendor, v.product,"
             f" (SELECT c.source FROM context c WHERE c.cve_id = v.cve_id AND c.kind IN ('denial', 'correction')"
             f"  ORDER BY c.kind = 'correction' DESC, COALESCE(c.source_date, c.seen_at) DESC LIMIT 1) AS denied_by,"
             f" (SELECT c.kind FROM context c WHERE c.cve_id = v.cve_id AND c.kind IN ('denial', 'correction')"
             f"  ORDER BY c.kind = 'correction' DESC, COALESCE(c.source_date, c.seen_at) DESC LIMIT 1) AS denial_kind"
-            f" FROM vulns v WHERE {db.NOT_REJECTED} AND {CONFLICT_SQL}"
-            f" ORDER BY v.last_change DESC NULLS LAST, v.published DESC LIMIT 200").fetchall()
+            f" FROM vulns v WHERE {db.LISTED} AND {CONFLICT_SQL}"
+            f" ORDER BY v.last_change DESC NULLS LAST, v.published DESC LIMIT 20").fetchall()
     finally:
         conn.close()
     sources: dict[str, dict] = {}
     for source, kind, n in src:
-        sources.setdefault(source, {"source": source, "active": 0, "weaponized": 0, "poc": 0, "sole_active": 0})
-        sources[source][kind] = n
-    for source, n in sole:
-        sources.setdefault(source, {"source": source, "active": 0, "weaponized": 0, "poc": 0, "sole_active": 0})
-        sources[source]["sole_active"] = n
+        sources.setdefault(source, {"source": source, "active": 0, "weaponized": 0, "poc": 0})[kind] = n
     daily: dict[str, dict] = {}
     for d, lvl, n in ups:
         daily.setdefault(d, {"date": d, "1": 0, "2": 0, "3": 0, "kev": 0})[str(lvl)] = n
     for d, n in kev:
         daily.setdefault(d, {"date": d, "1": 0, "2": 0, "3": 0, "kev": 0})["kev"] = n
     return {
-        "days": days, "since": since[:10],
+        "days": days, "since": since, "events_since": first_event and first_event[:10],
         "daily": sorted(daily.values(), key=lambda x: x["date"]),
         "vendors": _merge_vendors(vendor_rows)[:15],
         "sources": sorted(sources.values(), key=lambda x: -(x["active"] + x["weaponized"] + x["poc"])),
+        "single_group_e3": single,
         "speed": speed,
         "kev_lead": lead,
-        "trending": [dict(r) for r in trending],
-        "conflicts": {"count": len(conflicts), "items": [dict(r) for r in conflicts[:20]]},
+        "trending": [dict(r) | {"trending": bool(r["trending"])} for r in trending],
+        "conflicts": {"count": conflict_count, "items": [dict(r) for r in conflicts]},
     }

@@ -40,6 +40,7 @@ svg text.v { fill: var(--text); }
 svg text.scale { paint-order: stroke; stroke: var(--panel); stroke-width: 4px; stroke-linejoin: round; pointer-events: none; }
 svg .hit { fill: transparent; cursor: default; }
 svg .hit.link { cursor: pointer; }
+svg a:hover { text-decoration: none; }
 svg .hit:hover + .mark, svg g.row:hover .mark { opacity: .8; }
 details { margin-top: 10px; }
 details summary { cursor: pointer; color: var(--muted); font-size: 12.5px; }

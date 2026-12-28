@@ -237,9 +237,10 @@ def parse(params: dict) -> Filters:
 
 def _repo_verdict(verdicts: str) -> str:
     """Bu kararlardan birini almış bir PoC deposu olan CVE'ler. Depo birden çok CVE'nin PoC'si olabilir: analiz
-    kaydındaki CVE'nin yanında, kanıtı o depoya dayanan bütün CVE'ler sayılır."""
+    kaydındaki CVE'nin yanında, kanıtı o depoya dayanan bütün CVE'ler sayılır.
+    CROSS JOIN sırayı sabitler: önce bu karardaki az sayıda depo, sonra onların kanıtları (ix_evidence_url)."""
     return (f"v.cve_id IN (SELECT p.cve_id FROM poc_repos p WHERE p.verdict IN ({verdicts})"
-            " UNION SELECT e.cve_id FROM poc_repos p JOIN evidence e ON e.url = p.url"
+            " UNION SELECT e.cve_id FROM poc_repos p CROSS JOIN evidence e ON e.url = p.url"
             f" WHERE p.verdict IN ({verdicts}))")
 
 

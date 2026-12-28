@@ -107,6 +107,7 @@ def test_cancelled_rise_is_not_counted(conn):
     now = db.now()
     for cve, notified in (("CVE-2026-2000", 1), ("CVE-2026-2001", 2)):
         db.ensure_vuln(conn, cve)
+        conn.execute("UPDATE vulns SET e_level = 3 WHERE cve_id = ?", (cve,))
         conn.execute("INSERT INTO events(cve_id, old_level, new_level, at, kind, notified) VALUES (?, 0, 3, ?, 'level', ?)",
                      (cve, now, notified))
     conn.commit()
