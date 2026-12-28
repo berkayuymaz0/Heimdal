@@ -47,7 +47,7 @@ async function open({ sub = null, permission = "granted", server = {}, stored = 
         setItem() { throw new Error("QuotaExceededError"); } }
       : storage !== "ok" ? new Proxy({}, { get() { throw new Error("SecurityError"); } })
       : { getItem: k => saved[k] ?? null, setItem: (k, v) => { saved[k] = String(v); }, removeItem: k => { delete saved[k]; } },
-    caches: storage === "yok" ? undefined : { open: async () => ({ put: async (k, r) => { cached[k] = await r.json(); }, delete: async k => delete cached[k] }) },
+    caches: storage === "yok" ? undefined : { open: async () => ({ match: async k => k in cached ? {} : undefined, put: async (k, r) => { cached[k] = await r.json(); }, delete: async k => delete cached[k] }) },
     fetch: async (url, opt = {}) => {
       const body = opt.body ? JSON.parse(opt.body) : undefined;
       calls.push([url, body]);
@@ -317,14 +317,35 @@ const status = (known, min_level = null, notify_trending = false) => () => reply
     await p.click("pushDisable");
     assert.ok(!("/push-kapali" in p.cached) && p.state().startsWith("açık"));
     assert.deepStrictEqual(p.toasts, ["Bildirimler kapatılamadı: AbortError"]);
-    // Sekme işaretten hemen sonra kapandıysa abonelik sürüyordur: sonraki açılış işareti kaldırır
+    // Sekme işaretten hemen sonra kapandıysa sonraki açılış kapatmayı tamamlar
     p = await open({ browser, server: b.server, unsubscribe: never });
     await p.click("pushEnable");
     p.el("pushDisable").onclick();
     await settle();
     assert.ok("/push-kapali" in p.cached);
     p = await open({ browser, server: b.server });
+    assert.deepStrictEqual([browser.current, b.rows, p.state(), "/push-kapali" in p.cached, p.toasts], [null, {}, "kapalı", true, []]);
+    p = await open({ browser, server: b.server });
+    assert.deepStrictEqual([p.calls, p.state()], [[], "kapalı"]);
+    // Kapatma orada tamamlanamazsa işaret kalır, bildirimler kendiliğinden açılmaz
+    browser.current = { endpoint: "w", key: bytes(1, 2, 3) }; b.rows.w = 2;
+    p = await open({ browser, server: b.server, unsubscribe: dead });
+    assert.ok("/push-kapali" in p.cached && !p.state().startsWith("açık"));
+    await p.click("pushEnable");
     assert.ok(!("/push-kapali" in p.cached) && p.state().startsWith("açık"));
+  }
+  // Tarayıcıda abonelik yokken (yarım kalmış yenileme) kapatılınca da işaret yazılır, yenileme işareti silinir
+  {
+    const browser = fresh(), b = backend({ a: 2 });
+    p = await open({ browser, sub: oldKey, subscribe: dead, server: b.server });
+    await p.click("pushDisable");
+    assert.deepStrictEqual([p.state(), "/push-kapali" in p.cached, browser.saved.pushRenewing, b.rows], ["kapalı", true, undefined, {}]);
+  }
+  // Kilitsiz tarayıcıda başka sekme bu sekmenin yenilemesi sürerken kapattıysa yenileme geri alınır
+  {
+    const browser = fresh(), b = backend({ a: 2 }), real = b.server["/api/push/renew"];
+    p = await open({ browser, sub: oldKey, server: { ...b.server, "/api/push/renew": x => { browser.cached["/push-kapali"] = 1; return real(x); } } });
+    assert.deepStrictEqual([browser.current, b.rows, p.state(), browser.saved.pushRenewing], [null, {}, "kapalı", undefined]);
   }
 
   // 17) İki sekme: yenileme, açma ve kapatma ortak kilitle sırayla yapılır

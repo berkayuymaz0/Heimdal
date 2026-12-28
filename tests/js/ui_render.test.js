@@ -159,7 +159,7 @@ menu = null; press("Escape"); assert.deepStrictEqual(calls.splice(0), ["close"])
 
 // --- Tarama etiketi ve telefondaki arıza bandı ---
 const poller = new Function("document", "getJSON", "fetch", "Date", `
-  const esc = String, day = s => "gün:" + s, toast = () => {}, setTimeout = () => 0, clearTimeout = () => {}, loadStats = toast, loadList = toast, loadSources = toast;
+  const esc = String, day = s => "gün:" + s, toast = () => {}, setTimeout = () => 0, clearTimeout = () => {}, loadStats = toast, loadList = toast, loadSources = toast, listDue = () => false;
   ${cut("// ---- Sunucu hataları ----", "const sev =").replace(/async function getJSON[\s\S]*?\n}\n/, "")}
   ${cut("const time =", "// ---- Kaynaklar ----")}
   ${cut("let lastFinished", 'document.getElementById("scanBtn").onclick')}

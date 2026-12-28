@@ -19,8 +19,9 @@ new Function("self", src)({
       assert.deepStrictEqual([...o.applicationServerKey], [1, 2, 3]);
       return sub("abone");
     } } },
-  caches: { open: async () => ({ match: async k => cache[k] && { json: async () => cache[k] }, put: async (k, r) => { cache[k] = await r.json(); } }) },
+  caches: { open: async () => ({ match: async k => cache[k] && { json: async () => cache[k] }, put: async (k, r) => { cache[k] = await r.json(); }, delete: async k => delete cache[k] }) },
   fetch: async (url, opt) => {
+    if (url === server.offAt) cache["/push-kapali"] = 1;   // kullanıcı bu istek sürerken kapattı
     if (url === "/api/push/key") return { ok: true, status: 200, json: async () => ({ publicKey: "AQID" }) };
     server.sent.push([url, JSON.parse(opt.body)]);
     const status = url === "/api/push/renew" ? server.renew : 200;
@@ -28,7 +29,8 @@ new Function("self", src)({
   },
   clients: { claim() {}, matchAll: async () => [], openWindow: async url => { opened.push(url); } },
 });
-const sub = endpoint => ({ endpoint, toJSON: () => ({ endpoint }) });
+const dropped = [];
+const sub = endpoint => ({ endpoint, toJSON: () => ({ endpoint }), unsubscribe: async () => { dropped.push(endpoint); return true; } });
 async function change(event, { saved, off = false, current = null, renew = 200, granted = true } = {}) {
   delete cache["/push-abonelik"];
   delete cache["/push-kapali"];
@@ -93,5 +95,15 @@ async function push(payload) {
   // Kullanıcı bildirimleri kapattıysa aboneliğin bırakılması yenileme sayılmaz
   push_.made = 0;
   assert.deepStrictEqual([await change({ oldSubscription: sub("eski") }, { saved: prefs, off: true }), push_.made], [[], 0]);
+  // Worker işareti yazılmadan önce okuduysa: kapatma hangi adımda gelirse gelsin yeni abonelik geri alınır
+  const U = "/api/push/unsubscribe";
+  for (const [offAt, renew] of [["/api/push/key", 200], [R, 200], [R, 500], [S, 404]]) {
+    Object.assign(server, { offAt }); dropped.length = 0;
+    const sent = await change({ oldSubscription: sub("eski") }, { saved: prefs, renew });
+    assert.deepStrictEqual([sent.at(-1), dropped, cache["/push-abonelik"]], [[U, { endpoint: "abone" }], ["abone"], undefined], offAt + renew);
+  }
+  server.offAt = null; dropped.length = 0;
+  await change({ oldSubscription: sub("eski") }, { saved: prefs });
+  assert.deepStrictEqual(dropped, []);
   console.log("JS service worker testleri geçti");
 })().catch(e => { console.error(e); process.exit(1); });

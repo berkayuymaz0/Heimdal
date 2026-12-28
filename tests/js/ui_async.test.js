@@ -135,7 +135,7 @@ async function startTests() {
     ${cut("// ---- Sunucu hataları ----", "const sev =").replace(/async function getJSON[\s\S]*?\n}\n/, "")}
     ${cut("const emptyRow", "// Çekmece açıkken arka plan")}
     const L = (q, at = 0) => { state = { q }; offset = at; unsaved = true; return loadList(); };
-    return Object.assign(L, { refresh: () => loadList(), offset: () => offset });`)(
+    return Object.assign(L, { refresh: () => loadList(), offset: () => offset, due: at => listDue(at) });`)(
     document, getJSON, () => saved.push(1), (fn, ms) => timers.push({ fn, ms }), () => { timers.length = 0; }, marks);
   const L = newList();
   const url = q => `/api/vulns?q=${q}&limit=50&offset=0`;
@@ -179,6 +179,31 @@ async function startTests() {
   assert.deepStrictEqual([el("rows").innerHTML, el("vulnTable").attrs["aria-busy"], el("vulnTable").cls.has("stale"), el("next").disabled, saved.length],
     ["SON2", "false", true, true, 0]);
   assert.ok(el("listWarn").innerHTML.includes("önceki seçime ait") && el("listWarn").innerHTML.includes("sunucu 500"));
+
+  // Yalnızca liste isteği başarısızsa ilk başarılı yoklama yeniler; sürerse aralık uzar, istek yoldayken yinelenmez
+  const now = Date.now();
+  assert.ok(L.due(now + 50));
+  L.refresh();
+  assert.ok(!L.due(now + 9e9), "istek yolda");
+  pending[url("baska")].reject(fail(500));
+  await tick();
+  assert.deepStrictEqual([L.due(now + 5000), L.due(now + 130000)], [false, true]);
+  // Gösterilen seçime dönülünce o da başarısızsa sayfa düğmeleri o listeninkidir
+  L("son");
+  pending[url("son")].reject(fail(500));
+  await tick();
+  assert.deepStrictEqual([el("prev").disabled, el("next").disabled, el("vulnTable").cls.has("stale")], [true, false, false]);
+  for (const status of [422, 403]) {
+    const N = newList();
+    N("x"); pending[url("x")].reject(fail(status));
+    await tick();
+    assert.ok(!N.due(now + 9e9), "yeniden istemek sonucu değiştirmez: " + status);
+  }
+  L.refresh();
+  pending[url("son")].resolve({ items: ["SON2"], total: 120 });
+  await tick();
+  assert.ok(!L.due(now + 9e9));
+  saved.length = 0;
 
   // 429: Retry-After kadar sonra kendiliğinden yeniden istenir
   L("sik");
@@ -300,14 +325,14 @@ async function startTests() {
   assert.strictEqual(document.refocused, "CVE-6");
 
   // 7) Sağlık uyarıları her durumda tarama etiketinin ipucunda görünür
-  const P = new Function("document", "getJSON", "fetch", "setTimeout", "loads", `
+  const P = new Function("document", "getJSON", "fetch", "setTimeout", "loads", "listDue", "console", `
     const esc = String, day = String, time = String, clearTimeout = () => {}, toast = () => {};
     const loadStats = () => loads.push("stats"), loadList = () => loads.push("list"), loadSources = () => {};
     ${cut("// ---- Sunucu hataları ----", "const sev =").replace(/async function getJSON[\s\S]*?\n}\n/, "")}
     ${cut("let lastFinished", 'document.getElementById("scanBtn").onclick')}
     return pollScan;`);
   const poll = async (scan, health) => {
-    await P(document, async () => scan, async () => ({ json: async () => health }), () => 0, [])();
+    await P(document, async () => scan, async () => ({ json: async () => health }), () => 0, [], () => false, { error() {} })();
     return el("scanStatus").title;
   };
   const idle = { running: false, interval_seconds: 300 }, warnings = ["Yedek eski", "Diskte az yer"];
@@ -320,7 +345,8 @@ async function startTests() {
   // 8) Bağlantı bandı yalnızca ağ hatası ve 5xx'te; 429'da Retry-After kadar beklenir; gizli sekmede dakikada bir yoklanır
   const waits = [], loads = [], replies = [];
   const pollScan = P(document, async () => { const r = replies.shift(); if (r instanceof Error) throw r; return r; },
-    async () => ({ json: async () => ({ ok: true, problems: [] }) }), (fn, ms) => { waits.push(ms); }, loads);
+    async () => ({ json: async () => ({ ok: true, problems: [] }) }), (fn, ms) => { waits.push(ms); }, loads, () => broken, { error() {} });
+  let broken = false;
   const next = async r => { replies.push(r); await pollScan(); return [el("netbar").hidden, waits.at(-1)]; };
   el("netbar").hidden = true;
   assert.deepStrictEqual(await next(idle), [true, 10000]);
@@ -342,6 +368,20 @@ async function startTests() {
   waits.length = 0; replies.push(idle, idle);
   await Promise.all([pollScan(), pollScan()]);
   assert.strictEqual(waits.length, 1);
+  loads.length = 0; broken = true;
+  await next(idle);
+  assert.deepStrictEqual(loads, ["list"]);
+  await next(fail(429));
+  assert.deepStrictEqual(loads, ["list"], "yalnızca başarılı yoklamada");
+  broken = false;
+  // Yanıt ne olursa olsun yoklama sürer
+  for (const health of [{}, { ok: false }, { ok: false, problems: null }, { ok: false, problems: "metin" }, { ok: true, warnings: "metin" }, 5, null])
+    for (const scan of [idle, null, 5, "x", {}, { ...idle, last_finished: "2026-12-28T10:00:00Z", results: 5 }]) {
+      const n = [];
+      await P(document, async () => scan, async () => ({ json: async () => health }), (fn, ms) => n.push(ms), [], () => false, { error() {} })();
+      assert.strictEqual(n.length, 1, JSON.stringify([health, scan]));
+    }
+  assert.ok((await poll(idle, { ok: false })) && el("scanStatus").innerHTML.includes("ayrıntı yok"));
 
   // 9) getJSON: HttpError; ileti "<durum> <adres>" biçimindedir, sunucunun açıklaması ayrıdır
   const toasts = [];

@@ -437,9 +437,18 @@ function emptyText(d) {
 }
 let listSeq = 0;   // yalnızca en son isteğin yanıtı çizilir; geç gelen eski arama yenisini ezmesin
 let shownQuery = null, listRetry = null;   // tablodaki kayıtların sorgusu (null: kayıt gösterilmiyor); 429'dan sonraki deneme
+// Liste isteği ağ hatası ya da 5xx aldıysa ilk başarılı yoklama (pollScan) yeniler; sürerse aralık uzar (20 sn → 2 dk)
+let listFails = 0, listDueAt = Infinity;
+const listDue = (now = Date.now()) => now >= listDueAt;
+let shownTotal = 0;
+function setPager() {
+  document.getElementById("prev").disabled = offset === 0;
+  document.getElementById("next").disabled = offset + PAGE >= shownTotal;
+}
 async function loadList() {
   const table = document.getElementById("vulnTable"), seq = ++listSeq;
   clearTimeout(listRetry);
+  listDueAt = Infinity;   // istek yolda
   const p = stateToParams(state);
   p.set("limit", PAGE);
   p.set("offset", offset);
@@ -456,6 +465,8 @@ async function loadList() {
     return loadList();
   }
   shownQuery = query;
+  shownTotal = d.total;
+  listFails = 0;
   if (unsaved) { unsaved = false; saveFilters(); }
   table.setAttribute("aria-busy", "false");
   table.classList.toggle("stale", false);
@@ -471,13 +482,14 @@ async function loadList() {
   const count = document.getElementById("count"), range = d.total
     ? `${fmt(offset + 1)}–${fmt(end)} / ${fmt(d.total)} · sayfa ${fmt(Math.floor(offset / PAGE) + 1)}/${fmt(Math.ceil(d.total / PAGE))}` : "";
   if (count.textContent !== range) count.textContent = range;   // ekran okuyucu her yenilemede yeniden okumasın
-  document.getElementById("prev").disabled = offset === 0;
-  document.getElementById("next").disabled = end >= d.total;
+  setPager();
 }
 // Eldeki kayıtlar silinmez, uyarı satırı çıkar. Sunucu filtreyi reddettiyse (422) ya da kayıt yoksa açıklama tabloya yazılır.
 function listFailed(e, query) {
   const table = document.getElementById("vulnTable"), warn = document.getElementById("listWarn"), wait = limitWait(e);
   if (wait) listRetry = setTimeout(loadList, wait * 1000);
+  listFails = serverDown(e) ? listFails + 1 : 0;
+  if (listFails) listDueAt = Date.now() + (listFails === 1 ? 0 : Math.min(120000, 10000 * 2 ** (listFails - 1)));
   const refused = e.status === 422, current = query === shownQuery;
   const text = `Liste alınamadı: ${wait ? `çok sık istek (${wait} sn sonra yeniden denenecek)` : esc(errorText(e))}`;
   const button = refused ? '<button class="linkbtn" data-reset="1">Filtreleri sıfırla</button>'
@@ -489,7 +501,7 @@ function listFailed(e, query) {
   warn.hidden = !keep;
   if (keep) {
     warn.innerHTML = `⚠ ${text}. ${current ? "Son alınan liste gösteriliyor." : "Aşağıdaki liste önceki seçime ait."} ${button}`;
-    if (current) return;
+    if (current) return setPager();
   } else {
     document.getElementById("rows").innerHTML = emptyRow(`${text}<br>${button}`);
     document.getElementById("activebar").innerHTML = document.getElementById("count").textContent = "";
@@ -1010,11 +1022,19 @@ async function pollScan() {
     pollTimer = setTimeout(pollScan, nextPollMs());
     return;
   }
+  // Beklenmeyen biçimde bir yanıt yoklamayı durdurmasın
+  try { showScan(s, h); } catch (e) { console.error("tarama durumu gösterilemedi", e); }
+  if (listDue()) loadList();
+  pollTimer = setTimeout(pollScan, nextPollMs());
+}
+function showScan(s, h) {
+  const joined = v => [].concat(v ?? []).join("; ");
+  const problems = h && !h.ok ? joined(h.problems) || "ayrıntı yok" : "", warnings = joined(h?.warnings);
   const el = document.getElementById("scanStatus"), btn = document.getElementById("scanBtn");
-  setHealthBar(h && !h.ok ? `⚠ Tarama sorunu: ${h.problems.join("; ")}` : "");
-  if (h && !h.ok) {
+  setHealthBar(problems && `⚠ Tarama sorunu: ${problems}`);
+  if (problems) {
     el.className = "bad";
-    el.innerHTML = `<span>Tarama sorunu: ${esc(h.problems.join("; "))}</span>`;
+    el.innerHTML = `<span>Tarama sorunu: ${esc(problems)}</span>`;
     el.title = "Son başarılı tarama: " + day(h.last_finished);
   } else if (s.running) {
     el.className = "busy";
@@ -1029,7 +1049,7 @@ async function pollScan() {
     el.title = (old && last ? `Son tarama: ${day(s.last_finished)} · ` : "") + `Otomatik tarama her ${Math.round(s.interval_seconds / 60)} dakikada bir`
       + (s.last_error ? ` · son hata: ${s.last_error}` : "");
   }
-  if (h && h.warnings && h.warnings.length) el.title += (el.title ? "\n" : "") + "Uyarılar: " + h.warnings.join("; ");
+  if (warnings) el.title += (el.title ? "\n" : "") + "Uyarılar: " + warnings;
   btn.disabled = !!s.running;
   if (s.last_finished && s.last_finished !== lastFinished && !s.from_db) {
     const first = lastFinished === null;
@@ -1040,7 +1060,6 @@ async function pollScan() {
       toast(ev ? `Tarama bitti: ${ev} yeni seviye yükselmesi` : "Tarama bitti: yeni seviye yükselmesi yok");
     }
   }
-  pollTimer = setTimeout(pollScan, nextPollMs());
 }
 document.getElementById("scanBtn").onclick = async () => {
   const r = await fetch("/api/scan", { method: "POST" }).catch(() => null);
@@ -1170,8 +1189,10 @@ function pushSet(k, v) {
 // PUSH_OFF: kullanıcı kapattı; tarayıcı aboneliğin bırakılmasını worker'a yenileme diye bildirirse yeniden abone olunmaz.
 const PUSH_SAVED = "/push-abonelik", PUSH_OFF = "/push-kapali";   // sw.js ile aynı
 async function pushCache(use) {
-  try { await use(await caches.open("heimdal-push")); } catch (e) { console.warn("push bilgisi saklanamadı", e); }
+  try { return await use(await caches.open("heimdal-push")); } catch (e) { console.warn("push bilgisi saklanamadı", e); }
 }
+const turnedOff = async () => !!await pushCache(c => c.match(PUSH_OFF));
+let pushOff = false;   // bu sayfada kapatıldı: worker'ın geri almakta olduğu abonelik panelde görünmesin
 // Yenileme, açma ve kapatma sekmeler arasında sırayla yapılır: hepsi aynı aboneliği ve yenileme işaretini değiştirir.
 // Kilit yoksa ya da LOCK_WAIT içinde alınamazsa (onu tutan sekme donmuş olabilir) kilitsiz sürer.
 const LOCK_WAIT = 15000;
@@ -1203,7 +1224,6 @@ async function rememberPush(sub, { min_level, notify_trending }) {
   pushServer = { known: true, min_level, notify_trending };
   savePrefs(pushServer);
   await pushCache(async c => {
-    await c.delete(PUSH_OFF);
     await c.put(PUSH_SAVED, new Response(JSON.stringify({ endpoint: sub.endpoint, min_level, notify_trending })));
   });
 }
@@ -1242,8 +1262,15 @@ async function matchingSub(prefs, dead = false) {
 }
 // Sayfa açılışında bir kez: sunucudaki durum sorulur; kayıt silinmişse ya da yenileme yarım kalmışsa sessizce tamamlanır.
 // İzin sorulmaz; izin yoksa abone olunmaz ve yarım kalan yenilemeden vazgeçilir.
+// Kullanıcının kapatması her zaman üstündür: abonelik duruyorsa (kapatma yarıda kesilmiş ya da araya bir yenileme girmiş) o tamamlanır.
 async function syncPush() {
-  await pushExclusive(syncSubscription);
+  await pushExclusive(async () => {
+    if (!await turnedOff()) await syncSubscription();
+    if (!await turnedOff()) return;   // kilitsiz tarayıcıda başka sekme bu arada kapatmış olabilir
+    if (await currentSub() || pushGet(RENEWING)) {
+      await removeSubscription().catch(e => console.warn("kapatma tamamlanamadı", e));   // işaret kalır, sonraki açılış dener
+    }
+  });
   return renderPush();
 }
 async function syncSubscription() {
@@ -1269,7 +1296,7 @@ async function syncSubscription() {
 async function renderPush(keepChoice = false) {
   const st = document.getElementById("pushState"), bell = document.getElementById("pushBtn");
   const en = document.getElementById("pushEnable"), te = document.getElementById("pushTest"), di = document.getElementById("pushDisable");
-  const sub = await currentSub(), on = !!sub && pushServer?.known === true;
+  const sub = pushOff ? null : await currentSub(), on = !!sub && pushServer?.known === true;
   const { min_level, notify_trending } = on ? pushServer : savedPrefs();
   const renewing = !sub && !!pushGet(RENEWING);
   if (!keepChoice) {
@@ -1301,6 +1328,8 @@ async function enablePush() {
     if (await Notification.requestPermission() !== "granted") { toast("Bildirim izni verilmedi"); return renderPush(); }
     const wasOn = pushServer?.known === true;
     await pushExclusive(async () => {
+      pushOff = false;
+      await pushCache(c => c.delete(PUSH_OFF));
       savePrefs(prefs);   // abonelikle kayıt arasında kesilirse sonraki sayfa açılışı seçilen eşikle kaydeder
       await registerPush(await matchingSub(prefs, pushServer?.known === false), prefs);
     });
@@ -1323,24 +1352,25 @@ async function testPush() {
 }
 async function disablePush() {
   try {
-    await pushExclusive(removeSubscription);
+    await pushExclusive(() => removeSubscription().catch(async e => {
+      await pushCache(c => c.delete(PUSH_OFF));   // kapatılamadı, abonelik sürüyor
+      throw e;
+    }));
     toast("Bildirimler kapatıldı");
   } catch (e) { toast("Bildirimler kapatılamadı: " + e.message); }
   return renderPush();
 }
 async function removeSubscription() {
+  // Kapalı işareti abonelik olmasa da yazılır (yarım kalmış yenileme) ve aboneliğe ondan sonra bakılır: worker işareti
+  // önceden okuyup abone olduysa abonelik ya burada görülür ya da worker işini bitirirken işareti görüp kendisi geri alır.
+  await pushCache(c => c.put(PUSH_OFF, new Response("1")));
   const renewing = pushGet(RENEWING);
-  pushSet(RENEWING, null);   // en başta: sonraki adım kesilse de yarım kalan yenileme bildirimleri geri açmaz
+  pushSet(RENEWING, null);   // sonraki adım kesilse de yarım kalan yenileme bildirimleri geri açmaz
   const sub = await currentSub();
-  if (sub) {
-    await pushCache(c => c.put(PUSH_OFF, new Response("1")));
-    // Önce tarayıcı: yalnızca sunucu kaydı silinseydi sonraki sayfa açılışı aboneliği yeniden kaydederdi.
-    // Sunucuya ulaşılamazsa push servisi ilk gönderimde 410 döner ve kayıt o zaman silinir.
-    try { await sub.unsubscribe(); } catch (e) {
-      await pushCache(c => c.delete(PUSH_OFF));   // abonelik sürüyor
-      throw e;
-    }
-  }
+  // Önce tarayıcı: yalnızca sunucu kaydı silinseydi sonraki sayfa açılışı aboneliği yeniden kaydederdi.
+  // Sunucuya ulaşılamazsa push servisi ilk gönderimde 410 döner ve kayıt o zaman silinir.
+  await sub?.unsubscribe();
+  pushOff = true;
   for (const endpoint of [sub?.endpoint, renewing].filter(Boolean)) {
     await pushApi("unsubscribe", { endpoint }).catch(e => console.warn("abonelik sunucudan silinemedi", e));
   }

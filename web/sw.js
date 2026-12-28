@@ -37,6 +37,7 @@ self.addEventListener("notificationclick", event => {
 // Eski adres bilinmiyorsa abonelik oluşturulmaz: sunucuya bildirilemezdi.
 // Taşınamazsa sonraki sayfa açılışı durumu sorup yeniden kaydeder.
 // PUSH_OFF: kullanıcı bildirimleri kapattı. Bazı tarayıcılar bu olayı aboneliği sayfa bıraktığında da gönderir; yenilenmez.
+// Kapatma yenileme sürerken geldiyse yeni abonelik en sonda geri alınır. Worker o arada durdurulursa sonraki sayfa açılışı alır.
 const PUSH_CACHE = "heimdal-push", PUSH_SAVED = "/push-abonelik", PUSH_OFF = "/push-kapali";   // index.js ile aynı
 const post = (url, body) => self.fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
@@ -53,6 +54,15 @@ async function renewSubscription(event) {
   const old = event.oldSubscription?.endpoint || saved?.endpoint;
   if (!old) return;
   const sub = event.newSubscription || await self.registration.pushManager.getSubscription() || await newSubscription();
+  try { await moveSubscription(cache, saved, old, sub); } finally {
+    if (await cache.match(PUSH_OFF)) {
+      await cache.delete(PUSH_SAVED);
+      await Promise.allSettled([sub.unsubscribe(), post("/api/push/unsubscribe", { endpoint: sub.endpoint })]);
+    }
+  }
+}
+
+async function moveSubscription(cache, saved, old, sub) {
   const subscription = sub.toJSON();
   let r = await post("/api/push/renew", { old_endpoint: old, subscription });
   if (saved && r.status === 404) {
