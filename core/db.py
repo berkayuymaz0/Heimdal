@@ -70,7 +70,7 @@ CREATE TABLE IF NOT EXISTS events (
     new_level INTEGER NOT NULL,
     at TEXT NOT NULL,
     -- 0: gönderilmeyi bekliyor; 1: gönderildi ya da bildirim gerektirmiyor (düşüş, geri yükselme, geç kanıt);
-    -- 2: gönderilmeden iptal edilen yükselme ve onu iptal eden düşüş (titreşim denetimi saymaz)
+    -- 2: gönderilmeden iptal edilen yükselme/çelişki ve yükselmeyi iptal eden düşüş (hiç olmamış sayılır)
     notified INTEGER NOT NULL DEFAULT 0
 );
 

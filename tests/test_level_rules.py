@@ -69,6 +69,7 @@ def test_corrective_drop_does_not_mute_real_rise(dbx, source):
     """Tür çevirme ve onarım yanlış bir seviyeyi kaldırır; sonraki gerçek yükselme bildirilir."""
     add_drop(dbx, source)
     assert not already_reached(dbx, CVE, 2, db.now())
+    assert not already_reached(dbx, CVE, 2, db.now(), source)
 
 
 def test_drop_without_source_counts_as_reached(dbx):
@@ -77,10 +78,22 @@ def test_drop_without_source_counts_as_reached(dbx):
     assert not already_reached(dbx, CVE, 3, db.now())             # daha yüksek seviye yeni gelişmedir
 
 
+@pytest.mark.parametrize("again, expected", [("vulncheck_kev", ("restore", 0, 3, 1)), ("cisa_kev", ("level", 0, 3, 0))])
+def test_drop_mutes_only_its_own_source(dbx, again, expected):
+    """Geç bulunduğu için bildirilmemiş E3 düştü: aynı kaynağın geri eklemesi titreşim, başka kaynağınki yeni gelişme."""
+    db.add_evidence(dbx, CVE, "vulncheck_kev", "active", "u", source_date="2024-05-01")
+    recompute(dbx, {CVE}, source="vulncheck_kev")
+    dbx.execute("DELETE FROM evidence")
+    recompute(dbx, {CVE}, source="vulncheck_kev")
+    db.add_evidence(dbx, CVE, again, "active", "u", seen_is_date=True)
+    recompute(dbx, {CVE}, source=again)
+    assert events(dbx) == [("late", 0, 3, 1), ("drop", 3, 0, 1), expected]
+
+
 def test_drop_older_than_flap_window_is_ignored(dbx):
     add_drop(dbx, "metasploit", at="2026-12-01T00:00:00Z")
-    assert already_reached(dbx, CVE, 2, "2026-12-15T00:00:00Z")
-    assert not already_reached(dbx, CVE, 2, "2026-12-16T00:00:00Z")
+    assert already_reached(dbx, CVE, 2, "2026-12-15T00:00:00Z", "metasploit")
+    assert not already_reached(dbx, CVE, 2, "2026-12-16T00:00:00Z", "metasploit")
 
 
 # ---------------- Aynı turda düşüş ----------------
@@ -183,6 +196,30 @@ def test_conflict_event_when_evidence_arrives_after_denial(dbx):
     recompute(dbx, {CVE}, source="cisa_kev")
     assert kinds(dbx).count("conflict") == 1
     assert conflict_events(dbx, {CVE}, "certcc") == 0             # CVE başına bir kez
+
+
+@pytest.mark.parametrize("emit", [True, False])
+def test_cancelled_conflict_is_not_sent_and_can_recur(dbx, emit):
+    """E3 gönderilmeden düşünce çelişki uyarısı da iptal olur; CVE yeniden E3 olunca uyarı yeniden yazılır."""
+    db.add_context(dbx, CVE, "certcc", "denial", "x", "c", db.now())
+    _active(dbx, "cisa_ssvc")
+    assert pending(dbx) == [("level", 3), ("conflict", 3)]
+    dbx.execute("DELETE FROM evidence")
+    recompute(dbx, {CVE}, emit_events=emit, source="cvelist")
+    assert not in_conflict(dbx, CVE) and pending(dbx) == []
+    _active(dbx, "cisa_kev")
+    assert in_conflict(dbx, CVE) and pending(dbx) == [("level", 3), ("conflict", 3)]
+
+
+def test_cancelled_conflict_does_not_unmute_sent_level(dbx):
+    """Yalnızca çelişki iptal edildiyse düşüş olağan düşüştür (notified=1): "iptal" seviye olaylarına bakar."""
+    _active(dbx, "cisa_ssvc")
+    dbx.execute("UPDATE events SET notified = 1")
+    db.add_context(dbx, CVE, "certcc", "denial", "x", "c", db.now())
+    conflict_events(dbx, {CVE}, "certcc")
+    dbx.execute("DELETE FROM evidence")
+    recompute(dbx, {CVE}, source="cvelist")
+    assert events(dbx) == [("level", 0, 3, 1), ("conflict", 3, 3, 2), ("drop", 3, 0, 1)]
 
 
 def test_silent_rise_writes_no_conflict_event(dbx):
