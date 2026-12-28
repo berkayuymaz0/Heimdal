@@ -8,7 +8,7 @@ import re
 
 from core.textclass import _around, classify, classify_per_cve, strip_html
 from .base import CVE_RE, norm_cve
-from .feeds import FeedCollector
+from .feeds import FeedCollector, news_claim
 
 OWN = re.compile(
     r"\b(?:Rapid7(?:['’]s)?(?: (?:MDR|Managed Detection and Response|Incident Response|IR|Labs|Intelligence"
@@ -25,10 +25,6 @@ def own_observation(sentence: str) -> tuple[str | None, str | None]:
     return ("active", _around(sentence, m)) if kind == "active" else (None, None)
 
 
-def news_claim(sentence: str) -> tuple[str | None, str | None]:
-    return classify(sentence, hedge=True)
-
-
 class Rapid7Collector(FeedCollector):
     name = "rapid7"
     label = "Rapid7 Labs"
@@ -40,6 +36,7 @@ class Rapid7Collector(FeedCollector):
         text = strip_html(item.get("description", ""))
         cves = {norm_cve(c) for c in CVE_RE.findall(f"{item.get('title', '')} {text}")}
         if not cves:
+            self._skipped = True      # yalnızca bağlantı adresinde geçen CVE ("ilgili yazılar") yazının konusu değildir
             return set(), None, None, item.get("link", "")
         own = classify_per_cve(text, cves, fn=own_observation)
         other = classify_per_cve(text, cves, fn=news_claim)

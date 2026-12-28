@@ -102,14 +102,15 @@ def _ics(statement, vuln_note="Out-of-bounds write."):
     ("CISA recommends users take defensive measures to minimize the risk of exploitation of these vulnerabilities.", None),
 ])
 def test_cisa_ics_statement(statement, kind):
-    cves, k, _ = ics_statement(_ics(statement))
-    assert cves == {"CVE-2026-0001", "CVE-2026-0002"} and k == kind
+    per = ics_statement(_ics(statement))
+    assert {c: k for c, (k, _) in per.items()} == {"CVE-2026-0001": kind, "CVE-2026-0002": kind}
 
 
 def test_cisa_ics_ignores_vulnerability_text():
     """Açık açıklamasındaki "PoC" kod parçası veya "exploited" sözcüğü bildirimi işaretlemez."""
     note = "A PoC is available: bpf_trampoline_put(); This has been exploited in the wild according to a blog."
-    assert ics_statement(_ics("No known public exploits specifically target these vulnerabilities.", note))[1] is None
+    per = ics_statement(_ics("No known public exploits specifically target these vulnerabilities.", note))
+    assert {k for k, _ in per.values()} == {None}
 
 
 def test_certfr_table():

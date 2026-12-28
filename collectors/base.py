@@ -96,6 +96,7 @@ class Collector:
             return {"source": self.name, "status": "disabled"}
         first_run = not db.source_has_run(conn, self.name)
         self._conn, self._pending, self._item_errors = conn, {}, 0
+        self._unread_items = 0       # ham metninde CVE olup hiç CVE çıkarılamayan öğeler (FeedCollector)
         try:
             records = list(self.collect())
         except NotModified:
@@ -151,6 +152,9 @@ class Collector:
         if self._item_errors:
             status = "warn"
             note += f" · {self._item_errors} öğe okunamadı, sonraki turda yeniden denenecek"
+        if self._unread_items:
+            status = "warn"
+            note += f" · {self._unread_items} öğede CVE okunamadı"
         touched |= self.after_sync(conn, records)
         note = getattr(self, "_note", "") + note
         # İlk çalıştırmada (bootstrap) geçmiş kayıtlar için bildirim olayı üretme

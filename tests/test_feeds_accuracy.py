@@ -1,0 +1,314 @@
+"""Bülten toplayıcıları: sömürü beyanı yalnızca adı geçen CVE'ye yazılır (denetim bulguları B1, B4, B6, B9, B10)."""
+from unittest import mock
+
+import pytest
+
+from collectors import android, apple, feeds
+from collectors.cvelist import parse_record, store_parsed
+from collectors.rapid7 import Rapid7Collector
+from core import db
+from core.exploitability import recompute
+
+C = "CVE-2026-138046"
+TABLE = ("| Exploitation | Date | Référence | Confiance |\n|---|---|---|---|\n"
+         "| Publication d'une preuve de concept | 12/12/2026 | x | y |")
+# Yalın classify bu cümleyi "active" sayar; iddia yalnızca adı geçen eski CVE'ye aittir
+MIXED = "CVE-2025-0001 has been exploited, but exploitation of this vulnerability has not been observed."
+
+
+@pytest.fixture
+def conn(tmp_path):
+    c = db.connect(tmp_path / "t.db")
+    yield c
+    c.close()
+
+
+def _kinds(per):
+    return {c: r[0] for c, r in per.items() if r[0]}
+
+
+def _json(monkeypatch, doc):
+    monkeypatch.setattr(feeds.http, "get", lambda *a, **k: mock.Mock(json=lambda: doc))
+
+
+def _rss(*items):
+    body = "".join("<item>" + "".join(f"<{k}><![CDATA[{v}]]></{k}>" for k, v in it.items()) + "</item>" for it in items)
+    return mock.Mock(content=f"<rss><channel>{body}</channel></rss>".encode())
+
+
+def _run(monkeypatch, conn, collector, *items):
+    monkeypatch.setattr(collector, "fetch", lambda url, **kw: _rss(*items))
+    collector.run(conn)
+    return conn.execute("SELECT status, message FROM source_state WHERE source = ?", (collector.name,)).fetchone()
+
+
+# --- CERT-FR tablosu (B1) ---
+
+def test_certfr_table_header_row_is_not_exploitation():
+    assert feeds.certfr_table(TABLE, {C})[C][0] == "poc"
+
+
+def test_certfr_exploitation_row_still_active():
+    t = "| Type | Date |\n|---|---|\n| Exploitation | Depuis novembre 2026 |"
+    assert feeds.certfr_table(t, {C})[C][0] == "active"
+
+
+def test_certfr_header_without_separator_or_with_poc_words():
+    assert feeds.certfr_table("| Exploitation | Date | Référence |", {C}) == {}
+    assert feeds.certfr_table("| Preuve de concept | Date |\r\n| :--- | ---: |\r\n", {C}) == {}
+
+
+def _certfr(monkeypatch, kind, doc):
+    _json(monkeypatch, doc)
+    link = f"https://www.cert.cyber.gouv.fr/{kind}/CERTFR-2026-ALE-001/"
+    return feeds.CertFrCollector().process({"link": link})
+
+
+@pytest.mark.parametrize("kind,active", [("alerte", 5), ("avis", 0)])
+def test_certfr_alert_page_level_claim_covers_all_cves(monkeypatch, kind, active):
+    """Tek konulu uyarıda "ces vulnérabilités" 3'ten fazla CVE için de geçerlidir; aviste değildir (B9)."""
+    ids = [f"CVE-2026-1000{i}" for i in range(5)]
+    _, per, _, _ = _certfr(monkeypatch, kind, {"summary": "", "cves": [{"name": c} for c in ids],
+                                               "content": "Ces vulnérabilités sont activement exploitées."})
+    assert len(_kinds(per)) == active
+
+
+def test_certfr_reads_cve_from_summary_only_as_last_resort(monkeypatch):
+    summary = f"Incidents corrélés à la vulnérabilité {C}."
+    assert _certfr(monkeypatch, "alerte", {"summary": summary, "content": "x"})[0] == {C}
+    doc = {"summary": summary, "content": "x", "cves": [{"name": "CVE-2026-0001"}]}
+    assert _certfr(monkeypatch, "alerte", doc)[0] == {"CVE-2026-0001"}
+
+
+def test_certfr_claim_about_flaws_without_cve_id(monkeypatch):
+    """CERTFR-2026-ALE-018: numarasız yeni açıklar hakkındaki cümle bildirimdeki CVE'lere yazılmaz."""
+    summary = "L'éditeur indique que des nouvelles vulnérabilités, sans identifiants CVE, sont activement exploitées."
+    _, per, _, _ = _certfr(monkeypatch, "alerte", {"summary": summary, "content": "", "cves": [{"name": C}]})
+    assert _kinds(per) == {}
+
+
+# --- Vendor bültenleri (B4) ---
+
+def _cisco(monkeypatch, ids, note):
+    _json(monkeypatch, {"document": {"notes": [{"title": "Exploitation and Public Announcements", "text": note}]},
+                        "vulnerabilities": [{"cve": c} for c in ids]})
+    return feeds.CiscoCollector()
+
+
+SDWAN = [f"CVE-2026-2012{i}" for i in (2, 6, 8, 9)]
+SDWAN_NOTE = ("The Cisco PSIRT is not aware of any malicious use of CVE-2026-20126 and CVE-2026-20129. "
+              "The Cisco PSIRT is aware of active exploitation of CVE-2026-20128 and CVE-2026-20122 only.")
+
+
+def test_cisco_named_cves_only(monkeypatch):
+    _, per, _, _ = _cisco(monkeypatch, SDWAN, SDWAN_NOTE).process({"guid": "https://x/cisco-sa-1", "description": ""})
+    assert {c for c, r in per.items() if r[0] == "active"} == {"CVE-2026-20122", "CVE-2026-20128"}
+
+
+def test_cisco_page_level_claim_covers_all_cves(monkeypatch):
+    note = "The Cisco PSIRT is aware of active exploitation of these vulnerabilities."
+    _, per, _, _ = _cisco(monkeypatch, SDWAN, note).process({"guid": "https://x/cisco-sa-1"})
+    assert set(_kinds(per)) == set(SDWAN)
+
+
+@pytest.mark.parametrize("note,active,denied", [
+    (SDWAN_NOTE, {"CVE-2026-20122", "CVE-2026-20128"}, {"CVE-2026-20126", "CVE-2026-20129"}),
+    # Bültenin geneli için yalanlama, sömürüldüğü adıyla söylenen CVE'ye yazılmaz
+    ("The Cisco PSIRT is not aware of any malicious use of these vulnerabilities. "
+     "In April 2026, the Cisco PSIRT became aware of active exploitation of CVE-2026-20122.",
+     {"CVE-2026-20122"}, {"CVE-2026-20126", "CVE-2026-20128", "CVE-2026-20129"}),
+])
+def test_same_item_never_gives_active_and_denial(monkeypatch, conn, note, active, denied):
+    _run(monkeypatch, conn, _cisco(monkeypatch, SDWAN, note), {"guid": "https://x/cisco-sa-1", "title": "T"})
+    assert {r[0] for r in conn.execute("SELECT cve_id FROM evidence WHERE kind = 'active'")} == active
+    assert {r[0] for r in conn.execute("SELECT cve_id FROM context WHERE kind = 'denial'")} == denied
+
+
+def test_fortinet_and_paloalto_named_cves_only(monkeypatch):
+    a, b = "CVE-2026-0001", "CVE-2026-0002"
+    text = f"Fortinet is aware of active exploitation of {a} only."
+    _, per, _, _ = feeds.FortinetCollector().process({"description": f"{text} Fixes {a}, {b}."})
+    assert _kinds(per) == {a: "active"}
+    _json(monkeypatch, {"exploit": [{"lang": "en", "value": text}], "cves": [a, b]})
+    cves, per, _, _ = feeds.PaloAltoCollector().process({"link": "https://security.paloaltonetworks.com/PAN-SA-1"})
+    assert cves == {a, b} and _kinds(per) == {a: "active"}
+
+
+def test_mixed_sentence_names_another_cve(monkeypatch, conn):
+    _, per, _, _ = _cisco(monkeypatch, [C], MIXED).process({"guid": "https://x/cisco-sa-1"})
+    assert _kinds(per) == {}
+    store_parsed(conn, parse_record({
+        "cveMetadata": {"state": "PUBLISHED", "cveId": C},
+        "containers": {"cna": {"providerMetadata": {"shortName": "acme"}, "descriptions": [{"lang": "en", "value": "x"}],
+                               "exploits": [{"lang": "en", "value": MIXED}]}}}))
+    assert not conn.execute("SELECT 1 FROM evidence").fetchone()
+    assert conn.execute("SELECT cve_id, kind FROM context").fetchall()[0][:] == (C, "denial")
+
+
+# --- Ivanti (B6) ---
+
+def test_ivanti_cves_from_links():
+    body = ('<a href="https://forums.ivanti.com/s/article/X-CVE-2026-104935">EPMM</a> We are aware of a limited'
+            ' number of customers whose solution has been exploited.')
+    cves, per, _, _ = feeds.IvantiCollector().process({"title": "Update", "description": body, "link": ""})
+    assert cves == {"CVE-2026-104935"} and per["CVE-2026-104935"][0] == "active"
+
+
+# --- Haber, Android, Apple, CISA ICS ---
+
+def test_news_claim_only_for_named_cve():
+    _, per, _, _ = feeds.NewsCollector().process({
+        "title": "Patch day", "description": "CVE-2026-0001 is actively exploited in attacks. CVE-2026-0002 is a DoS bug."})
+    assert _kinds(per) == {"CVE-2026-0001": "active"}
+
+
+def test_android_and_apple_named_cve_only():
+    page = "<p>CVE-2026-0001 has been exploited in the wild, but CVE-2026-0002 has not been exploited.</p>"
+    assert set(android.parse_bulletin(page)) == {"CVE-2026-0001"}
+    page = "WebKit Impact: Apple is aware that CVE-2026-0001 has been exploited. Description: x CVE-2026-0001 CVE-2026-0002"
+    assert set(apple.parse_bulletin(page)) == {"CVE-2026-0001"}
+
+
+def _ics(text, n=2):
+    return {"document": {"notes": [{"category": "general", "text": text}]},
+            "vulnerabilities": [{"cve": f"CVE-2026-{i:04}"} for i in range(1, n + 1)]}
+
+
+def test_ics_named_cve_only():
+    assert _kinds(feeds.ics_statement(_ics("CVE-2026-0001 has been actively exploited."))) == {"CVE-2026-0001": "active"}
+
+
+def test_ics_page_level_statement_covers_large_bulletin():
+    r = feeds.ics_statement(_ics("Known public exploitation targeting these vulnerabilities has been reported to CISA.", 150))
+    assert len(_kinds(r)) == 150
+
+
+@pytest.mark.parametrize("sentence,kind", [
+    ("Known public exploits target this vulnerability.", "poc"),
+    ("There is no public PoC among the known public exploits that target this product.", None),
+    ("No known public exploits specifically target this vulnerability.", None),
+])
+def test_ics_poc_honours_non_claims(sentence, kind):
+    assert set(_kinds(feeds.ics_statement(_ics(sentence))).values()) == ({kind} if kind else set())
+
+
+# --- CVE okunamayan öğe uyarısı (B10) ---
+
+class _Blind(feeds.FeedCollector):
+    name, label, vendor = "blind", "Blind", "X"
+
+    def process(self, item):
+        return set(), None, None, ""
+
+
+def test_feed_warns_when_raw_has_cve_but_none_extracted(monkeypatch, conn):
+    items = [{"guid": "a", "title": "Update", "description": f'<a href="https://x/{C}">x</a>'}, {"guid": "b", "title": "x"}]
+    st = _run(monkeypatch, conn, _Blind(), *items)
+    assert st["status"] == "warn" and "1 öğede CVE okunamadı" in st["message"]
+    # Öğe okunmuş sayılır: uyarı her turda yinelenmez, geçici hata gibi yeniden denenmez
+    assert "yeniden denenecek" not in st["message"]
+    assert _run(monkeypatch, conn, _Blind(), *items)["status"] == "ok"
+
+
+@pytest.mark.parametrize("collector,item", [
+    (_Blind, {"title": "Sample CVE-2077-00666"}),                                              # uydurma numara
+    (feeds.JpcertCollector, {"title": f"Alert {C}", "link": "https://example.com/x"}),         # yabancı adres
+    (feeds.CertFrCollector, {"title": C, "link": "https://www.cert.ssi.gouv.fr/actualite/CERTFR-2026-ACT-001/"}),
+    (feeds.NewsCollector, {"title": "News", "description": f'<a href="https://x/{C}">related</a>'}),
+    (Rapid7Collector, {"title": "Report", "description": f'<a href="https://x/{C}">related</a>'}),
+])
+def test_no_warning_for_invalid_or_skipped_items(monkeypatch, conn, collector, item):
+    assert _run(monkeypatch, conn, collector(), {"guid": "a", **item})["status"] == "ok"
+
+
+def test_certfr_counts_unread_items_of_both_feeds(monkeypatch, conn):
+    c = feeds.CertFrCollector()
+    monkeypatch.setattr(c, "process", lambda item: (set(), None, None, ""))
+    monkeypatch.setattr(c, "fetch", lambda url, **kw: _rss({"guid": url, "title": C}))
+    c.run(conn)
+    assert "2 öğede CVE okunamadı" in conn.execute("SELECT message FROM source_state").fetchone()[0]
+
+
+# --- Tek seferlik onarım ---
+
+HEADER = "Exploitation | Date | Référence | Confiance"
+
+
+def _seed(conn, cve, snippet, source="certfr", kind="active"):
+    db.add_evidence(conn, cve, source, kind, f"https://cf/{cve}", f"Vulnérabilité dans X — “{snippet}”")
+
+
+def _repair(conn):
+    conn.execute("DELETE FROM feed_items WHERE source = 'heimdal' AND item_key = 'certfr-header:1'")
+    db._repair_certfr_headers(conn)
+
+
+def _evidence(conn):
+    return {r[0]: r[1] for r in conn.execute("SELECT cve_id, kind FROM evidence WHERE source = 'certfr'")}
+
+
+def test_repair_removes_certfr_header_evidence(conn):
+    _seed(conn, C, HEADER)
+    recompute(conn, {C})                                  # bildirimi henüz gönderilmemiş yanlış yükselme
+    assert conn.execute("SELECT COUNT(*) FROM events WHERE notified = 0").fetchone()[0] == 1
+    conn.commit()
+    _repair(conn)
+    assert conn.in_transaction                            # göç işleminin içinde çalışır, commit etmez
+    assert _evidence(conn) == {}
+    assert conn.execute("SELECT e_level, e3_groups FROM vulns").fetchone()[:] == (0, None)
+    assert conn.execute("SELECT COUNT(*) FROM events WHERE notified = 0").fetchone()[0] == 0
+    assert conn.execute("SELECT source FROM events WHERE kind = 'drop'").fetchone()[0] == "onarım"
+
+
+def test_repair_keeps_genuine_rows(conn):
+    kept = {"CVE-2026-0001": "Exploitation | Depuis novembre 2026 | CSIRT Italie | Validé",
+            "CVE-2026-0002": "Exploitation | Depuis plusieurs semaines | CERT-FR | Validé",
+            "CVE-2026-0008": "Exploitation | Date inconnue | CERT-FR | Validé",
+            "CVE-2026-0003": "L'éditeur indique que cette vulnérabilité est activement exploitée.",
+            # Başlıkla aynı saklanan metinde gerçek satır da var
+            "CVE-2026-0004": f"{HEADER} | |---|---|---|---| | Exploitation | 11 décembre 2026 | Ajout au KEV | Validé"}
+    for cve, snip in kept.items():
+        _seed(conn, cve, snip)
+    poc = "| |---|---|---|---| | Publication | 23 décembre 2026 | Publication d'une preuve de concept"
+    _seed(conn, "CVE-2026-0005", f"{HEADER} {poc} | Qualifié")
+    _seed(conn, "CVE-2026-0006", f"{HEADER} {poc} pour CVE-2026-9999 | Qualifié")      # satır başka bir CVE'nin
+    _seed(conn, "CVE-2026-0007", HEADER, source="jpcert")
+    recompute(conn, {f"CVE-2026-000{i}" for i in range(1, 9)}, emit_events=False)
+    _repair(conn)
+    assert _evidence(conn) == {**dict.fromkeys(kept, "active"), "CVE-2026-0005": "poc"}
+    levels = dict(conn.execute("SELECT cve_id, e_level FROM vulns").fetchall())
+    assert (levels["CVE-2026-0005"], levels["CVE-2026-0006"], levels["CVE-2026-0007"]) == (1, 0, 3)
+
+
+def test_repair_never_queues_a_rise(conn):
+    """Seviyesi kanıtından geride kalmış CVE onarımda yükselirse bildirim olayı oluşmaz."""
+    _seed(conn, C, HEADER)
+    db.add_evidence(conn, C, "trickest", "poc", "https://gh/x", "PoC")
+    _repair(conn)
+    assert conn.execute("SELECT e_level FROM vulns").fetchone()[0] == 1
+    assert not conn.execute("SELECT 1 FROM events WHERE notified = 0").fetchone()
+
+
+def test_repair_refreshes_groups_once(conn):
+    db.add_evidence(conn, C, "cisa_kev", "active", "u", "KEV")
+    recompute(conn, {C}, emit_events=False)
+    conn.execute("UPDATE vulns SET e3_groups = 9, e3_basis = 'eski'")
+    _repair(conn)
+    assert conn.execute("SELECT e3_groups, e3_basis FROM vulns").fetchone()[:] == (1, None)
+    conn.execute("UPDATE vulns SET e3_groups = 9")
+    db._repair_certfr_headers(conn)                       # işaret var: ikinci kez çalışmaz
+    assert conn.execute("SELECT e3_groups FROM vulns").fetchone()[0] == 9
+
+
+def test_repair_runs_in_migration(tmp_path):
+    path = tmp_path / "m.db"
+    c = db.connect(path)
+    _seed(c, C, HEADER)
+    recompute(c, {C}, emit_events=False)
+    c.execute("DELETE FROM feed_items WHERE source = 'heimdal' AND item_key = 'certfr-header:1'")
+    c.commit()
+    c.close()
+    db._initialized.discard(str(path.resolve()))
+    c = db.connect(path)
+    assert _evidence(c) == {} and not c.in_transaction
+    c.close()

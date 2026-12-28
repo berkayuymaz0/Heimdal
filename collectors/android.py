@@ -8,7 +8,7 @@ her turda yeniden okunur.
 import re
 
 from core import db, http
-from core.textclass import _SENT, classify, strip_html
+from core.textclass import _SENT, classify_per_cve, strip_html
 from .base import CVE_RE, Collector, norm_cve
 
 BASE = "https://source.android.com"
@@ -40,13 +40,13 @@ def published_date(page_html: str, url: str) -> str | None:
 
 
 def parse_bulletin(page_html: str) -> dict[str, str]:
-    """{cve: sömürü cümlesi}: yalnızca sömürü ifadesi geçen cümledeki CVE'ler."""
+    """{cve: sömürü cümlesi}: yalnızca sömürü ifadesi geçen cümledeki (yan cümlelerine ayrılıyorsa o yan cümledeki) CVE'ler."""
     out = {}
     for sent in _SENT.split(strip_html(page_html)):
-        kind, snippet = classify(sent)
-        if kind == "active":
-            for c in CVE_RE.findall(sent):
-                out.setdefault(norm_cve(c), snippet)
+        cves = {norm_cve(c) for c in CVE_RE.findall(sent)}
+        for cve, (kind, snippet) in classify_per_cve(sent, cves, max_page_level=len(cves)).items():
+            if kind == "active":
+                out.setdefault(cve, snippet)
     return out
 
 

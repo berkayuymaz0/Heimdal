@@ -274,6 +274,56 @@ def _repair_text_evidence(conn) -> None:
     conn.execute("INSERT INTO feed_items(source, item_key, seen_at) VALUES ('heimdal', 'audit-repair:1', ?)", (now(),))
 
 
+def certfr_header_verdict(cve: str, detail: str | None) -> str | None:
+    """CERT-FR tablosunun başlık satırından ("Exploitation | Date | Référence") doğmuş kanıt mı: 'delete', saklanan
+    metinde bu CVE'nin gerçek bir PoC satırı da varsa 'poc'; başlık değilse ya da gerçek sömürü satırı da varsa None."""
+    from collectors.feeds import certfr_row_kind
+    from core.textclass import _CVE
+    # Boru içinde boş hücre yeni satır demektir: eski sürümler tabloyu tek satıra düşürerek saklıyordu
+    rows = re.split(r"\|\s*\|", (detail or "").rsplit(" — “", 1)[-1].rstrip("”"))
+    if not re.match(r"[…|\s]*exploitation\s*\|\s*dates?\s*(?:\||$)", rows[0], re.I):
+        return None
+    kinds = set()
+    for row in rows[1:]:
+        named = {c.upper() for c in _CVE.findall(row)}
+        if not named or cve in named:
+            kinds.add(certfr_row_kind(row))
+    return None if "active" in kinds else "poc" if "poc" in kinds else "delete"
+
+
+def _repair_certfr_headers(conn) -> None:
+    """Tek seferlik onarım (2026-12-28 denetimi, B1): CERT-FR zaman çizelgesinin sütun başlığı "aktif sömürü" sayılıp
+    yanlış E3 üretiyordu. Yalnızca başlıktan doğduğu belli olan kanıt silinir; düşüşler iz bırakır, bildirim gitmez.
+    Ayrıca bağımsız kaynak grupları değişen kurallarla (Rapid7'nin kendi gözlemi, CISA'yı anan üretici bülteni) bir kez
+    yeniden hesaplanır."""
+    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if not {"feed_items", "evidence", "events"} <= tables or "e3_groups" not in {r[1] for r in conn.execute("PRAGMA table_info(vulns)")}:
+        return
+    if conn.execute("SELECT 1 FROM feed_items WHERE source='heimdal' AND item_key='certfr-header:1'").fetchone():
+        return
+    from core.exploitability import recompute, refresh_speed
+    from core.provenance import refresh_groups
+    touched = set()
+    for cve, url, detail in conn.execute("SELECT cve_id, url, detail FROM evidence WHERE source = 'certfr'"
+                                         " AND kind = 'active'").fetchall():
+        v = certfr_header_verdict(cve, detail)
+        if v == "delete":
+            conn.execute("DELETE FROM evidence WHERE cve_id = ? AND source = 'certfr' AND url = ?", (cve, url))
+        elif v:
+            conn.execute("UPDATE evidence SET kind = ? WHERE cve_id = ? AND source = 'certfr' AND url = ?", (v, cve, url))
+        if v:
+            touched.add(cve)
+            log.info("onarım: %s CERT-FR tablo başlığı kanıtı -> %s", cve, v)
+    if touched:
+        # E3'teki CVE yalnızca düşebilir (iz kalır). Seviyesi kanıtından geride kalmış CVE yükselebilir: sessizce
+        at_top = {c for c in touched if conn.execute("SELECT e_level FROM vulns WHERE cve_id = ?", (c,)).fetchone()[0] == 3}
+        recompute(conn, at_top, emit_events=True, source="onarım")
+        recompute(conn, touched - at_top, emit_events=False, source="onarım")
+        refresh_speed(conn, touched)
+    refresh_groups(conn)
+    conn.execute("INSERT INTO feed_items(source, item_key, seen_at) VALUES ('heimdal', 'certfr-header:1', ?)", (now(),))
+
+
 def _demote_exploitdb(conn) -> None:
     """Tek seferlik (2026-12-20 güvenlik incelemesi): Exploit-DB'nin "doğrulanmış" işareti yalnızca OffSec'in exploit'i
     bir kez test ettiğini gösterir; bu kayıtlar artık E2 değil E1 (PoC). Toplayıcı ETag ile "değişmedi" dönebileceği ve
@@ -436,6 +486,7 @@ def _apply_migrations(conn: sqlite3.Connection) -> None:
     _start_cwe_backfill(conn)
     _repair_text_evidence(conn)
     _demote_exploitdb(conn)
+    _repair_certfr_headers(conn)
     conn.execute("CREATE INDEX IF NOT EXISTS ix_sightings_author ON sightings(type, author, ts)")
     conn.execute("CREATE INDEX IF NOT EXISTS ix_vulns_last_change ON vulns(e_level, last_change)")
     conn.execute("CREATE INDEX IF NOT EXISTS ix_vulns_last_change2 ON vulns(last_change)")

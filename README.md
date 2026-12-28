@@ -17,6 +17,13 @@ haber çıkarımları (belirsiz cümleler — "reportedly", "could be", "accordi
 bildirimleri ve **şüpheli veya kaldırılmış PoC depoları**. EPSS, CVSS, SSVC Automatable ve ransomware bilgisi
 yalnızca sıralama/bağlam içindir.
 
+**Birden çok CVE içeren metin**: Bülten, haber veya CVE kaydındaki sömürü ve yalanlama cümlesi CVE adı veriyorsa yalnızca adı
+geçen CVE'lere yazılır ("yalnızca CVE-A sömürülüyor" cümlesi aynı bültendeki CVE-B'yi E3 yapmaz). CVE adı vermeyen cümle
+("bu açıklar sömürülüyor") Fortinet, Cisco, Palo Alto bültenlerinde, CERT-FR uyarılarında (*alerte*) ve CISA ICS bildirimlerinde
+öğenin tüm CVE'leri için, diğer bülten ve haber beslemelerinde (CERT-FR *avis* dahil) öğe en fazla 3 CVE içeriyorsa geçerlidir. Aynı öğe bir CVE için
+hem sömürü kanıtı hem yalanlama üretmez. CERT-FR zaman çizelgesi tablosunda sütun başlığı kanıt sayılmaz, "Exploitation" satırında tarih aranır.
+Ivanti yazılarında CVE numaraları advisory bağlantılarının adreslerinden de okunur.
+
 ## Çalıştırma
 
 ```bash
@@ -29,6 +36,8 @@ Her kaynak kendi en kısa periyoduna uyar (EUVD/MSRC 30 dk; EPSS, VulnCheck, CER
 NVD 2 sa; Apple 3 sa; Android 6 sa; Trickest 12 sa; diğerleri 5 dk).
 Haber kaynakları (The Hacker News, BleepingComputer, SecurityWeek, The Record, Help Net Security) yalnızca düşük güvenli kanıt üretir.
 NVD kanıt üretmez; CVE kaydında eksik olan CVSS puanını/vektörünü ve "n/a" olan vendor/ürün bilgisini (NVD'nin CPE eşleşmesinden) tamamlar. CNA'nın verdiği değerin üzerine yazmaz.
+Bir bültenin ham metninde (bağlantı adresleri dahil) CVE olduğu hâlde hiç CVE çıkarılamazsa kaynak o tur "warn" durumuna geçer ("N öğede CVE okunamadı");
+uydurma numaralar, toplayıcının bilerek atladığı öğeler ve haber/Rapid7 yazılarında yalnızca bağlantıda geçen CVE'ler sayılmaz.
 Değişmeyen dosyalar ETag ile tekrar indirilmez. Arayüzdeki **⟳ Şimdi tara** tüm kaynakları hemen çalıştırır.
 
 İlk kurulumda geçmiş veriyi tek seferde doldurmak için (~20 dk):

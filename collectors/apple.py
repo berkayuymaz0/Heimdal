@@ -7,7 +7,7 @@ Apple notu sonradan da ekleyebildiği için son bültenler her turda yeniden oku
 import re
 
 from core import db, http
-from core.textclass import classify, strip_html
+from core.textclass import classify_per_cve, strip_html
 from .base import CVE_RE, Collector, norm_cve
 
 INDEX = "https://support.apple.com/en-us/100100"
@@ -50,11 +50,10 @@ def parse_bulletin(page_html: str) -> dict[str, str]:
     blocks = re.split(r"\bImpact:\s*", text)[1:]
     for block in blocks:
         impact = re.split(r"\bDescription:\s*", block, maxsplit=1)[0]
-        kind, snippet = classify(impact)
-        if kind != "active":
-            continue
-        for c in CVE_RE.findall(block):
-            out.setdefault(norm_cve(c), snippet)
+        cves = {norm_cve(c) for c in CVE_RE.findall(block)}
+        for cve, (kind, snippet) in classify_per_cve(impact, cves, max_page_level=len(cves)).items():
+            if kind == "active":
+                out.setdefault(cve, snippet)
     return out
 
 

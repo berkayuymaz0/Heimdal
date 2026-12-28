@@ -53,8 +53,10 @@ def test_news_hedge_only_for_news():
     assert classify(hedged, hedge=True)[0] is None              # haberde iddia sayılmaz
     assert classify("CVE-2026-0001 is actively exploited.", hedge=True)[0] == "active"
     c = NewsCollector()
-    assert c.process({"title": "Flaw reportedly exploited", "description": "CVE-2026-0001 was reportedly exploited."})[1] is None
-    assert c.process({"title": "Zero-day", "description": "CVE-2026-0001 is actively exploited in attacks."})[1] == "active"
+    assert c.process({"title": "Flaw reportedly exploited", "description": "CVE-2026-0001 was reportedly exploited."}) == (
+        {"CVE-2026-0001"}, {"CVE-2026-0001": (None, None)}, None, "")
+    assert c.process({"title": "Zero-day", "description": "CVE-2026-0001 is actively exploited in attacks."})[1][
+        "CVE-2026-0001"][0] == "active"
 
 
 def _vendor_feed(items):
