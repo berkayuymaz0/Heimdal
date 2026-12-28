@@ -266,12 +266,14 @@ Bu bölümdeki özellikler örnek VulnRadar projesinden uyarlandı. **Hiçbiri s
   okunanların %10'undan fazlaysa kaynak "uyarı" durumuna geçer.
 - **CVE kaydı ve NVD**: CVSS puanı, vektörü ve kaynağı (`vulns.cvss_source`: `cna`, `adp`, `nvd`) hep birlikte değişir. Sıra:
   CNA'nın puanı, sonra CVE kaydındaki ADP (CISA) puanı, ikisi de yoksa NVD. Kayıttan geri çekilen puan silinir ve NVD doldurabilir;
-  NVD yalnızca kendi verdiği puanı günceller. Kaynağı bilinmeyen eski puanlar CVE kaydından gelmiş sayılır. Vendor ve ürün çift
+  NVD yalnızca kendi verdiği puanı günceller. Kaynağı bilinmeyen eski puanın üzerine NVD yazmaz; CVE kaydı yeniden
+  okununca kayıtta puan varsa o geçer, yoksa eski puan NVD'nin sayılır ve silinmez. Vendor ve ürün çift
   olarak alınır: önce CNA'nın, sonra ADP'nin ikisi de dolu olan ilk girdisi. "n/a", "unknown", "unspecified" gibi yer tutucular boş
-  sayılır; daha eksik bir çift, dolu olanın üzerine yazılmaz. Vendor'ı bilinmeyen kaydın çiftini NVD tamamlar.
+  sayılır ve saklanmaz (eskiden saklanmış olanlar ilk açılışta bir kez boşaltılır); daha eksik bir çift, dolu olanın üzerine yazılmaz. Vendor'ı bilinmeyen kaydın çiftini NVD tamamlar.
 - **NVD taraması** (`nvd`, 2 saatte bir): İlk tam taramadan sonra son değişenler okunur; turun sayfa sınırına sığmayan ya da yarıda
   kesilen pencere sonraki turda kaldığı sayfadan sürer. Taramadan sonra izlemeye giren ve vendor'ı veya CVSS'i eksik olan CVE'ler tek
-  tek sorulur: turun isteklerinin en fazla yarısı (anahtarsız 10, anahtarla 30 CVE), önce E3; cevap alınan CVE 30 gün yeniden sorulmaz.
+  tek sorulur: turun isteklerinin en fazla yarısı (anahtarsız 10, anahtarla 30 CVE), önce E3; cevap alınan CVE 30 gün,
+  NVD'nin reddettiği (4xx) ya da cevabı bozuk gelen CVE bir gün yeniden sorulmaz. Art arda üç bağlantı, hız sınırı veya sunucu hatası turu bitirir.
 - **CISA Vulnrichment arşivi** (`vulnrichment`, haftada bir): cvelist yalnızca deltaLog'da değişen ve başka kaynaktan
   bilinen CVE'lerin kaydını okur; CISA'nın SSVC `poc`/`active` dediği ama başka hiçbir kaynakta geçmeyen eski CVE'ler
   (Aralık 2026'da ~36 bin) böylece hiç girmiyordu. github.com/cisagov/vulnrichment arşivi (~120 MB tar.gz, ~10 sn)

@@ -167,11 +167,18 @@ def _store_vendor_product(conn, p: dict) -> None:
 
 
 def _store_score(conn, p: dict) -> None:
-    """Puan, vektör ve kaynak hep birlikte değişir. Kayıtta puan yoksa eskiden kayıttan gelmiş puan (kaynağı bilinmeyen
-    dahil) geri çekilmiştir, silinir ve NVD doldurabilir; NVD'nin puanı kalır."""
-    conn.execute("UPDATE vulns SET cvss = ?, cvss_vector = ?, cvss_source = ? WHERE cve_id = ?"
-                 + (" AND cvss_source IS NOT 'nvd'" if p["cvss"] is None else ""),
-                 (p["cvss"], p["cvss_vector"], p["cvss_source"], p["cve_id"]))
+    """Puan, vektör ve kaynak hep birlikte değişir. Kayıtta puan yoksa kayıttan gelmiş puan geri çekilmiştir: silinir ve
+    CVE NVD'ye yeniden sorulabilir. NVD'nin puanı kalır; kaynağı bilinmeyen eski puan da NVD'nin sayılır (eski sürüm
+    NVD'den aldığının kaynağını yazmıyordu), yanlışsa NVD'nin sonraki cevabı düzeltir."""
+    cve = p["cve_id"]
+    if p["cvss"] is not None:
+        conn.execute("UPDATE vulns SET cvss = ?, cvss_vector = ?, cvss_source = ? WHERE cve_id = ?",
+                     (p["cvss"], p["cvss_vector"], p["cvss_source"], cve))
+        return
+    conn.execute("UPDATE vulns SET cvss_source = 'nvd' WHERE cve_id = ? AND cvss IS NOT NULL AND cvss_source IS NULL", (cve,))
+    if conn.execute("UPDATE vulns SET cvss = NULL, cvss_vector = NULL, cvss_source = NULL WHERE cve_id = ?"
+                    " AND cvss_source IN ('cna', 'adp')", (cve,)).rowcount:
+        conn.execute("DELETE FROM feed_items WHERE source = 'nvd' AND item_key = ?", (f"tried:{cve}",))
 
 
 def store_parsed(conn, p: dict, fresh: bool = False) -> None:

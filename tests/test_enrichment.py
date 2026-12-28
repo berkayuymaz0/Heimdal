@@ -124,7 +124,7 @@ def test_cna_score_is_preferred_over_adp(dbx):  # noqa: F811
     assert score(dbx) == (9.0, "A", "adp")
 
 
-@pytest.mark.parametrize("source", ["cna", "adp", None])
+@pytest.mark.parametrize("source", ["cna", "adp"])
 def test_withdrawn_record_score_is_dropped_and_nvd_fills(dbx, source):  # noqa: F811
     store(dbx, cna_score=(5.0, "C"))
     dbx.execute("UPDATE vulns SET cvss_source=?", (source,))
@@ -134,6 +134,20 @@ def test_withdrawn_record_score_is_dropped_and_nvd_fills(dbx, source):  # noqa: 
     assert score(dbx) == (7.5, "N", "nvd")
     store(dbx)                                                            # kayıtta hâlâ puan yok: NVD'ninki kalır
     assert score(dbx) == (7.5, "N", "nvd")
+
+
+def test_old_score_of_unknown_source_is_kept_as_nvd(dbx):  # noqa: F811
+    """Eski sürüm NVD'den aldığı puanın kaynağını yazmıyordu: kayıtta puan yoksa puan NVD'nindir, silinmez."""
+    store(dbx)
+    dbx.execute("UPDATE vulns SET cvss=9.8, cvss_vector='V', cvss_source=NULL")
+    store(dbx)
+    assert score(dbx) == (9.8, "V", "nvd")
+    assert nvd.fill_missing(dbx, [nvd_item(score=5.0, vector="N")]) == 1
+    store(dbx)
+    assert score(dbx) == (5.0, "N", "nvd")
+    dbx.execute("UPDATE vulns SET cvss_source=NULL")
+    store(dbx, cna_score=(4.0, "C"))                                      # kayıtta puan varsa kaydınki geçerli
+    assert score(dbx) == (4.0, "C", "cna")
 
 
 def test_nvd_correction_updates_nvd_score(dbx):  # noqa: F811
@@ -343,6 +357,25 @@ def test_nvd_full_scan_state(dbx, api, states, starts):  # noqa: F811
         assert since(dbx) >= NOW
 
 
+@pytest.mark.parametrize("budget", [20, 1])
+def test_nvd_full_scan_steps_back_when_list_shrinks(dbx, api, budget):  # noqa: F811
+    set_state(dbx, f"since:{ts(days=1)}", "cursor:0")
+    api.items = many(5000)
+    want, got = {i["cve"]["id"] for i in api.items}, set()
+
+    def before(n, params):
+        if n == 2:
+            api.items = api.items[700:]                                   # okunmuş sayfadan çıkanlar sonrakileri öne kaydırır
+        got.update(i["cve"]["id"] for i in api.items[params["startIndex"]:][:nvd.PAGE])
+    api.before = before
+    for _ in range(12):
+        run(dbx, budget)
+        if not keys(dbx, "cursor"):
+            break
+    assert got == want and keys(dbx, "cursor") == []
+    assert all("lastModStartDate" not in a for a in api.asked)
+
+
 def test_nvd_full_scan_stops_at_failed_page(dbx, api):  # noqa: F811
     set_state(dbx)
     api.items = many(5000)
@@ -428,14 +461,125 @@ def test_nvd_failed_single_query_is_not_marked(dbx, api):  # noqa: F811
 
     def before(n, params):
         if params.get("cveId") == CVE:
-            raise requests.HTTPError("404")
+            raise http_error(404)
     api.before = before
     assert run(dbx)["status"] == "ok"                                     # tek bozuk kayıt diğerlerini durdurmaz
     assert keys(dbx, "tried:") == ["tried:CVE-2026-1001"] and "1 sorgu" in state(dbx, "nvd")["message"]
+    dbx.execute("DELETE FROM feed_items WHERE item_key LIKE 'refused:%'")
+    dbx.commit()
     assert run(dbx)["status"] == "warn"                                   # hiçbiri cevaplanmadı
+    dbx.execute("DELETE FROM feed_items WHERE item_key LIKE 'refused:%'")
+    dbx.commit()
     api.before = lambda n, p: {} if "cveId" in p else None                # biçimi bozuk cevap da cevap değildir
     run(dbx)
     assert keys(dbx, "tried:") == ["tried:CVE-2026-1001"]
+
+
+def http_error(status):
+    return requests.HTTPError(str(status), response=type("R", (), {"status_code": status})())
+
+
+@pytest.mark.parametrize("bad", [400, 404, "biçim"])
+def test_nvd_refused_cves_do_not_block_the_queue(dbx, api, bad):  # noqa: F811
+    set_state(dbx, f"since:{ts(hours=2)}")
+    poison = {f"CVE-2026-{2000 + i}" for i in range(4)}
+    track(dbx, *poison, e=3)
+    track(dbx, *(f"CVE-2026-{3000 + i}" for i in range(20)))
+
+    def before(n, params):
+        if params.get("cveId") in poison:
+            if bad == "biçim":
+                return {"message": "x"}
+            raise http_error(bad)
+    api.before = before
+    assert run(dbx)["status"] == "ok" and len(api.cves) == 10
+    assert keys(dbx, "refused:") == sorted(f"refused:{c}" for c in poison) and len(keys(dbx, "tried:")) == 6
+    api.asked.clear()
+    run(dbx)
+    assert len(api.cves) == 10 and not poison & set(api.cves)             # bir gün sorulmaz
+    dbx.execute("UPDATE feed_items SET seen_at=? WHERE item_key LIKE 'refused:%'",
+                ((NOW - timedelta(hours=25)).strftime("%Y-%m-%dT%H:%M:%SZ"),))
+    dbx.commit()
+    api.asked.clear()
+    run(dbx)
+    assert poison <= set(api.cves) and len(keys(dbx, "refused:")) == 4
+
+
+@pytest.mark.parametrize("status", [403, 429, 500, 503])
+def test_nvd_throttling_and_server_errors_end_the_round(dbx, api, status):  # noqa: F811
+    set_state(dbx, f"since:{ts(hours=2)}")
+    track(dbx, *(f"CVE-2026-{2000 + i}" for i in range(10)))
+
+    def before(n, params):
+        if "cveId" in params:
+            raise http_error(status)
+    api.before = before
+    assert run(dbx)["status"] == "error" and len(api.cves) == 3
+    assert keys(dbx, "refused:") == keys(dbx, "tried:") == []
+
+
+def test_withdrawn_score_lets_nvd_be_asked_again(dbx, api):  # noqa: F811
+    set_state(dbx, f"since:{ts(hours=2)}")
+    store(dbx, cna=NA, cna_score=(5.0, "C"))
+    dbx.commit()
+    run(dbx)
+    store(dbx, cna=NA, cna_score=(6.0, "C"))                              # puan değişti, eksilmedi: işaret kalır
+    assert keys(dbx, "tried:") == [f"tried:{CVE}"]
+    store(dbx, cna=NA)
+    dbx.commit()
+    api.asked.clear()
+    run(dbx)
+    assert api.cves == [CVE]
+    store(dbx, cna=NA)                                                    # puansız kaydı yeniden okumak işareti silmez
+    assert keys(dbx, "tried:") == [f"tried:{CVE}"]
+
+
+# ---------------- Saklanmış yer tutucular ----------------
+
+def test_stored_placeholders_are_cleared_once(dbx):  # noqa: F811
+    rows = {"CVE-2026-2001": (("n/a", "N/A "), (None, None)), "CVE-2026-2002": (("Acme", "unspecified"), ("Acme", None)),
+            "CVE-2026-2003": ((" Unknown", "Android"), (None, "Android")), "CVE-2026-2004": (("NA Gateway", "x -"), ("NA Gateway", "x -")),
+            "CVE-2026-2005": (("", "\t-\n"), (None, None)), "CVE-2026-2006": ((None, None), (None, None))}
+    for c, (stored, _) in rows.items():
+        track(dbx, c, e=3, vendor=stored[0], product=stored[1])
+    dbx.execute("DELETE FROM feed_items WHERE item_key = 'vendor-placeholders:1'")
+    db._clear_vendor_placeholders(dbx)
+    assert {c: pair(dbx, c) for c in rows} == {c: want for c, (_, want) in rows.items()}
+    assert dbx.execute("SELECT COUNT(*) FROM events").fetchone()[0] == 0 and level(dbx, "CVE-2026-2001") == 3
+    db.update_vuln(dbx, "CVE-2026-2001", {"vendor": "Acme", "product": "GW"}, only_if_empty=True)
+    assert pair(dbx, "CVE-2026-2001") == ("Acme", "GW")                   # KEV artık doldurabilir
+    dbx.execute("UPDATE vulns SET vendor = 'n/a'")
+    db._clear_vendor_placeholders(dbx)                                    # ikinci kez iş yapmaz
+    assert pair(dbx, "CVE-2026-2001") == ("n/a", "GW")
+
+
+def test_no_source_writes_a_placeholder(dbx):  # noqa: F811
+    db.update_vuln(dbx, CVE, {"title": "t", "vendor": "Unknown", "product": " n/a"}, only_if_empty=True)
+    assert pair(dbx) == (None, None) and row(dbx)["title"] == "t"
+    db.update_vuln(dbx, CVE, {"vendor": "Acme"})
+    db.update_vuln(dbx, CVE, {"vendor": "n/a"})
+    assert pair(dbx) == ("Acme", None)
+
+
+def test_unknown_vendor_is_shown_everywhere(dbx):  # noqa: F811
+    from fastapi.testclient import TestClient
+
+    from api.app import app
+    from core import notifier, telegram_bot
+    db.add_evidence(dbx, CVE, "cisa_kev", "active", "u")
+    recompute(dbx, {CVE})
+    dbx.execute("UPDATE vulns SET title='t', product='Android', published='2026-12-01T00:00:00Z', record_status='ok'")
+    db.add_evidence(dbx, "CVE-2026-1001", "cisa_kev", "active", "u")
+    recompute(dbx, {"CVE-2026-1001"})
+    dbx.commit()
+    c = TestClient(app)
+    assert {i["cve_id"] for i in c.get("/api/vulns?levels=3").json()["items"]} == {CVE, "CVE-2026-1001"}
+    assert [i["cve_id"] for i in c.get("/api/vulns?levels=3&q=android").json()["items"]] == [CVE]
+    assert c.get("/api/facets/vendors").json() == [] and c.get(f"/api/vulns/{CVE}").json()["vendor"] is None
+    assert c.get("/api/stats").status_code == c.get("/api/events").status_code == 200
+    assert "Android" in telegram_bot.cve_reply(dbx, CVE, None) and "None" not in telegram_bot.cve_reply(dbx, "CVE-2026-1001", None)
+    assert CVE in telegram_bot.vendor_reply(dbx, "android", None)
+    assert notifier._prod({"vendor": None, "product": None}) == "" and notifier._prod({"vendor": None, "product": "A"}) == "A"
 
 
 def test_nvd_unreachable_ends_single_queries_early(dbx, api):  # noqa: F811

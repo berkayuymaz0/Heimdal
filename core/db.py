@@ -471,6 +471,23 @@ def _demote_msf_dos(conn) -> None:
     conn.execute("INSERT INTO feed_items(source, item_key, seen_at) VALUES ('heimdal', 'msf-dos:1', ?)", (now(),))
 
 
+def _clear_vendor_placeholders(conn) -> None:
+    """Tek seferlik onarım: saklanmış "n/a", "unknown" gibi üretici ve ürün adları boşaltılır; KEV ve üretici bültenleri
+    yalnızca boş alanı doldurduğu için yer tutucu onları engelliyordu. Gerçek ad kalır. Olay yazılmaz, seviye değişmez."""
+    if not {"vendor", "product"} <= {r[1] for r in conn.execute("PRAGMA table_info(vulns)")} or conn.execute(
+            "SELECT 1 FROM feed_items WHERE source='heimdal' AND item_key='vendor-placeholders:1'").fetchone():
+        return
+    changed = []
+    for cve, *names in conn.execute("SELECT cve_id, vendor, product FROM vulns"):
+        kept = [n if real_name(n) else None for n in names]
+        if kept != names:
+            changed.append((*kept, cve))
+    conn.executemany("UPDATE vulns SET vendor = ?, product = ? WHERE cve_id = ?", changed)
+    conn.execute("INSERT INTO feed_items(source, item_key, seen_at) VALUES ('heimdal', 'vendor-placeholders:1', ?)", (now(),))
+    if changed:
+        log.info("%d kayıtta üretici/ürün yer tutucusu boşaltıldı", len(changed))
+
+
 def _demote_exploitdb(conn) -> None:
     """Tek seferlik (2026-12-20 güvenlik incelemesi): Exploit-DB'nin "doğrulanmış" işareti yalnızca OffSec'in exploit'i
     bir kez test ettiğini gösterir; bu kayıtlar artık E2 değil E1 (PoC). Toplayıcı ETag ile "değişmedi" dönebileceği ve
@@ -557,7 +574,8 @@ MIGRATIONS = {
               "first_poc_at": "TEXT", "first_weapon_at": "TEXT", "first_active_at": "TEXT",
               # CVE kaydındaki ilk CWE (problemTypes) ve adı
               "cwe": "TEXT", "cwe_name": "TEXT",
-              # CVSS puanının ve vektörünün geldiği yer: cna | adp (CVE kaydı) | nvd; NULL (eski kayıt) cna gibi davranır
+              # CVSS puanının ve vektörünün geldiği yer: cna | adp (CVE kaydı) | nvd. NULL (eski puan): NVD üzerine yazmaz;
+              # CVE kaydı yeniden okununca gerçek kaynağıyla yazılır
               "cvss_source": "TEXT",
               # Aktif sömürü kanıtının dayandığı bağımsız kurum grubu sayısı (core/provenance.py)
               "e3_groups": "INTEGER", "e3_basis": "TEXT",
@@ -644,6 +662,7 @@ def _apply_migrations(conn: sqlite3.Connection) -> None:
     _reanalyze_suspicious(conn)
     _reread_trickest(conn)
     _demote_msf_dos(conn)
+    _clear_vendor_placeholders(conn)
     # Kaldırılan toplayıcıların son durumu Telegram'daki kaynak sayımında asılı kalmasın (kanıtları durur)
     conn.execute("DELETE FROM source_state WHERE source IN ('therecord', 'helpnetsecurity')")
     # Depo kararını (poc_repos) o depoya dayanan kanıtlarla eşler; onarımdan sonra kurulur, satırlar tek tek taşınmasın
@@ -731,7 +750,8 @@ VULN_FIELDS = {
 
 
 def update_vuln(conn: sqlite3.Connection, cve_id: str, fields: dict, only_if_empty: bool = False) -> None:
-    fields = {k: v for k, v in fields.items() if k in VULN_FIELDS and v is not None}
+    fields = {k: real_name(v) if k in ("vendor", "product") else v for k, v in fields.items() if k in VULN_FIELDS}
+    fields = {k: v for k, v in fields.items() if v is not None}
     if not fields or not ensure_vuln(conn, cve_id):
         return
     if only_if_empty:

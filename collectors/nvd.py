@@ -24,8 +24,9 @@ API = "https://services.nvd.nist.gov/rest/json/cves/2.0"
 PAGE = 2000
 MAX_RANGE_DAYS = 119          # NVD lastMod aralığı en fazla 120 gün
 OVERLAP = timedelta(minutes=10)
-RETRY_DAYS = 30               # tek tek sorulan CVE bu süre dolmadan yeniden sorulmaz
-MAX_FAILURES = 3              # tek CVE sorgularında art arda bu kadar hata: NVD'ye ulaşılamıyor
+RETRY_DAYS = 30               # tek tek sorulup cevabı alınan CVE bu süre dolmadan yeniden sorulmaz
+REFUSED_DAYS = 1              # NVD'nin reddettiği (4xx) ya da cevabı bozuk gelen CVE
+MAX_FAILURES = 3              # tek CVE sorgularında art arda bu kadar bağlantı, sınır ya da sunucu hatası: tur biter
 FMT = "%Y-%m-%dT%H:%M:%S.000Z"
 
 
@@ -105,6 +106,19 @@ def _index(s: str | None) -> int | None:
     return int(s) if s and s.isascii() and s.isdigit() else None
 
 
+def _ago(days: int) -> str:
+    return (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _refused(e: Exception) -> bool:
+    """Hata yalnızca bu CVE'nin mi (NVD cevap verdi ama reddetti ya da cevap bozuk)? Bağlantı hatası, hız sınırı (403,
+    429) ve 5xx NVD'nin genel durumudur."""
+    if isinstance(e, requests.HTTPError):
+        status = getattr(e.response, "status_code", None) or 0
+        return status not in (403, 429) and status < 500
+    return isinstance(e, ValueError)
+
+
 class NvdCollector(Collector):
     name = "nvd"
     label = "NVD (CVSS tamamlama)"
@@ -114,10 +128,11 @@ class NvdCollector(Collector):
 
     # İlerleme feed_items tablosunda tutulur:
     #   cursor:<startIndex>, started:<zaman>   tam tarama ve (ilk taramada) başladığı an
+    #   cursor-total:<toplam>                  tam taramanın son okunan toplamı
     #   since:<zaman>                          bu ana kadarki değişiklikler okundu
     #   window:<from>|<to>|<startIndex>        yarım kalan artımlı pencere ve okunacak sonraki kayıt
     #   window-total:<toplam>|<0/1>            pencerenin son okunan toplamı; büyüdüğü için başa dönüldü mü
-    #   tried:<CVE>                            tek tek sorulup cevabı alınan CVE
+    #   tried:<CVE>, refused:<CVE>             tek tek sorulup cevabı alınan ya da NVD'nin reddettiği CVE
     def _state(self, conn, prefix: str) -> str | None:
         r = conn.execute("SELECT item_key FROM feed_items WHERE source=? AND item_key LIKE ?",
                          (self.name, prefix + ":%")).fetchone()
@@ -175,24 +190,30 @@ class NvdCollector(Collector):
 
     def _full_scan(self, conn, since: datetime | None, now: datetime, budget: int) -> tuple[int, str]:
         """İlk çalıştırma veya tek seferlik geri tarama (ör. vendor tamamlama için yeniden başlatıldı). Geri taramada
-        artımlı mod ('since') korunur; tarama bitince yalnızca cursor silinir."""
+        artımlı mod ('since') korunur; tarama bitince yalnızca cursor silinir. Listeden kayıt çıkarsa (ör. reddedilen CVE)
+        sonrakiler öne kayar: toplam ne kadar azaldıysa o kadar geriden sürülür."""
         label = "ilk tarama" if since is None else "geri tarama"
         start = _index(self._state(conn, "cursor")) or 0
         if since is None and (start == 0 or _time(self._state(conn, "started")) is None):
             start = 0                       # başladığı an bilinmiyorsa o günden beri değişenler de bilinemez
             self._set_state(conn, "started", now.strftime(FMT))
             conn.commit()
+        known = _index(self._state(conn, "cursor-total"))
         filled = total = 0
         for _ in range(budget):
             total, vulns = self._get({"startIndex": start, "resultsPerPage": PAGE, "noRejected": ""})
             filled += fill_missing(conn, vulns)
-            start += len(vulns)
+            shifted = known is not None and total < known and start > 0
+            start = max(0, start - (known - total)) if shifted else start + len(vulns)
+            known = total
             self._set_state(conn, "cursor", str(start))
-            if start >= total:
+            self._set_state(conn, "cursor-total", str(total))
+            if start >= total and not shifted:
                 if since is None:
                     self._set_state(conn, "since", self._state(conn, "started"))
                     self._set_state(conn, "started", None)
                 self._set_state(conn, "cursor", None)
+                self._set_state(conn, "cursor-total", None)
                 conn.commit()
                 return filled, f"{label} tamamlandı"
             conn.commit()
@@ -246,20 +267,27 @@ class NvdCollector(Collector):
         return filled, used, True
 
     def _incomplete(self, conn, limit: int) -> list[str]:
-        """Vendor'ı ya da CVSS'i eksik olup son 30 günde sorulmamış CVE'ler: önce yüksek seviye, sonra yeni eklenen."""
-        cutoff = (datetime.now(timezone.utc) - timedelta(days=RETRY_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        """Vendor'ı ya da CVSS'i eksik olup son 30 günde sorulmamış (son bir günde reddedilmemiş) CVE'ler: önce yüksek
+        seviye, sonra yeni eklenen."""
         names = sorted(db.PLACEHOLDERS)
         return [r[0] for r in conn.execute(
             f"SELECT cve_id FROM vulns WHERE (cvss IS NULL OR LOWER(TRIM(COALESCE(vendor, ''))) IN ({','.join('?' * len(names))}))"
-            f" AND {db.LISTED} AND NOT EXISTS (SELECT 1 FROM feed_items WHERE source = ? AND item_key = 'tried:' || cve_id"
-            " AND seen_at >= ?) ORDER BY e_level DESC, first_seen DESC, cve_id DESC LIMIT ?",
-            (*names, self.name, cutoff, limit))]
+            f" AND {db.LISTED}"
+            " AND NOT EXISTS (SELECT 1 FROM feed_items WHERE source = ? AND item_key = 'tried:' || cve_id AND seen_at >= ?)"
+            " AND NOT EXISTS (SELECT 1 FROM feed_items WHERE source = ? AND item_key = 'refused:' || cve_id AND seen_at >= ?)"
+            " ORDER BY e_level DESC, first_seen DESC, cve_id DESC LIMIT ?",
+            (*names, self.name, _ago(RETRY_DAYS), self.name, _ago(REFUSED_DAYS), limit))]
+
+    def _mark(self, conn, mark: str, cve: str) -> None:
+        conn.execute("INSERT OR REPLACE INTO feed_items(source, item_key, seen_at) VALUES (?,?,?)",
+                     (self.name, f"{mark}:{cve}", db.now()))
 
     def _single_queries(self, conn, limit: int) -> tuple[int, int, int]:
-        """Eksik CVE'leri tek tek sorar. Cevap alınan (boş da olsa) 30 gün sorulmaz; hata veren sonraki turda yeniden
-        sorulur, tek bir hatalı CVE diğerlerini durdurmaz. (tamamlanan, sorulan, cevaplanmayan)"""
-        cutoff = (datetime.now(timezone.utc) - timedelta(days=RETRY_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
-        conn.execute("DELETE FROM feed_items WHERE source=? AND item_key LIKE 'tried:%' AND seen_at < ?", (self.name, cutoff))
+        """Eksik CVE'leri tek tek sorar. Cevap alınan (boş da olsa) 30 gün, reddedilen bir gün sorulmaz ve diğerlerini
+        durdurmaz; ulaşılamadığı için cevapsız kalan sonraki turda yeniden sorulur. (tamamlanan, sorulan, cevaplanmayan)"""
+        for mark, days in (("tried", RETRY_DAYS), ("refused", REFUSED_DAYS)):
+            conn.execute("DELETE FROM feed_items WHERE source=? AND item_key LIKE ? AND seen_at < ?",
+                         (self.name, mark + ":%", _ago(days)))
         conn.commit()
         cves = self._incomplete(conn, limit)
         filled = failed = in_a_row = 0
@@ -267,15 +295,20 @@ class NvdCollector(Collector):
             try:
                 _, vulns = self._get({"cveId": cve})
             except (requests.RequestException, ValueError) as e:
-                failed, in_a_row = failed + 1, in_a_row + 1
-                if in_a_row == MAX_FAILURES:
-                    raise
+                failed += 1
+                if _refused(e):
+                    in_a_row = 0
+                    self._mark(conn, "refused", cve)
+                    conn.commit()
+                else:
+                    in_a_row += 1
+                    if in_a_row == MAX_FAILURES:
+                        raise
                 log.warning("nvd: %s sorulamadı (%r)", cve, e)
                 self._pause()
                 continue
             in_a_row = 0
             filled += fill_missing(conn, vulns)
-            conn.execute("INSERT OR REPLACE INTO feed_items(source, item_key, seen_at) VALUES (?,?,?)",
-                         (self.name, f"tried:{cve}", db.now()))
+            self._mark(conn, "tried", cve)
             conn.commit()
         return filled, len(cves), failed
