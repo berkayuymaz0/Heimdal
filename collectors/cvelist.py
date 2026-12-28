@@ -37,6 +37,27 @@ def _cvss(metrics: list) -> tuple[float | None, str | None]:
     return None, None
 
 
+def _score(cna: dict, adps: list) -> tuple[float | None, str | None, str | None]:
+    """(puan, vektör, kaynak). CNA'nın puanı, sürümü daha eski olsa da ADP'ninkinden (CISA Vulnrichment) önce gelir."""
+    for source, c in (("cna", cna), *(("adp", a) for a in adps)):
+        score, vector = _cvss(c.get("metrics"))
+        if score is not None:
+            return score, vector, source
+    return None, None, None
+
+
+def _vendor_product(containers: list) -> tuple[str | None, str | None]:
+    """Üretici ve ürün, aynı `affected` girdisinden: önce ikisi de dolu olan ilk girdi, yoksa üreticisi, yoksa ürünü dolu
+    olan. Eşitlikte CNA, ADP'den önce gelir; iki kapsayıcının bilgisi birbirine karışmaz."""
+    pairs = [(db.real_name(a.get("vendor")), db.real_name(a.get("product")))
+             for c in containers for a in c.get("affected") or []]
+    return max(pairs, key=_pair_rank, default=(None, None))
+
+
+def _pair_rank(pair: tuple[str | None, str | None]) -> int:
+    return 2 * bool(pair[0]) + bool(pair[1])
+
+
 TITLE_MAX = 140
 
 
@@ -78,7 +99,7 @@ def parse_record(rec: dict) -> dict | None:
     adps = rec.get("containers", {}).get("adp", []) or []
     desc = next((d["value"] for d in cna.get("descriptions", []) if d.get("lang", "").startswith("en")),
                 (cna.get("descriptions") or [{}])[0].get("value"))
-    cvss, vector = _cvss(cna.get("metrics"))
+    cvss, vector, cvss_source = _score(cna, adps)
     ssvc, ssvc_at = {}, None
     for adp in adps:
         for m in adp.get("metrics", []) or []:
@@ -88,21 +109,19 @@ def parse_record(rec: dict) -> dict | None:
                     ssvc.update(opt)
                 # CISA'nın SSVC kararını verdiği an; yoksa ADP kapsayıcısının güncellenme tarihi
                 ssvc_at = other.get("content", {}).get("timestamp") or (adp.get("providerMetadata") or {}).get("dateUpdated")
-        if cvss is None:
-            cvss, vector = _cvss(adp.get("metrics"))
     affected = [
         {"vendor": a.get("vendor"), "product": a.get("product"),
          "versions": a.get("versions") or [], "cpes": a.get("cpes") or []}
         for a in cna.get("affected", []) or []
     ]
-    first = affected[0] if affected else {}
+    vendor, product = _vendor_product([cna, *adps])
     title = cna.get("title") or short_title(desc)
     cwe, cwe_name = _cwe([cna, *adps])
     return {
         "cve_id": norm_cve(meta["cveId"]),
         "title": title, "description": desc,
-        "vendor": first.get("vendor"), "product": first.get("product"),
-        "cvss": cvss, "cvss_vector": vector, "cwe": cwe, "cwe_name": cwe_name,
+        "vendor": vendor, "product": product,
+        "cvss": cvss, "cvss_vector": vector, "cvss_source": cvss_source, "cwe": cwe, "cwe_name": cwe_name,
         "published": meta.get("datePublished"), "updated": meta.get("dateUpdated"),
         "ssvc_exploitation": (ssvc.get("Exploitation") or "").lower() or None,
         "ssvc_automatable": (ssvc.get("Automatable") or "").lower() or None,
@@ -136,11 +155,33 @@ def _sync_single(conn, cve: str, source: str, existing, kind: str, url: str, det
                      (sd, cve, source))
 
 
+def _store_vendor_product(conn, p: dict) -> None:
+    """Kayıttaki çift, saklanandan daha eksik değilse yazılır: NVD'nin ya da başka kaynağın tamamladığı ad "n/a" ile
+    silinmez. Saklanmış yer tutucular temizlenir."""
+    old = conn.execute("SELECT vendor, product FROM vulns WHERE cve_id = ?", (p["cve_id"],)).fetchone()
+    if old is None:
+        return
+    pair = max((p["vendor"], p["product"]), (db.real_name(old["vendor"]), db.real_name(old["product"])), key=_pair_rank)
+    if pair != (old["vendor"], old["product"]):
+        conn.execute("UPDATE vulns SET vendor = ?, product = ? WHERE cve_id = ?", (*pair, p["cve_id"]))
+
+
+def _store_score(conn, p: dict) -> None:
+    """Puan, vektör ve kaynak hep birlikte değişir. Kayıtta puan yoksa eskiden kayıttan gelmiş puan (kaynağı bilinmeyen
+    dahil) geri çekilmiştir, silinir ve NVD doldurabilir; NVD'nin puanı kalır."""
+    conn.execute("UPDATE vulns SET cvss = ?, cvss_vector = ?, cvss_source = ? WHERE cve_id = ?"
+                 + (" AND cvss_source IS NOT 'nvd'" if p["cvss"] is None else ""),
+                 (p["cvss"], p["cvss_vector"], p["cvss_source"], p["cve_id"]))
+
+
 def store_parsed(conn, p: dict, fresh: bool = False) -> None:
     """fresh: kayıt deltaLog'dan geldi (şimdi değişti); yeni SSVC kanıtının tarihi bugün sayılır."""
     cve = p["cve_id"]
-    # Başlık/vendor KEV'den gelmiş olabilir; CVE kaydı daha yetkili kaynak, üzerine yaz
-    db.update_vuln(conn, cve, {k: v for k, v in p.items() if k != "affected"} | {"enriched_at": db.now()})
+    # Başlık KEV'den gelmiş olabilir; CVE kaydı daha yetkili kaynak, üzerine yaz
+    db.update_vuln(conn, cve, {k: v for k, v in p.items() if k not in ("affected", "vendor", "product", "cvss", "cvss_vector")}
+                   | {"enriched_at": db.now()})
+    _store_vendor_product(conn, p)
+    _store_score(conn, p)
     conn.execute("DELETE FROM affected WHERE cve_id = ?", (cve,))
     conn.executemany(
         "INSERT INTO affected(cve_id, vendor, product, versions, cpes) VALUES (?,?,?,?,?)",

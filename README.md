@@ -40,7 +40,8 @@ NVD 2 sa; Apple 3 sa; Android 6 sa; Trickest 12 sa; diğerleri 5 dk).
 Haber kaynakları (The Hacker News, BleepingComputer, SecurityWeek) yalnızca düşük güvenli kanıt üretir. BleepingComputer ve SecurityWeek
 özetlerinde CVE vermez: başlığı sömürü, 0-day veya KEV'den söz eden yazının sayfası okunur (yalnızca sitenin kendi alan adından). Site sayfayı
 vermezse (ör. bot denetimi) kaynak o tur "warn" durumuna geçer ("N haber sayfası okunamadı") ve yazı özetiyle işlenmiş sayılır.
-NVD kanıt üretmez; CVE kaydında eksik olan CVSS puanını/vektörünü ve "n/a" olan vendor/ürün bilgisini (NVD'nin CPE eşleşmesinden) tamamlar. CNA'nın verdiği değerin üzerine yazmaz.
+NVD kanıt üretmez; CVE kaydında eksik olan CVSS puanını/vektörünü ve vendor/ürün bilgisini (NVD'nin CPE eşleşmesinden) tamamlar. CVE kaydının puanının
+üzerine yazmaz, CVE kaydı da yeniden okununca NVD'nin tamamladığını silmez (ayrıntı: "CVE kaydı ve NVD").
 Bir bültenin ham metninde (bağlantı adresleri dahil) CVE olduğu hâlde hiç CVE çıkarılamazsa kaynak o tur "warn" durumuna geçer ("N öğede CVE okunamadı");
 uydurma numaralar, toplayıcının bilerek atladığı öğeler ve haber/Rapid7 yazılarında yalnızca bağlantıda geçen CVE'ler sayılmaz.
 Değişmeyen dosyalar ETag ile tekrar indirilmez. Arayüzdeki **⟳ Şimdi tara** tüm kaynakları hemen çalıştırır.
@@ -263,6 +264,14 @@ Bu bölümdeki özellikler örnek VulnRadar projesinden uyarlandı. **Hiçbiri s
 - **Okunamayan güncelleme** (`cvelist`): deltaLog'da değiştiği bildirilen bir CVE kaydı okunamazsa (429, zaman aşımı,
   bozuk kayıt) CVE yeniden deneme kuyruğunda tutulur ve sonraki turlarda okunur. Bir turda okunamayan kayıt 20'den ve
   okunanların %10'undan fazlaysa kaynak "uyarı" durumuna geçer.
+- **CVE kaydı ve NVD**: CVSS puanı, vektörü ve kaynağı (`vulns.cvss_source`: `cna`, `adp`, `nvd`) hep birlikte değişir. Sıra:
+  CNA'nın puanı, sonra CVE kaydındaki ADP (CISA) puanı, ikisi de yoksa NVD. Kayıttan geri çekilen puan silinir ve NVD doldurabilir;
+  NVD yalnızca kendi verdiği puanı günceller. Kaynağı bilinmeyen eski puanlar CVE kaydından gelmiş sayılır. Vendor ve ürün çift
+  olarak alınır: önce CNA'nın, sonra ADP'nin ikisi de dolu olan ilk girdisi. "n/a", "unknown", "unspecified" gibi yer tutucular boş
+  sayılır; daha eksik bir çift, dolu olanın üzerine yazılmaz. Vendor'ı bilinmeyen kaydın çiftini NVD tamamlar.
+- **NVD taraması** (`nvd`, 2 saatte bir): İlk tam taramadan sonra son değişenler okunur; turun sayfa sınırına sığmayan ya da yarıda
+  kesilen pencere sonraki turda kaldığı sayfadan sürer. Taramadan sonra izlemeye giren ve vendor'ı veya CVSS'i eksik olan CVE'ler tek
+  tek sorulur: turun isteklerinin en fazla yarısı (anahtarsız 10, anahtarla 30 CVE), önce E3; cevap alınan CVE 30 gün yeniden sorulmaz.
 - **CISA Vulnrichment arşivi** (`vulnrichment`, haftada bir): cvelist yalnızca deltaLog'da değişen ve başka kaynaktan
   bilinen CVE'lerin kaydını okur; CISA'nın SSVC `poc`/`active` dediği ama başka hiçbir kaynakta geçmeyen eski CVE'ler
   (Aralık 2026'da ~36 bin) böylece hiç girmiyordu. github.com/cisagov/vulnrichment arşivi (~120 MB tar.gz, ~10 sn)

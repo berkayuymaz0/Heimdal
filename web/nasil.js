@@ -36,7 +36,7 @@ const ROLE = {
   cisa_ics: [B("active", "aktif") + B("poc", "PoC"), "yüksek", "ICS bildirimindeki kamuya açık sömürü ifadesi"],
   trickest: [B("poc", "PoC"), "yüksek*", "Adında CVE numarası geçen GitHub depoları (*şüpheliler düşük)"],
   securityweek: [B("active", "aktif") + B("poc", "PoC"), "düşük", "Haber metninden sınıflandırma; özetinde CVE yoksa ve başlığı sömürüden söz ediyorsa yazının sayfası okunur"],
-  nvd: [B("info", "CVSS"), "–", "CVE kaydında olmayan CVSS puanını tamamlar; seviyeyi etkilemez"],
+  nvd: [B("info", "CVSS"), "–", "CVE kaydında olmayan CVSS puanını ve üretici/ürün bilgisini tamamlar, kaydın kendi puanını değiştirmez; seviyeyi etkilemez"],
   metasploit: [B("weaponized", "silahlanmış") + B("poc", "PoC"), "yüksek", "Modül referanslarındaki CVE'ler; yalnızca hizmet engelleyen auxiliary/dos modülleri PoC sayılır"],
   nuclei: [B("weaponized", "silahlanmış"), "yüksek", "CVE tarama şablonları (çoğu yalnızca tespit eder; toplu hedef bulmayı sağlar)"],
   exploitdb: [B("poc", "PoC"), "yüksek", "Tüm girdiler PoC; \"doğrulanmış\" (OffSec bir kez test etmiş) açıklamada belirtilir"],

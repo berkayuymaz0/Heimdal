@@ -19,6 +19,16 @@ NOT_REJECTED = "COALESCE(record_status, '') != 'rejected'"
 LISTED = "COALESCE(record_status, '') NOT IN ('rejected', 'missing') AND COALESCE(title, '') != 'REJECTED'"
 
 
+# Üretici/ürün alanına değer bilinmediğinde yazılan yer tutucular (kırpılmış, küçük harfli)
+PLACEHOLDERS = {"n/a", "na", "unknown", "unspecified", "-", ""}
+
+
+def real_name(s) -> str | None:
+    """Üretici/ürün adı; boşsa ya da yer tutucuysa None. Yalnızca metnin tamamı yer tutucuysa elenir ("NA Gateway" addır)."""
+    s = s.strip() if isinstance(s, str) else ""
+    return None if s.lower() in PLACEHOLDERS else s
+
+
 def like(s: str) -> str:
     """İçinde geçen metin için LIKE kalıbı; SQL tarafında ESCAPE '\\' ile kullanılır (% ve _ düz karakterdir)."""
     return "%" + re.sub(r"([\\%_])", r"\\\1", s) + "%"
@@ -547,6 +557,8 @@ MIGRATIONS = {
               "first_poc_at": "TEXT", "first_weapon_at": "TEXT", "first_active_at": "TEXT",
               # CVE kaydındaki ilk CWE (problemTypes) ve adı
               "cwe": "TEXT", "cwe_name": "TEXT",
+              # CVSS puanının ve vektörünün geldiği yer: cna | adp (CVE kaydı) | nvd; NULL (eski kayıt) cna gibi davranır
+              "cvss_source": "TEXT",
               # Aktif sömürü kanıtının dayandığı bağımsız kurum grubu sayısı (core/provenance.py)
               "e3_groups": "INTEGER", "e3_basis": "TEXT",
               "hype": "INTEGER", "hype_rank": "INTEGER", "hype_at": "TEXT",
