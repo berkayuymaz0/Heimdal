@@ -5,7 +5,7 @@ Ayarlar (API anahtarları paneli veya ortam değişkeni):
   TELEGRAM_CHAT_ID     grup/kanal kimliği (ör. -1001234567890) veya @kanaladi
   TELEGRAM_MIN_LEVEL   bildirilecek en düşük seviye (3: yalnız E3, 2: E2+, 1: E1+); varsayılan 2
   TELEGRAM_TRENDING    gündem (sosyal medyada ani artış) olaylarını da gönder (1/0); varsayılan 1
-  TELEGRAM_HEARTBEAT_MINUTES  durum mesajı aralığı (core/heartbeat.py); varsayılan 15, 0 kapalı
+  TELEGRAM_HEARTBEAT_MINUTES  durum mesajı aralığı (core/heartbeat.py); varsayılan 60, 0 kapalı
 Web Push ile aynı taze olaylar gider (notifier.dispatch çağırır): seviye yükselmesi ve gündem; düşüş, geri
 yükselme ve eski kanıtla yükselme gitmez. Ayrıca yalnız Telegram'a: E3 bir CVE'nin sömürüsünü resmî bir kaynağın
 sonradan reddetmesi veya düzeltmesi (⚖ çelişki). Gönderim hatası taramayı durdurmaz, yalnızca günlüğe yazılır.

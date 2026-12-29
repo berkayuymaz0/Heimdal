@@ -36,13 +36,17 @@ def tg(monkeypatch):
     return sent
 
 
-def run_loop(monkeypatch, states):
-    """Döngüyü her durum için bir tur çalıştırır."""
+def run_loop(monkeypatch, states, minutes=15):
+    """Döngüyü her durum için bir tur çalıştırır; saat, beklenen süre kadar ilerler. Kontrol anlarını (sn) döndürür."""
     stop, it = threading.Event(), iter(states)
-    left = [len(states)]
+    left, clock, checks = [len(states)], [1000.0], []
+    monkeypatch.setattr(heartbeat, "interval_minutes", lambda: minutes)
+    monkeypatch.setattr(heartbeat.time, "monotonic", lambda: clock[0])
 
-    def wait(_):
+    def wait(seconds):
         left[0] -= 1
+        clock[0] += seconds
+        checks.append(clock[0] - 1000)
         return left[0] < 0
     monkeypatch.setattr(stop, "wait", wait)
 
@@ -50,6 +54,7 @@ def run_loop(monkeypatch, states):
         s = next(it)
         return s() if callable(s) else s
     heartbeat.loop(health, stop, first_wait=0)
+    return checks[:-1]
 
 
 def keys(state):
@@ -120,6 +125,38 @@ def test_unsent_message_is_not_counted_as_reported(monkeypatch, tg):
     run_loop(monkeypatch, [bad, bad, bad, st(), st()])
     assert [s for _, s in sent[1:]] == [False, False, True, False, False]
     assert "giderildi" in sent[-1][0]
+
+
+# ---------------- mesaj aralığı ----------------
+
+def test_default_interval_is_hourly(tg):
+    assert heartbeat.interval_minutes() == 60 == int(settings.SPECS["TELEGRAM_HEARTBEAT_MINUTES"]["default"])
+
+
+def test_unchanged_state_is_written_hourly_but_checked_every_15_minutes(monkeypatch, tg):
+    checks = run_loop(monkeypatch, [st()] * 9, minutes=60)
+    assert checks == [i * 900 for i in range(9)]
+    assert len(tg) == 1 + 3 and all(silent for _, silent in tg)       # başlatıldı + 0., 60. ve 120. dakika
+
+
+def test_problem_and_recovery_do_not_wait_for_the_hour(monkeypatch, tg):
+    bad = st(("disk_low", "disk"))
+    run_loop(monkeypatch, [st(), bad, bad, st(), st()], minutes=60)
+    assert [silent for _, silent in tg[1:]] == [True, False, False]    # aktif, sorun, giderildi; aradakiler yazılmaz
+
+
+def test_failed_alert_is_retried_before_the_hour(monkeypatch, tg):
+    sent, answers = [], iter([OK, OK, FAIL, OK])
+    monkeypatch.setattr(telegram, "send_text", lambda t, silent=False, **k: sent.append(silent) or next(answers))
+    bad = st(("disk_low", "disk"))
+    run_loop(monkeypatch, [st(), bad, bad, bad], minutes=60)
+    assert sent[1:] == [True, False, False]
+
+
+@pytest.mark.parametrize("minutes, expected", [(5, [0, 300, 600]), (20, [0, 900, 1200])])
+def test_other_intervals_are_kept(monkeypatch, tg, minutes, expected):
+    assert run_loop(monkeypatch, [st()] * 3, minutes=minutes) == expected
+    assert len(tg) == 1 + (3 if minutes == 5 else 2)
 
 
 # ---------------- veritabanı arızası ----------------

@@ -1,7 +1,9 @@
-"""Telegram durum mesajı: sistem belirli aralıkla (varsayılan 15 dk) kendini kontrol eder ve gruba yazar.
+"""Telegram durum mesajı: sistem en geç 15 dakikada bir kendini kontrol eder, durumu belirli aralıkla (varsayılan 60 dk)
+gruba yazar.
 
 - Her şey yolundaysa sessiz mesaj (telefon titremez): "✅ Heimdal aktif …". Bu mesajların kesilmesi
   sürecin/sunucunun durduğunu gösterir (süreç ölünce kendi ölümünü bildiremez).
+- Sorunlarda değişiklik (yeni, düzelen) aralık beklenmeden yazılır; aralık yalnızca değişmeyen durumu seyreltir.
 - Yeni bir sorun çıktığında sesli uyarı, hepsi düzelince sesli "giderildi" mesajı. Süren sorun (metnindeki sayı
   değişse de), bildirilmiş tam kesinti sürerken kaynakların bayatlaması ve sorunların bir kısmının düzelmesi sessizdir.
 - Süreç başlarken bir kez "başlatıldı" mesajı (deploy veya watchdog yeniden başlatması görünür olsun).
@@ -12,6 +14,7 @@ import html
 import logging
 import re
 import threading
+import time
 from datetime import datetime, timedelta, timezone
 
 from core import db, settings, telegram
@@ -19,6 +22,8 @@ from core import db, settings, telegram
 log = logging.getLogger("heimdal")
 TR = timezone(timedelta(hours=3))   # Türkiye saati (yaz saati uygulaması yok)
 STATUS_TR = {"ok": "çalışıyor", "warn": "uyarı", "error": "hata", "disabled": "kapalı"}
+DEFAULT_MINUTES = 60
+CHECK_SECONDS = 15 * 60      # sorun kontrolü; mesaj aralığı bundan uzun olsa da sıklığı değişmez
 MAX_ISSUES = 10     # mesajda yazılan sorun sayısı
 _SECRET = re.compile(r"\d{6,}:[\w-]{30,}|(?<=Bearer )[^\s'\"]+")      # Telegram bot token'ı, Authorization başlığı
 
@@ -33,9 +38,9 @@ def _setting(key: str) -> str | None:
 
 def interval_minutes() -> int:
     try:
-        return max(0, int(_setting("TELEGRAM_HEARTBEAT_MINUTES") or 15))
+        return max(0, int(_setting("TELEGRAM_HEARTBEAT_MINUTES") or DEFAULT_MINUTES))
     except ValueError:
-        return 15
+        return DEFAULT_MINUTES
 
 
 def _hhmm(iso: str | None) -> str:
@@ -102,13 +107,15 @@ def loop(health_fn, stop: threading.Event, first_wait: float = 60) -> None:
     # Bildirilen sorunlar bellektedir: yeniden başlatmadan sonra süren sorun bir kez daha sesli bildirilir
     prev: frozenset | None = None
     announced = False
+    due = 0.0       # değişmeyen durumun yeniden yazılacağı an (time.monotonic)
     # İlk kontrol açılıştan 1 dk sonra: tarama motoru ayağa kalksın
     wait = first_wait
     while not stop.wait(wait):
-        wait = 15 * 60
+        wait = CHECK_SECONDS
         try:
             mins = interval_minutes()
-            wait = max(mins, 1) * 60
+            every = max(mins, 1) * 60
+            wait = min(every, CHECK_SECONDS)
             to = {"token": _setting("TELEGRAM_BOT_TOKEN"), "chat_id": _setting("TELEGRAM_CHAT_ID")}
             if not all(to.values()) or mins == 0:
                 continue
@@ -118,9 +125,15 @@ def loop(health_fn, stop: threading.Event, first_wait: float = 60) -> None:
                     log.warning("telegram başlatıldı mesajı gönderilemedi: %s", res.reason)
                 announced = True
             text, silent, keys = compose(health_fn(), source_counts(), prev)
+            now = time.monotonic()
+            due = min(due, now + every)         # aralık kısaltıldıysa eskisi beklenmez
+            if silent and keys == prev and now < due:
+                wait = min(wait, max(due - now, 1))
+                continue
             res = telegram.send_text(text, silent=silent, **to)
             if res.ok:
                 prev = keys         # gitmeyen mesaj bildirilmiş sayılmaz
+                due = now + every
             else:
                 log.warning("telegram durum mesajı gönderilemedi: %s", res.reason)
         except Exception:

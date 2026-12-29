@@ -74,10 +74,10 @@ SPECS = {
     "TELEGRAM_HEARTBEAT_MINUTES": {
         "label": "Telegram durum mesajı aralığı (dk)",
         "secret": False,
-        "help": "Sistem bu aralıkla kendini kontrol eder ve gruba sessiz bir 'aktif' mesajı yazar; sorun çıkınca ve "
-                "düzelince sesli mesaj gönderir. Mesajların kesilmesi sistemin durduğunu gösterir. 0 = kapalı.",
+        "help": "Gruba bu aralıkla sessiz bir 'aktif' mesajı yazılır; sorun çıkınca ve düzelince aralık beklenmeden "
+                "(en geç 15 dakikada) sesli mesaj gönderilir. Mesajların kesilmesi sistemin durduğunu gösterir. 0 = kapalı.",
         "pattern": r"^(0|[5-9]|[1-9]\d{1,3})$",
-        "default": "15",
+        "default": "60",
     },
     "HEIMDAL_PUBLIC_URL": {
         "label": "Sitenin genel adresi",
