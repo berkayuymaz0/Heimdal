@@ -138,6 +138,7 @@ write_caddyfile() {
   cat <<CADDY
 # setup.sh her calistirmada yeniden yazar; elle yapilan degisiklik Caddyfile.onceki'ne tasinir
 $DOMAIN {
+	header Strict-Transport-Security "max-age=31536000"
 	encode zstd gzip
 	request_body {
 		max_size 64KB
@@ -150,6 +151,17 @@ CADDY
   if www_redirect; then
     printf '\nwww.%s {\n\tredir https://%s{uri} permanent\n}\n' "$DOMAIN" "$DOMAIN"
   fi
+}
+
+# Ubuntu deposundaki Caddy eskidir. Imza anahtari depodadir (caddy-stable.asc); apt baska anahtarla imzalanani kabul etmez.
+caddy_repo() {
+  install -d -m 755 /etc/apt/keyrings /etc/apt/sources.list.d
+  replace_file /etc/apt/keyrings/caddy-stable.asc 644 < "$SRC/caddy-stable.asc"
+  echo "deb [signed-by=/etc/apt/keyrings/caddy-stable.asc] https://dl.cloudsmith.io/public/caddy/stable/deb/debian any-version main" |
+    replace_file /etc/apt/sources.list.d/caddy-stable.list 644
+  # Otomatik guncelleme yalnizca Ubuntu'nun guvenlik deposuna bakar; Caddy de eklenir
+  echo 'Unattended-Upgrade::Origins-Pattern { "origin=cloudsmith/caddy/stable"; };' |
+    replace_file /etc/apt/apt.conf.d/52heimdal-caddy 644
 }
 
 update_caddy() {
@@ -175,6 +187,7 @@ update_caddy() {
 
 record_return
 
+caddy_repo
 apt_get update
 apt_get install -y python3-venv caddy curl
 

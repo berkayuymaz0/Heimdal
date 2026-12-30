@@ -27,6 +27,29 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
+# Ele gecirilen surecin yapabilecekleri: yetki yukseltemez, cekirdege, aygitlara ve baska sureclere dokunamaz
+CapabilityBoundingSet=
+PrivateDevices=true
+ProtectClock=true
+ProtectControlGroups=true
+ProtectHostname=true
+ProtectKernelLogs=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+ProtectProc=invisible
+RemoveIPC=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+# AF_NETLINK: ad cozumlemesi sunucunun adreslerini boyle okur
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+# Yasak cagri sureci oldurmez, hata doner
+SystemCallErrorNumber=EPERM
 
 [Install]
 WantedBy=multi-user.target

@@ -180,6 +180,12 @@ cat > /etc/apt/apt.conf.d/20auto-upgrades <<'C'
 APT::Periodic::Update-Package-Lists "1";
 APT::Periodic::Unattended-Upgrade "1";
 C
+# Cekirdek yamasi ancak yeniden baslatinca etkili olur. Saat sunucunun saatiyle yazilir: Turkiye 04:00 = UTC 01:00
+REBOOT_AT="$(date -d 'TZ="Europe/Istanbul" 04:00' +%H:%M 2>/dev/null)" || REBOOT_AT=01:00
+cat > /etc/apt/apt.conf.d/52heimdal-yeniden-baslat <<C
+Unattended-Upgrade::Automatic-Reboot "true";
+Unattended-Upgrade::Automatic-Reboot-Time "$REBOOT_AT";
+C
 
 make_swap() {
   if [ ! -e /swapfile ]; then

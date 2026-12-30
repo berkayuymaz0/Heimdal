@@ -198,6 +198,25 @@ def test_service_runs_in_public_mode_on_loopback():
     assert "Environment=HEIMDAL_PUBLIC=1\n" in t and "--host 127.0.0.1" in t
 
 
+def test_service_is_confined():
+    lines = read("deploy/vds/heimdal.service").splitlines()
+    for rule in ("NoNewPrivileges=true", "ProtectSystem=strict", "CapabilityBoundingSet=", "MemoryDenyWriteExecute=true",
+                 "SystemCallFilter=@system-service", "SystemCallErrorNumber=EPERM"):
+        assert rule in lines
+
+
+def test_caddy_key_is_the_documented_one():
+    """Parmak izi (v4): 0x99, uzunluk ve ilk anahtar paketinin SHA-1'i."""
+    import base64
+    import hashlib
+    body = read("deploy/vds/caddy-stable.asc").split("\n\n", 1)[1].split("\n=", 1)[0]
+    raw = base64.b64decode("".join(body.split()))
+    assert raw[0] == 0x99                           # eski biçim, iki baytlık uzunluk, açık anahtar
+    size = int.from_bytes(raw[1:3], "big")
+    fingerprint = hashlib.sha1(raw[:3 + size]).hexdigest().upper()
+    assert fingerprint in read("deploy/vds/README.md")
+
+
 # ---------------- .gitignore ve CI ----------------
 
 def _git(*args):
@@ -251,6 +270,16 @@ def test_first_install(server):
     assert stat.S_IMODE(caddy.stat().st_mode) == 0o644
     assert "HEIMDAL_PUBLIC=1" in server.path("etc/systemd/system/heimdal.service").read_text()
     assert server.path("state/heimdal").exists() and server.path("state/caddy").exists()
+    assert 'Strict-Transport-Security "max-age=31536000"' in caddy.read_text()
+
+
+def test_caddy_comes_from_its_own_signed_repo(server):
+    _install(server)
+    source = server.path("etc/apt/sources.list.d/caddy-stable.list").read_text()
+    key = re.search(r"signed-by=(\S+)]", source)[1]
+    assert Path(key).read_text() == read("deploy/vds/caddy-stable.asc") and stat.S_IMODE(Path(key).stat().st_mode) == 0o644
+    assert "origin=cloudsmith/caddy/stable" in server.path("etc/apt/apt.conf.d/52heimdal-caddy").read_text()
+    assert server.called("apt-get")[0] < server.called("caddy validate")[0]
 
 
 def test_first_install_needs_a_domain(server):
@@ -524,6 +553,8 @@ def test_harden_opens_ports_before_firewall_and_sshd(server):
     conf = server.path("etc/ssh/sshd_config.d/00-heimdal.conf")
     assert "PasswordAuthentication no" in conf.read_text() and "PermitRootLogin prohibit-password" in conf.read_text()
     assert server.path("etc/fstab").read_text().count("/swapfile none swap") == 1
+    reboot = server.path("etc/apt/apt.conf.d/52heimdal-yeniden-baslat").read_text()
+    assert 'Automatic-Reboot "true"' in reboot and re.search(r'Automatic-Reboot-Time "\d\d:00"', reboot)
 
 
 def test_harden_twice(server):

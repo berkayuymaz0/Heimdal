@@ -33,7 +33,8 @@ ssh -i ~/.ssh/heimdal_vds root@SUNUCU_IP 'git clone https://github.com/berkayuym
 ssh -i ~/.ssh/heimdal_vds root@SUNUCU_IP 'bash /opt/heimdal/deploy/vds/harden.sh'
 ```
 
-`harden.sh` şifreyle SSH girişini kapatır, yalnızca SSH, 80 ve 443 portlarını açık bırakır, otomatik güvenlik güncellemelerini açar ve
+`harden.sh` şifreyle SSH girişini kapatır, yalnızca SSH, 80 ve 443 portlarını açık bırakır, otomatik güvenlik güncellemelerini açar
+(yeniden başlatma gerektirirse sunucu Türkiye saatiyle 04:00'te kendini yeniden başlatır) ve
 2 GB swap ekler. SSH portunu kendisi bulur (`sshd` ayarı, dinlenen port ve o anki bağlantının portu) ve güvenlik duvarını açmadan önce
 izin verir. Port bulunamazsa ya da giriş yapan kullanıcının kesin çalışacak bir anahtarı yoksa (süresi geçmiş, `from=` veya `command=` ile kısıtlı,
 `cert-authority` ya da başkasına ait dosyadaki anahtar sayılmaz) hiçbir şeyi değiştirmeden durur ve nedenini yazar.
@@ -54,6 +55,9 @@ Alan adını değiştirmek için aynı komutu yeni adla çalıştır. Push abone
 - **Herkese açık mod:** `heimdal.service`, `HEIMDAL_PUBLIC=1` ile çalışır. Ters vekil (Caddy) arkasında bu şarttır: yoksa anahtar yönetimi
   ve elle tarama uçları dışarıya açılabilirdi. `heimdal.env`'e `HEIMDAL_PUBLIC` yazma, servisteki değeri ezer; `setup.sh` bunu denetler ve durur.
 - **Caddy ayarı** her çalıştırmada yeniden yazılır. Farklıysa eskisi `/etc/caddy/Caddyfile.onceki` olur; yeni ayar geçersizse eskisi yerinde kalır.
+- **Caddy**, kendi deposundan kurulur ve otomatik güncellenir; deponun imza anahtarı `caddy-stable.asc` dosyasıdır
+  (parmak izi `65760C51EDEA2017CEA2CA15155B6D79CA56EA34`).
+- **HSTS:** tarayıcı siteyi bir kez açtıktan sonra bir yıl boyunca yalnızca HTTPS ile bağlanır; alan adını HTTPS'siz kullanamazsın.
 - Bir adım başarısız olursa betik durur ve önceden çalışan Heimdal çalışmayı sürdürür. Güncellemede yeni kod o anda diske inmiştir (bkz. 5. adım).
 - Türkçe karakterli alan adının `xn--` ile başlayan biçimini yaz.
 
