@@ -4,6 +4,17 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Heimdal · Exploitable zafiyet radarı</title>
+<meta name="description" content="Hangi CVE'ler gerçekten sömürülüyor? Skora değil kanıta bakar: aktif sömürü, hazır exploit ve public PoC kaynakları tek listede.">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Heimdal">
+<meta property="og:locale" content="tr_TR">
+<meta property="og:title" content="Heimdal · Exploitable zafiyet radarı">
+<meta property="og:description" content="Hangi CVE'ler gerçekten sömürülüyor? Skora değil kanıta bakar: aktif sömürü, hazır exploit ve public PoC kaynakları tek listede.">
+<meta property="og:image" content="/paylasim.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Heimdal: kanıta dayalı exploitable zafiyet radarı">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="stylesheet" href="/index.css">
 </head>
@@ -70,9 +81,9 @@
   <section class="card filtercard" id="filtercard">
     <div class="presets" id="presets" role="group" aria-label="Hazır görünümler"></div>
     <div class="filters" id="filters">
-      <input type="search" id="q" maxlength="200" placeholder="CVE ID, ürün, başlık ara…" title="Tam CVE ID'si girilirse doğrudan o kayıt">
+      <input type="search" id="q" aria-label="CVE, ürün veya başlık ara" maxlength="200" placeholder="CVE ID, ürün, başlık ara…" title="Tam CVE ID'si girilirse doğrudan o kayıt">
       <button id="filterBtn" aria-expanded="false" aria-controls="filters">Filtrele <span class="cnt" id="filterCount"></span></button>
-      <input type="search" id="vendor" list="vendorList" placeholder="Vendor" autocomplete="off" maxlength="200">
+      <input type="search" id="vendor" aria-label="Üretici (vendor)" list="vendorList" placeholder="Vendor" autocomplete="off" maxlength="200">
       <datalist id="vendorList"></datalist>
       <span class="chips" id="levelChips" role="group" aria-label="Seviyeler" title="Gösterilecek seviyeler (birden fazla seçilebilir · Alt+tık: yalnızca bu)">
         <button data-level="3"><i class="dot"></i>E3<small></small></button>
@@ -89,14 +100,14 @@
           <option value="30">son 30 gün</option>
           <option value="90">son 90 gün</option>
         </select>
-        <select id="date_field" title="Zaman filtresi neye uygulanır?">
+        <select id="date_field" aria-label="Zaman filtresinin uygulandığı tarih" title="Zaman filtresi neye uygulanır?">
           <option value="change">seviye yükselmesi</option>
           <option value="published">CVE yayını</option>
           <option value="kev">KEV'e eklenme</option>
           <option value="any">herhangi biri</option>
         </select>
       </span>
-      <select id="kev" title="CISA KEV durumu">
+      <select id="kev" aria-label="CISA KEV durumu" title="CISA KEV durumu">
         <option value="">KEV: hepsi</option>
         <option value="yes">KEV'de</option>
         <option value="no">KEV'de değil</option>

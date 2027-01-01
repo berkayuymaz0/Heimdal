@@ -21,15 +21,16 @@ import hashlib
 import logging
 import os
 from contextlib import asynccontextmanager
+from html import escape
 from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from collectors import ALL
-from core import heartbeat, settings, telegram_bot
+from core import heartbeat, settings, telegram, telegram_bot
 from core.scanner import Scanner, in_use_lock
 
 from .guard import RateLimiter, ResponseCache, client_ip, rate_key
@@ -236,5 +237,26 @@ def favicon():
     """Sayfadaki <link rel="icon"> etiketine bakmadan /favicon.ico isteyen tarayıcılar için aynı göz ikonu."""
     return FileResponse(WEB / "favicon.svg", media_type="image/svg+xml")
 
+
+# Sayfalar. Paylaşım önizlemesini hazırlayan siteler ve uygulamalar resmin tam adresini ister; alan adı kuruluma göre değiştiği
+# için HTML'de göreli yazılır, adres biliniyorsa (HEIMDAL_PUBLIC_URL) burada tamamlanır.
+SHARE_IMAGE = 'content="/paylasim.png"'
+
+
+def page(request: Request):
+    name = request.url.path.lstrip("/") or "index.html"
+    site = telegram.site_url()
+    html = (WEB / name).read_text("utf-8")
+    if site:
+        html = html.replace(SHARE_IMAGE, f'content="{escape(site)}/paylasim.png"')
+    etag = f'"{hashlib.sha256(html.encode()).hexdigest()[:32]}"'
+    known = [t.strip().removeprefix("W/") for t in request.headers.get("if-none-match", "").split(",")]
+    if etag in known:
+        return Response(status_code=304, headers={"ETag": etag})
+    return HTMLResponse(html, headers={"ETag": etag})
+
+
+for path in ("/", "/index.html", "/istatistik.html", "/nasil.html"):
+    app.add_api_route(path, page, methods=["GET", "HEAD"], include_in_schema=False)
 
 app.mount("/", StaticFiles(directory=WEB, html=True), name="web")

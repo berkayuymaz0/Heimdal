@@ -127,7 +127,7 @@ Son sütun, ayarın 🔑 panelinden de girilip girilemediğini gösterir. "Yaln�
 | `TELEGRAM_HEARTBEAT_MINUTES` | Durum mesajı aralığı, dakika (varsayılan 60, panelde en az 5; `0` kapatır). Sorunlar aralık beklenmeden bildirilir | evet |
 | `TELEGRAM_DIGEST_HOUR` | Günlük özetin saati, Türkiye saatiyle (varsayılan 9; `off` kapatır) | yalnızca ortam |
 | `TELEGRAM_COMMANDS` | Bot komutları (varsayılan 1; `0` kapatır) | yalnızca ortam |
-| `HEIMDAL_PUBLIC_URL` | Telegram mesajlarındaki bağlantıların adresi. Railway'de boşsa Railway alan adı kullanılır, başka yerde boşsa mesajda panel bağlantısı olmaz | evet |
+| `HEIMDAL_PUBLIC_URL` | Telegram mesajlarındaki bağlantıların ve paylaşım önizlemesindeki resmin adresi. Railway'de boşsa Railway alan adı kullanılır, başka yerde boşsa mesajda panel bağlantısı olmaz | evet |
 | `HEIMDAL_VAPID_SUB` | Web Push iletişim adresi (`mailto:...` veya `https://...`) | evet |
 | `HEIMDAL_PUBLIC` | [Herkese açık mod](#herkese-açık-mod): Railway'de açıktır, yalnızca `0` kapatır; başka yerde kapalıdır, yalnızca `1` (ya da `true`, `yes`, `on`) açar | yalnızca ortam |
 | `HEIMDAL_DATA_DIR` | Veritabanı, yedekler ve VAPID anahtarının klasörü (varsayılan depodaki `data/`) | yalnızca ortam |
@@ -358,6 +358,8 @@ katalog kayıtları). `/api/vulns/{cve}` yanıtındaki `trending`, gündem filtr
   ayrıntısı bantta. 1024 px ve altında "⟳ Şimdi tara" yalnızca simgedir.
 - "Son tarama" bugün değilse saat yerine yaşı yazar ("10 gün önce") ve noktası sarıdır; son bir saat içindeki tarama gece yarısını geçse de
   eski sayılmaz.
+- 860 px ve altında kartın sağında EPSS ve altında CVSS puanı yazar. 600 px ve altında üst menü simge ve altında kısa adıdır. Hazır görünüm
+  düğmeleri telefonda ve dokunmatik ekranda 40 px yüksekliğindedir.
 - 600 px ve altında hazır görünümler yana kayan tek satırdır; üretici, zaman, KEV, kaynak ve diğer filtreler "Filtrele" düğmesiyle açılır,
   düğmede kaçının etkin olduğu yazar.
 - Çekmecede CVSS puanının sürümü yazar. Yüksek güvenli kanıtların ve PoC depolarının ilk 5'i, etkilenen ürünlerin ilk 20'si açık gelir; kalanı tek
@@ -581,7 +583,8 @@ Aynı nedenle gönderimde yönlendirme izlenmez (başarısız sayılır); anahta
   - `admin.py` (yalnızca yerelde): `/api/settings/*`, `POST /api/scan`
 - `scheduler.py`: komut satırı (tek tarama, yedek alma, geri yükleme).
 - `web/`: `index.html` radar, `istatistik.html` grafikler, `nasil.html` açıklama; her sayfanın JS ve CSS'i aynı adlı dosyadadır.
-  `sw.js` push bildirimlerini gösterir.
+  `sw.js` push bildirimlerini gösterir. Bağlantı paylaşılınca çıkan önizlemenin resmi `paylasim.png`'dir; tam adresi `HEIMDAL_PUBLIC_URL`'den
+  gelir (Railway'de boşsa Railway alan adından), ikisi de yoksa önizleme resimsiz kalabilir.
 - `deploy/vds/`: kendi sunucuna kurulum betikleri ve systemd servisi. `railway.json`: Railway ayarları.
 - `tests/`: Python ve arayüz (`tests/js/`) testleri; `.github/workflows/tests.yml` her push'ta ikisini de çalıştırır.
   `tests/test_docs.py` bu dosyadaki tabloları ve terimleri kodla karşılaştırır.
