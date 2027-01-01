@@ -22,7 +22,7 @@
   <a class="back" href="/">← Radara dön</a>
 </header>
 
-<main>
+<main id="page" aria-busy="true">
   <div class="controls">
     <span class="sub">Dönem</span>
     <div class="seg" id="period" role="group" aria-label="Dönem">
@@ -42,8 +42,8 @@
   <div class="grid">
     <section class="card wide">
       <h2>Günlük seviye yükselmeleri</h2>
-      <p class="sub lead">Bir CVE'nin kanıt seviyesinin yükseldiği gün. Sonradan düşenler de yükseldiği günde kalır; gönderilmeden iptal edilen yükselmeler ve ilk tarama (bootstrap) sayılmaz. Her satırın ölçeği kendine aittir (sağ üstte yazılı).</p>
-      <div id="ups"></div>
+      <p class="sub lead">Bir CVE'nin kanıt seviyesinin yükseldiği gün. Sonradan düşenler de yükseldiği günde kalır; gönderilmeden iptal edilen yükselmeler ve ilk tarama (bootstrap) sayılmaz. Her satırın ölçeği kendine aittir (sağ üstünde yazılı).</p>
+      <div class="host" id="ups"></div>
       <p class="sub" id="upsNote"></p>
       <details><summary>Tablo</summary><div id="upsT"></div></details>
     </section>
@@ -51,7 +51,7 @@
     <section class="card wide">
       <h2>CISA KEV'e günlük eklenen</h2>
       <p class="sub lead">CISA'nın "bilinen sömürülen" kataloğuna eklenme tarihi (dateAdded).</p>
-      <div id="kev"></div>
+      <div class="host" id="kev"></div>
       <details><summary>Tablo</summary><div id="kevT"></div></details>
     </section>
 
@@ -62,8 +62,8 @@
         (ör. honeypot'un gözlem günü), Heimdal'ın o kaynağı okuduğu an değildir. CISA'nın kendi kayıtları (KEV, SSVC, ICS) sayılmaz; başka kaynakların KEV kopyaları KEV'den önce tarihli olamayacağı için ayrıca elenmez.</p>
       <p class="kevlead" id="kevLeadSum"></p>
       <div class="two">
-        <div><div class="sub" style="margin-bottom:4px"><b style="color:var(--text)">İlk kanıtı veren kaynak</b></div><div id="kevLeadSrc"></div></div>
-        <div><div class="sub" style="margin-bottom:4px"><b style="color:var(--text)">Son eklenenler</b></div><div id="kevLeadItems"></div></div>
+        <div><div class="sub" style="margin-bottom:4px"><b style="color:var(--text)">İlk kanıtı veren kaynak</b></div><div class="host" id="kevLeadSrc"></div></div>
+        <div><div class="sub" style="margin-bottom:4px"><b style="color:var(--text)">Son eklenenler</b></div><div class="host" id="kevLeadItems"></div></div>
       </div>
       <details><summary>Tablo</summary><div id="kevLeadT"></div></details>
     </section>
@@ -71,15 +71,15 @@
     <section class="card">
       <h2>En çok aktif sömürülen vendor'lar</h2>
       <p class="sub lead">Şu an E3 olan CVE sayısı. Tıklayınca radarda o vendor açılır.</p>
-      <div id="vendors"></div>
+      <div class="host" id="vendors"></div>
       <details><summary>Tablo</summary><div id="vendorsT"></div></details>
     </section>
 
     <section class="card">
       <h2>Exploit hızı</h2>
       <p class="sub lead">İlk kamuya açıklamadan (CVE kaydı veya ondan önce çıkan üretici bülteni / Project Zero yaması) ilk kanıta geçen süre (yalnızca gerçek tarihi bilinen kanıtlar). İlk sömürü tüm zamanları, ilk public exploit seçili dönemde yayımlanan CVE'leri kapsar.</p>
-      <div id="speedA"></div>
-      <div id="speedP" style="margin-top:14px"></div>
+      <div class="host" id="speedA"></div>
+      <div class="host" id="speedP" style="margin-top:14px"></div>
       <p class="sub">"CVE kaydından önce" 0-day demek değildir: CVE kaydı çoğu zaman PoC'den günler ya da haftalar sonra yayımlanır; çok eski kayıtlarda numara sonradan verilmiştir.</p>
       <details><summary>Tablo</summary><div id="speedT"></div></details>
     </section>
@@ -87,7 +87,7 @@
     <section class="card wide">
       <h2>Kaynakların katkısı</h2>
       <p class="sub lead">Kaynak başına yüksek güvenli kanıtı olan CVE sayısı (tüm zamanlar). Bir CVE'de birden çok tür kanıt olabilir; seviyesini en güçlüsü belirler. Her sütunun ölçeği kendine aittir.</p>
-      <div id="sources"></div>
+      <div class="host" id="sources"></div>
       <details><summary>Tablo</summary><div id="sourcesT"></div></details>
     </section>
 
@@ -96,7 +96,7 @@
       <p class="sub lead">Aktif sömürü kanıtı tek bir kurumdan gelen CVE'ler (tüm zamanlar). Kaynaklar değil kurumlar sayılır: CISA KEV, CISA SSVC
         ve CIRCL'in aktardığı CISA kaydı tek kurumdur (CISA). Radardaki "Tek kuruma dayanan E3" filtresiyle aynıdır.
         <span id="singleAll"></span></p>
-      <div id="single"></div>
+      <div class="host" id="single"></div>
       <details><summary>Tablo</summary><div id="singleT"></div></details>
     </section>
 
@@ -105,14 +105,14 @@
       <p class="sub lead">Aktif sömürü kanıtı varken resmî bir kaynağın (vendor PSIRT, CERT, CNA) sonradan sömürüden haberdar
         olmadığını bildirdiği veya sömürü raporlarını düzelttiği CVE'ler. Seviye değişmez; kaynakları karşılaştırmak için açın.
         <span id="conflictAll"></span></p>
-      <div id="conflicts"></div>
+      <div class="host" id="conflicts"></div>
     </section>
 
     <section class="card wide">
       <h2>Son 7 günde en çok konuşulanlar</h2>
       <p class="sub lead">Son 7 günde en çok farklı kişinin bahsettiği CVE'ler (Mastodon, Bluesky ve Telegram: CIRCL Vulnerability-Lookup; Hacker News). Otomatik CVE hesapları sayılmaz.
         🔥: şu anda gündemde (son 48 saatte ani artış ya da en çok konuşulan 10 CVE'den biri).</p>
-      <div id="trending"></div>
+      <div class="host" id="trending"></div>
     </section>
   </div>
 </main>

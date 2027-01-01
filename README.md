@@ -225,7 +225,8 @@ Son sütun, ayarın 🔑 panelinden de girilip girilemediğini gösterir. "Yaln�
   `X-Frame-Options: DENY` başlıkları bulunur.
 - **Hız sınırı ve önbellek**: IP başına dakikada 120 `/api` isteği (aşılırsa 429 + `Retry-After`; `/api/health` muaf).
   IPv6'da adres değil /64 öneki sayılır. Liste, sayaç, kaynak ve istatistik yanıtları 60 sn önbellekte tutulur (en çok 500
-  yanıt ve 32 MB; 256 KB'ı aşan yanıt saklanmaz); tarama bitince önbellek geçersizleşir.
+  yanıt ve 32 MB; 256 KB'ı aşan yanıt saklanmaz); tarama bitince önbellek geçersizleşir. İstatistik sayfasının dört dönemi
+  ayrıca arka planda hazırlanır (bkz. "İstatistik").
   Herkese açık modda istemci adresi ters vekilin yazdığı `X-Real-IP`'tir (Railway ve VDS kurulumundaki Caddy yazar); yoksa
   `X-Forwarded-For`'un son girdisi, o da yoksa ya da değer bir adres değilse bağlantı adresi. Başka bir vekil kullanıyorsan bu başlığı
   istemciden geleni ezerek yazdır, yoksa istemci kendi sınırını seçebilir.
@@ -279,6 +280,10 @@ vendor'lar (yazımlar birleştirilir; tıklayınca radarda aynı sayıda kayıt 
 tarihli olduğu (medyan gün farkı, ilk kanıtı veren kaynak; CISA'nın kendi kayıtları — KEV, SSVC, ICS ve CIRCL'deki CISA kopyası — sayılmaz,
 başka kaynakların KEV kopyaları KEV'den önce tarihli olamayacağı için ayrıca elenmez; tarih kaynağın kendi tarihidir).
 Her grafiğin altında tablo görünümü vardır.
+
+Sayfanın dört dönemi (30, 90, 180, 365 gün) her taramadan sonra arka planda hesaplanır (`api/prepared.py`); yenisi bitene kadar önceki
+sonuç gösterilir, bu yüzden sayılar radardakinden kısa süre geride kalabilir. Uzun taramada 10 dakikada bir yenilenir, 30 dakikadan eski ya da
+dünden kalan sonuç sunulmaz. Hazır sonuç yoksa (açılışın ilk saniyeleri, API'den istenen başka bir dönem) istek anında hesaplanır.
 
 - **Sayılar listelerle aynıdır.** Radardaki sayaç kartlarında ve bu sayfada bir listeye bağlanan her sayı, açtığı listenin toplamıdır; geri
   çekilmiş veya CVE kaydı olmayan CVE'ler ikisinde de sayılmaz. Şüpheli PoC kartı depoları değil CVE'leri sayar.
@@ -563,7 +568,7 @@ Aynı nedenle gönderimde yönlendirme izlenmez (başarısız sayılır); anahta
     `backup.py` yedek ve geri yükleme, `maintenance.py` günlük bakım ve disk durumu.
 - `api/`: `app.py` uygulamayı kurar (güvenlik başlıkları, statik dosyalar), `filters.py` liste filtreleri, `guard.py` hız sınırı ve
   önbellek. Uç noktalar `api/routes/` içindedir:
-  - `stats.py`: `/api/config`, `/api/stats`, `/api/stats/series`
+  - `stats.py`: `/api/config`, `/api/stats`, `/api/stats/series` (arka planda hazırlayan: `api/prepared.py`)
   - `vulns.py`: `/api/vulns`, `/api/vulns/{cve}`, `/api/facets/vendors`, `/api/events`
   - `system.py`: `/api/sources`, `GET /api/scan`, `/api/health`
   - `push.py`: `/api/push/*`

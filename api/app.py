@@ -34,6 +34,7 @@ from core.scanner import Scanner, in_use_lock
 
 from .guard import RateLimiter, ResponseCache, client_ip, rate_key
 from . import filters
+from .prepared import PreparedSeries
 from .routes import SafeJSONResponse, admin, push, stats, system, vulns
 # Testlerin ve dış modüllerin kullandığı adlar (eski tek dosyalı yapıyla uyum)
 from .routes.admin import _require_local  # noqa: F401
@@ -60,6 +61,7 @@ async def lifespan(_app):
         scanner.start()
         heartbeat.start(health_state, scanner._stop)
         telegram_bot.start(health_state, scanner._stop)
+        prepared.start(scanner._stop)
     yield
     scanner.stop()
 
@@ -74,6 +76,8 @@ app.state.scanner = scanner
 # ---------------- Hız sınırı ve önbellek ----------------
 limiter = RateLimiter(int(os.environ.get("HEIMDAL_RATE_LIMIT", "120")), window=60)
 cache = ResponseCache(ttl=60, max_items=500)
+prepared = PreparedSeries(lambda periods: {d: SafeJSONResponse(body).body for d, body in stats.build_series(periods).items()},
+                          lambda: scanner.generation)
 # Önbelleğe alınan uçlar ve sonucu değiştiren parametreleri (/api/vulns/{cve} de alınır, parametresi yoktur)
 CACHED_PARAMS = {"/api/vulns": filters.PARAMS | {"limit", "offset"}, "/api/stats": set(), "/api/stats/series": {"days"},
                  "/api/facets/vendors": {"q", "limit"}, "/api/sources": set()}
@@ -101,6 +105,8 @@ async def guard(request: Request, call_next):
     if cacheable:
         key = cache_key(request)
         hit = cache.get(key)
+        if hit is None and path == "/api/stats/series":
+            hit = prepared.get(request.query_params.get("days"))
         if hit is not None:
             resp = Response(content=hit, media_type="application/json", headers={"X-Cache": "HIT"})
         else:

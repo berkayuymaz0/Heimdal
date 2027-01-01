@@ -73,5 +73,20 @@ const hits = host => host.all(n => (n.attrs.class || "").startsWith("hit"));
   const rows = p.$("trending").innerHTML.split("<li>").slice(1);
   assert.deepStrictEqual(rows.map(r => r.includes("🔥")), [false, true]);
   assert.deepStrictEqual(texts(p.$("sources"), "v").slice(0, 3), ["PoC kanıtı", "Silahlanmış exploit kanıtı", "Aktif sömürü kanıtı"]);
+
+  // 7) Ölçek yazısı grafiğin üstündeki boşluktadır: en yüksek çubuk bile yazıya değmez
+  p = await statsPage(series(30, { events_since: ago(200), daily: [0, 1, 2].map(n => ({ date: ago(n), 1: 50, 2: 20, 3: 5, kev: 1 })) }));
+  for (const id of ["ups", "kev"]) {
+    const scales = p.$(id).all(n => n.tag === "text" && n.text.startsWith("ölçek"));
+    const tops = p.$(id).all(n => n.attrs.class === "hit").map(n => +n.attrs.y);
+    assert.ok(scales.length > 0);
+    for (const t of scales) {
+      const y = +t.attrs.y, above = Math.min(...tops.filter(x => x > y - 1)), bottoms = tops.filter(x => x < y).map(x => x + 70);
+      assert.ok(y < above && y >= 10 && bottoms.every(b => b <= y - 10), `${id}: ${y}`);
+    }
+  }
+
+  // 8) Yüklenme bitince iskelet kalkar
+  assert.strictEqual(p.$("page").attrs["aria-busy"], "false");
   console.log("JS istatistik sayfası testleri geçti");
 })().catch(e => { console.error(e); process.exit(1); });

@@ -57,7 +57,8 @@ function table(cols, rows) {
 // opts.recorded: kaydın başladığı gün (null: hiç başlamadı); öncesi taranır, çünkü o günlerin değeri sıfır değil bilinmiyordur
 function timeBars(host, days, rows, opts = {}) {
   host.innerHTML = "";
-  const W = host.clientWidth || 1000, labelW = 86, padR = 8, rowH = opts.rowH || 70, gapY = 14, axisH = 20;
+  const W = host.clientWidth || 1000, labelW = 86, padR = 8, rowH = opts.rowH || 70, axisH = 20;
+  const gapY = 20;   // her satırın üstündeki boşluk: ölçek yazısı burada durur, yüksek çubukların üstüne binmez
   const H = rows.length * (rowH + gapY) + axisH;
   const svg = el("svg", { class: "chart", viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": opts.aria || "" }, host);
   const plotW = W - labelW - padR, step = plotW / days.length, bw = Math.max(1, step - 2);   // 2px yüzey boşluğu
@@ -68,7 +69,7 @@ function timeBars(host, days, rows, opts = {}) {
     el("line", { x1: 0, x2: 0, y1: 0, y2: 6, stroke: "var(--line)", "stroke-width": 2 }, p);
   }
   rows.forEach((r, i) => {
-    const y0 = i * (rowH + gapY), max = niceMax(Math.max(1, ...days.map(d => r.get(d))));
+    const y0 = gapY + i * (rowH + gapY), max = niceMax(Math.max(1, ...days.map(d => r.get(d))));
     el("line", { x1: labelW, x2: W - padR, y1: y0 + rowH + .5, y2: y0 + rowH + .5, stroke: "var(--line)" }, svg);
     el("line", { x1: labelW, x2: W - padR, y1: y0 + .5, y2: y0 + .5, stroke: "var(--grid)", "stroke-dasharray": "2 3" }, svg);
     const total = days.reduce((s, d) => s + r.get(d), 0);
@@ -95,13 +96,12 @@ function timeBars(host, days, rows, opts = {}) {
       t.textContent = opts.empty;
     }
     if (!total) return;
-    // Ölçek etiketi çubuklardan sonra çizilir: son günlerin yüksek çubukları yazının üstüne binmesin
-    const sc = el("text", { x: W - padR, y: y0 + 11, "text-anchor": "end", class: "scale" }, svg);
+    const sc = el("text", { x: W - padR, y: y0 - 5, "text-anchor": "end", class: "scale" }, svg);
     sc.textContent = `ölçek üst: ${fmt(max)}/gün`;
   });
   // tarih ekseni: en çok 6 etiket, dar ekranda sığdığı kadar
   const labels = Math.max(2, Math.min(6, Math.floor(plotW / (withYear() ? 84 : 50))));
-  const yA = rows.length * (rowH + gapY) - gapY + 15, every = Math.ceil(days.length / labels);
+  const yA = rows.length * (rowH + gapY) + 15, every = Math.ceil(days.length / labels);
   if (opts.utc) el("text", { x: 0, y: yA }, svg).textContent = "UTC";
   days.forEach((d, j) => {
     if (j % every) return;
@@ -286,18 +286,26 @@ function render() {
     : '<div class="empty">Çelişkili kanıt yok</div>';
 }
 
+let loadSeq = 0;   // hızlı dönem değişiminde geç gelen eski yanıt yenisini ezmesin
 async function load() {
+  const seq = ++loadSeq;
   for (const b of document.querySelectorAll("#period button")) b.setAttribute("aria-pressed", String(Number(b.dataset.d) === period));
   $("note").textContent = "yükleniyor…";
+  $("page").setAttribute("aria-busy", "true");   // boş alanlar iskelet, dolu olanlar soluk görünür
   try {
     const r = await fetch(`/api/stats/series?days=${period}`);
     if (r.status === 429) throw new Error(`Çok sık istek; ${r.headers.get("Retry-After") || "birkaç"} sn sonra tekrar deneyin`);
     if (!r.ok) throw new Error(`Sunucu hatası (${r.status})`);
-    data = await r.json();
+    const body = await r.json();
+    if (seq !== loadSeq) return;
+    data = body;
+    $("page").setAttribute("aria-busy", "false");
     $("err").style.display = "none";
     $("note").textContent = `${dayTr(data.since)} – bugün (UTC günleri)`;
     render();
   } catch (e) {
+    if (seq !== loadSeq) return;
+    $("page").setAttribute("aria-busy", "false");
     $("err").textContent = "İstatistikler yüklenemedi: " + e.message; $("err").style.display = "block";
     $("note").textContent = "";
   }
