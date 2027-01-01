@@ -4,9 +4,15 @@ ZDI, araştırmacıların bulup üreticiye bildirdiği zafiyetleri yayımlar. Ba
 süresi içinde yama yayımlamadığı için yamasız açıklanmıştır: context(kind='zdi_0day'). Diğerleri kind='zdi'.
 ZDI teknik ayrıntı yayımlar ama exploit kodu yayımlamaz; bu yüzden PoC kanıtı sayılmaz.
 """
+from datetime import date, datetime, timezone
+
 from core import db
 from .base import CVE_RE, Collector, norm_cve
 from .feeds import _rss_date, rss_items
+
+
+def _today() -> date:
+    return datetime.now(timezone.utc).date()
 
 
 class ZdiCollector(Collector):
@@ -19,6 +25,10 @@ class ZdiCollector(Collector):
 
     def collect(self):
         items = rss_items(self.fetch(self.feed_url).content)
+        today = _today()
+        if not items and today.month == 1:
+            # Besleme yalnızca içinde bulunulan yılı verir: yılın ilk advisory'sine kadar boştur. Ocaktan sonra boşluk arızadır.
+            items = rss_items(self.fetch(f"{self.feed_url}{today.year - 1}/").content)
         if not items:
             raise RuntimeError(f"beslemede öğe yok, biçim değişmiş olabilir: {self.feed_url}")
         self._rows = []

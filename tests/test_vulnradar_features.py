@@ -4,11 +4,13 @@ import base64
 import hashlib
 import io
 import re
+from datetime import date
 
 import pytest
 import requests
 
 from api import filters
+from collectors import zdi
 from collectors.cvelist import _cwe, parse_record
 from collectors.feeds import FeedCollector, NewsCollector, csaf_workarounds
 from collectors.patchstatus import osv_status, redhat_status
@@ -282,6 +284,27 @@ def test_zdi_context_only(conn, monkeypatch):
     assert tuple(conn.execute("SELECT url, source_date FROM context WHERE cve_id='CVE-2026-0600'").fetchone()) == \
         ("https://www.zerodayinitiative.com/advisories/ZDI-26-1269/", "2026-12-17")
     assert not conn.execute("SELECT 1 FROM evidence").fetchone()
+
+
+@pytest.mark.parametrize("today, old_has_items, ok", [
+    ("2027-01-01", True, True),         # yılbaşı: yeni yılın listesi boş, önceki yılınki okunur
+    ("2027-01-31", False, False),       # ikisi de boş: biçim değişmiş
+    ("2027-02-01", True, False),        # ocaktan sonra boş liste arızadır, eski yıl onu gizlemez
+])
+def test_zdi_feed_is_empty_at_new_year(conn, monkeypatch, today, old_has_items, ok):
+    empty = b"<rss><channel><title>ZDI: Published Advisories</title></channel></rss>"
+    old = (b"<rss><channel><item><title>ZDI-26-1300: X RCE</title><link>http://www.zerodayinitiative.com/advisories/ZDI-26-1300/</link>"
+           b"<description>CVE-2026-0700</description></item></channel></rss>")
+    pages = {ZdiCollector.feed_url: empty, ZdiCollector.feed_url + "2026/": old if old_has_items else empty}
+    c = ZdiCollector()
+    monkeypatch.setattr(zdi, "_today", lambda: date.fromisoformat(today))
+    monkeypatch.setattr(c, "fetch", lambda url, **kw: type("R", (), {"content": pages[url]})())
+    if ok:
+        c.run(conn)
+        assert [r[0] for r in conn.execute("SELECT cve_id FROM context")] == ["CVE-2026-0700"]
+    else:
+        with pytest.raises(RuntimeError, match="beslemede öğe yok"):
+            c.collect()
 
 
 def test_patch_status_parsers():
