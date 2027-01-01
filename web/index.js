@@ -226,6 +226,11 @@ function pressed(button, cls, on) {
   button.classList.toggle(cls, on);
   button.setAttribute("aria-pressed", String(on));
 }
+// Telefonda hazır görünümler yana kayan şerittir: etkin olan görünür kalsın (sayfa dikeyde kaymaz)
+function showPreset(id) {
+  const strip = document.getElementById("presets"), b = id && strip.querySelector?.(`[data-preset="${id}"]`);
+  if (strip.scrollWidth > strip.clientWidth) strip.scrollLeft = b ? b.offsetLeft - strip.offsetLeft - 12 : 0;
+}
 function syncControls() {
   for (const k of ["q", "vendor"]) {
     // Yazarken sondaki boşluk korunsun: kutudaki metin zaten bu filtreyse dokunulmaz
@@ -243,9 +248,13 @@ function syncControls() {
   document.getElementById("moreCount").textContent = more ? `(${more})` : "";
   document.getElementById("moreDD").classList.toggle("has", more > 0);
   document.getElementById("date_field").disabled = !state.days;
+  // Telefonda kapalı duran filtrelerden etkin olanların sayısı
+  const folded = more + ["vendor", "days", "kev"].filter(k => state[k]).length + (state.sources.length ? 1 : 0);
+  document.getElementById("filterCount").textContent = folded || "";
   const cur = currentPreset();
   document.querySelectorAll("#presets button[data-preset]").forEach(b => pressed(b, "active", b.dataset.preset === cur));
   document.getElementById("presetHint").textContent = cur ? "" : "Özel görünüm";
+  showPreset(cur);
 }
 
 // Son çalışan filtre: yalnızca sunucunun yanıtladığı saklanır, reddettiği sonraki açılışta geri gelmez.
@@ -478,6 +487,7 @@ async function loadList() {
   setDateHead();
   document.getElementById("rows").innerHTML = d.items.map(rowHtml).join("") || emptyRow(emptyText(d));
   markRow(detailCve);
+  if (detailCve) updateNav();
   focusRow(focused);
   const end = Math.min(offset + PAGE, d.total);
   const count = document.getElementById("count"), range = d.total
@@ -519,11 +529,58 @@ function setBackgroundInert(on) {
 }
 // Yüklenirken ve hata durumunda da kapatılabilsin: telefonda çekmece tüm ekranı kaplar, Esc ve arka plan yoktur
 function detailMessage(cve, html) {
-  document.getElementById("drawer").innerHTML = `<div class="dhead"><div><h2 id="dcve">${esc(cve)}</h2></div>
-      <button class="close" id="close" title="Kapat (Esc)" aria-label="Kapat">✕</button></div>
+  document.getElementById("drawer").innerHTML = `<div class="dhead"><div><h2 id="dcve">${esc(cve)}</h2></div>${headButtons()}</div>
     <div class="dbody" role="status">${html}</div>`;
+  bindHead();
+}
+const headButtons = () => `<span class="dnav">
+      <button id="prevCve" title="Listedeki önceki kayıt (←)" aria-label="Önceki kayıt">‹</button>
+      <button id="nextCve" title="Listedeki sonraki kayıt (→)" aria-label="Sonraki kayıt">›</button>
+      <button class="close" id="close" title="Kapat (Esc)" aria-label="Kapat">✕</button></span>`;
+let stepping = false, stepFocus = null;   // stepFocus: basılan gezinme düğmesi; yeni kayıt çizilince odak onda kalır
+function bindHead() {
   document.getElementById("close").onclick = closeDetail;
-  document.getElementById("close").focus({ preventScroll: true });
+  document.getElementById("prevCve").onclick = () => { stepFocus = "prevCve"; stepDetail(-1); };
+  document.getElementById("nextCve").onclick = () => { stepFocus = "nextCve"; stepDetail(1); };
+  updateNav();
+  const kept = stepFocus && document.getElementById(stepFocus);
+  (kept && !kept.disabled ? kept : document.getElementById("close")).focus({ preventScroll: true });
+}
+// Açık kaydın listedeki komşusu: { cve } bu sayfada, { page } komşu sayfada; yoksa null (listede olmayan kaydın komşusu da yoktur)
+function neighbour(dir) {
+  const cves = [...document.querySelectorAll("#rows tr[data-cve]")].map(tr => tr.dataset.cve), i = cves.indexOf(detailCve);
+  if (i < 0) return null;
+  if (cves[i + dir]) return { cve: cves[i + dir] };
+  const page = offset + dir * PAGE;
+  return page >= 0 && page < shownTotal ? { page } : null;
+}
+function updateNav() {
+  for (const [id, dir] of [["prevCve", -1], ["nextCve", 1]]) {
+    const b = document.getElementById(id);
+    if (b) b.disabled = !neighbour(dir);
+  }
+}
+async function stepDetail(dir) {
+  const to = detailCve && !stepping && neighbour(dir), from = detailCve;
+  if (!to) return;
+  if (!to.cve) {   // sayfanın ucu: komşu sayfa yüklenir, kayıt onun başından ya da sonundan açılır
+    const back = offset;
+    stepping = true;
+    offset = to.page;
+    try { await loadList(); } finally { stepping = false; }
+    const cves = [...document.querySelectorAll("#rows tr[data-cve]")].map(tr => tr.dataset.cve);
+    if (detailCve !== from) return;            // beklerken kapatıldı ya da başka kayıt açıldı
+    if (shownQuery === null || !cves.length || cves.includes(from)) { offset = back; updateNav(); return toast("Komşu sayfa alınamadı"); }
+    to.cve = dir > 0 ? cves[0] : cves[cves.length - 1];
+  }
+  // Geçmişe yeni adım eklenmez: geri tuşu ve kapatma tek seferde listeye döner
+  const url = new URL(location.href);
+  url.searchParams.set("cve", to.cve);
+  history.replaceState(history.state, "", url.href);
+  openDetail(to.cve);
+  const row = document.querySelector(`#rows tr[data-cve="${CSS.escape(to.cve)}"]`);
+  row?.scrollIntoView({ block: "nearest" });
+  detailOpener = row?.querySelector("a.cvelink") || null;   // kapanınca odak son bakılan satırda
 }
 async function openDetail(cve) {
   const dr = document.getElementById("drawer"), seq = ++detailSeq;
@@ -535,6 +592,7 @@ async function openDetail(cve) {
   dr.setAttribute("aria-hidden", "false");
   document.getElementById("backdrop").classList.add("show");
   markRow(detailCve = cve);
+  updateNav();
   try {
     const v = await getJSON("/api/vulns/" + encodeURIComponent(cve));
     if (seq === detailSeq) renderDetail(dr, v);
@@ -609,12 +667,13 @@ function renderDetail(dr, v) {
     : "";
   const workarounds = ctx.filter(c => c.kind === "workaround");
   const workaroundSection = workarounds.length
-    ? `<h3>Geçici çözüm / azaltım</h3><ul class="lst">${workarounds.map(c => `<li><span class="badge">${esc(SRC[c.source] || DISTRO[c.source] || c.source)}</span>
+    ? `<h3 id="secFix" tabindex="-1">Geçici çözüm / azaltım</h3><ul class="lst">${workarounds.map(c => `<li><span class="badge">${esc(SRC[c.source] || DISTRO[c.source] || c.source)}</span>
         ${esc(c.value)} ${extLink(c.url, "kaynak ↗")}</li>`).join("")}</ul>
         <div class="sub">Üreticinin yayımladığı geçici önlem; kalıcı çözüm yamadır.</div>`
     : "";
-  const ev = hi.sort((a, b) => (KIND_ORDER[a.kind] ?? 2) - (KIND_ORDER[b.kind] ?? 2)
-      || srcRank(a.source) - srcRank(b.source)).map(evItem).join("")
+  const strong = hi.sort((a, b) => (KIND_ORDER[a.kind] ?? 2) - (KIND_ORDER[b.kind] ?? 2)
+      || srcRank(a.source) - srcRank(b.source)).map(evItem);
+  const ev = firstFew(strong, "kanıt")
     + (lo.length ? `<li><details class="more"><summary>${fmt(lo.reduce((n, e) => n + 1 + e.more.length, 0))} düşük güvenli kanıt (haber, topluluk, aktarım, şüpheli PoC · seviyeyi yükseltmez)</summary>
         <ul class="lst">${lo.map(evItem).join("")}</ul></details></li>` : "");
   const aff = v.affected.map(a => {
@@ -644,10 +703,18 @@ function renderDetail(dr, v) {
       return [`Seviye E${e.old_level} → E${e.new_level}${by}`, e.at, "up"];
     }),
   ].filter(Boolean).sort((a, b) => timeKey(a[1]).localeCompare(timeKey(b[1])));
+  const poc = pocSection(v), signals = signalSection(v);
+  const sections = [["secEvidence", "Kanıtlar"], workaroundSection && ["secFix", "Geçici çözüm"], poc && ["secPoc", "PoC"], signals && ["secSignals", "Topluluk"],
+    ["secTime", "Zaman çizelgesi"], ["secLinks", "Bağlantılar"], ["secAffected", "Etkilenen ürünler"]].filter(Boolean);
   dr.innerHTML = `<div class="dhead">
       <span class="lvl l${v.e_level}">E${v.e_level}</span>
       <div><h2 id="dcve">${esc(v.cve_id)}</h2><div class="sub">${esc(v.level_label)}</div></div>
-      <button class="close" id="close" title="Kapat (Esc)" aria-label="Kapat">✕</button>
+      ${headButtons()}
+      <div class="dtools">
+        <nav class="dsecs" aria-label="Bölümler">${sections.map(([id, label]) => `<button data-sec="${id}">${label}</button>`).join("")}</nav>
+        <details class="dd" id="copyDD"><summary>Kopyala <span class="car">▼</span></summary><div>
+          <button data-copy="cve">CVE numarası</button><button data-copy="link">Bağlantı</button><button data-copy="text">Kısa özet</button></div></details>
+      </div>
     </div>
     <div class="dbody">
       ${v.record_status === "rejected" ? `<div class="warnbox">⛔ Bu CVE, CVE Program tarafından geri çekildi (REJECTED).
@@ -672,22 +739,69 @@ function renderDetail(dr, v) {
         <dt>SSVC</dt><dd>Exploitation: ${esc(v.ssvc_exploitation || "–")} · Automatable: ${esc(v.ssvc_automatable || "–")} · Impact: ${esc(v.ssvc_impact || "–")}</dd>
       </dl>
       ${conflictNote}${singleNote}
-      <h3>Kanıtlar · <a href="/nasil.html?cve=${encodeURIComponent(v.cve_id)}#inceleyici" style="text-transform:none;letter-spacing:0">Bu karar nasıl verildi? →</a></h3><ul class="lst">${ev || "<li class='sub'>Kanıt yok</li>"}</ul>
+      <h3 id="secEvidence" tabindex="-1">Kanıtlar · <a href="/nasil.html?cve=${encodeURIComponent(v.cve_id)}#inceleyici" style="text-transform:none;letter-spacing:0">Bu karar nasıl verildi? →</a></h3><ul class="lst">${ev || "<li class='sub'>Kanıt yok</li>"}</ul>
       ${workaroundSection}
-      ${pocSection(v)}
-      ${signalSection(v)}
-      <h3>Zaman çizelgesi</h3><ul class="timeline">${timeline.map(([t, d, c]) => `<li class="${c}">${esc(t)} <span class="sub">· ${esc(day(d))}</span></li>`).join("")}</ul>
-      <h3>Bağlantılar</h3><div class="links">
+      ${poc}
+      ${signals}
+      <h3 id="secTime" tabindex="-1">Zaman çizelgesi</h3><ul class="timeline">${timeline.map(([t, d, c]) => `<li class="${c}">${esc(t)} <span class="sub">· ${esc(day(d))}</span></li>`).join("")}</ul>
+      <h3 id="secLinks" tabindex="-1">Bağlantılar</h3><div class="links">
         <a href="https://www.cve.org/CVERecord?id=${esc(v.cve_id)}" target="_blank" rel="noopener">cve.org ↗</a>
         <a href="https://nvd.nist.gov/vuln/detail/${esc(v.cve_id)}" target="_blank" rel="noopener">NVD ↗</a>
         <a href="https://euvd.enisa.europa.eu/search?search=${esc(v.cve_id)}" target="_blank" rel="noopener">ENISA EUVD ↗</a>
       </div>
-      <h3>Etkilenen ürünler${aff.length > 1 ? ` (${fmt(aff.length)})` : ""}</h3>${affected}
+      <h3 id="secAffected" tabindex="-1">Etkilenen ürünler${aff.length > 1 ? ` (${fmt(aff.length)})` : ""}</h3>${affected}
     </div>`;
-  document.getElementById("close").onclick = closeDetail;
-  document.getElementById("close").focus({ preventScroll: true });
+  bindHead();
+  document.getElementById("copyDD").onclick = e => {
+    const what = e.target.closest("[data-copy]")?.dataset.copy;
+    if (!what) return;
+    document.getElementById("copyDD").open = false;
+    copyText({ cve: v.cve_id, link: cveLink(v), text: shareText(v) }[what]);
+  };
 }
 const AFFECTED_SHOWN = 20;   // çekmecede açık gelen etkilenen ürün
+const LIST_SHOWN = 5;        // çekmecede açık gelen kanıt ve PoC deposu
+// Liste öğeleri: ilk LIST_SHOWN açık, kalanı tek düğmenin altında. note: gizli kalan önemli bilgi (ör. şüpheli depo sayısı)
+function firstFew(items, what, note = "") {
+  const rest = items.slice(LIST_SHOWN);
+  return items.slice(0, LIST_SHOWN).join("") + (rest.length
+    ? `<li><details class="more"><summary>Tümünü göster: ${fmt(rest.length)} ${what} daha${note}</summary><ul class="lst">${rest.join("")}</ul></details></li>` : "");
+}
+
+const cveLink = v => `${location.origin}/?cve=${encodeURIComponent(v.cve_id)}`;
+// Mesaja ya da kayda yapıştırılacak düz metin: yalnızca ayrıntıda da yazan bilgiler
+function shareText(v) {
+  const product = productText(v), groups = v.e_level === 3 ? v.independent_groups || [] : [];
+  const facts = [
+    v.cvss != null && `CVSS ${v.cvss}`, v.epss != null && `EPSS ${pct(v.epss)}`,
+    v.kev_date && `KEV'e eklenme ${day(v.kev_date)}${v.kev_due ? `, yama son tarihi ${day(v.kev_due)}` : ""}`,
+    v.ransomware && "ransomware'de kullanılmış",
+    v.exposure === "open" && "internetten sömürülebilir, giriş gerekmez", v.exposure === "account" && "internetten sömürülebilir, hesap gerekir",
+  ].filter(Boolean).join(" · ");
+  return [
+    `${v.cve_id} · E${v.e_level} ${v.level_label}`,
+    v.record_status === "rejected" && "Bu CVE geri çekildi (REJECTED).",
+    v.record_status === "missing" && "CVE Program'da bu numara için kayıt yok.",
+    v.record_status !== "rejected" && [product, v.title].filter(Boolean).join(": "),
+    facts,
+    groups.length && `Aktif sömürü kanıtı: ${groups.join(", ")}`,
+    v.conflict && "Çelişkili kanıt: resmî bir kaynak sömürüyü reddetti veya raporları düzeltti.",
+    cveLink(v),
+  ].filter(Boolean).join("\n");
+}
+// Pano API'si yalnızca https'te ve localhost'ta vardır; yerel ağdan http ile açılan sayfada eski yöntem kullanılır
+async function copyText(text) {
+  let ok = true;
+  try { await navigator.clipboard.writeText(text); } catch {
+    const box = Object.assign(document.createElement("textarea"), { value: text });
+    document.getElementById("drawer").append(box);   // arka plan inert: kutu çekmecede olmalı
+    box.select();
+    try { ok = document.execCommand("copy"); } catch { ok = false; }
+    box.remove();
+  }
+  document.querySelector("#copyDD summary")?.focus({ preventScroll: true });
+  toast(ok ? "Kopyalandı" : "Kopyalanamadı; tarayıcı panoya izin vermedi");
+}
 // "CVSS:4.0/AV:N/…" -> "v4.0"; sürüm 2 vektörünün öneki yoktur
 const cvssVersion = vector => /^CVSS:(\d\.\d)\//.exec(vector || "")?.[1] || (/^AV:.*\bAu:/.test(vector || "") ? "2.0" : "");
 // Öğenin (listeden kaldırılmış olsa da) bulunduğu satırın CVE'si
@@ -748,7 +862,8 @@ function patchStatusRow(ctx) {
 }
 function pocSection(v) {
   if (!v.poc_repos.length) return "";
-  const bad = v.poc_repos.filter(r => r.verdict === "supheli" || r.verdict === "kaldirilmis").length;
+  const isBad = r => r.verdict === "supheli" || r.verdict === "kaldirilmis";
+  const bad = v.poc_repos.filter(isBad).length;
   const items = v.poc_repos.map(r => {
     const [label, cls] = VERDICT[r.verdict] || [r.verdict, ""];
     return `<li><span class="badge ${cls}">${esc(label)}</span>
@@ -756,11 +871,12 @@ function pocSection(v) {
       <span class="sub">${r.stars != null ? `★ ${fmt(r.stars)} · ` : ""}analiz: ${esc(day(r.analyzed_at))}</span>
       ${r.reasons.length ? `<ul class="reasons">${r.reasons.map(x => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}
       ${r.error ? `<div class="sub">Analiz hatası: ${esc(r.error)}</div>` : ""}</li>`;
-  }).join("");
-  return `<h3>PoC depoları · güven analizi</h3>
+  });
+  const hiddenBad = v.poc_repos.slice(LIST_SHOWN).filter(isBad).length;
+  return `<h3 id="secPoc" tabindex="-1">PoC depoları · güven analizi</h3>
     ${bad ? `<div class="warnbox">⚠ ${bad} depo şüpheli veya kaldırılmış. Bu depolara dayanan kanıtlar seviyeyi yükseltmez.
       Sahte PoC'ler arka kapı veya bilgi çalan zararlı içerebilir: kodu incelemeden ve izole bir ortam dışında çalıştırmayın.</div>` : ""}
-    <ul class="lst">${items}</ul>
+    <ul class="lst">${firstFew(items, "depo", hiddenBad ? ` (${fmt(hiddenBad)} şüpheli veya kaldırılmış)` : "")}</ul>
     <div class="sub">Analiz edilmemiş PoC depoları kuyrukta (GitHub API limitine bağlı).</div>`;
 }
 
@@ -773,7 +889,7 @@ function signalSection(v) {
     `<li>${extLink(r.source, esc(hostOf(r.source)))}
      <span class="sub">${esc(day(r.ts))}${r.automated ? " · otomatik hesap" : ""}</span></li>`).join("");
   const auto = v.sightings.auto_7d || 0;
-  return `<h3>Topluluk sinyalleri</h3>
+  return `<h3 id="secSignals" tabindex="-1">Topluluk sinyalleri</h3>
     <dl>
       ${hypeFresh ? `<dt>Sosyal gündem</dt><dd><span class="badge b-trend">📣 hype ${esc(v.hype)}</span> · gündem sırası #${esc(v.hype_rank)}
         · <a href="https://cvemon.intruder.io/cves/${encodeURIComponent(v.cve_id)}" target="_blank" rel="noopener noreferrer">Intruder cvemon ↗</a>
@@ -800,6 +916,7 @@ function hideDetail() {
   detailOpener = null;
   document.getElementById("backdrop").classList.remove("show");
   markRow(detailCve = null);
+  stepFocus = null;
 }
 // Açık kayıt adreste ?cve= ile durur. Listeden açılan kayıt geçmişe eklenir (geri tuşu kapatır); doğrudan bağlantıyla
 // açılanda kapatınca adrese listenin filtreleri yazılır (kayıtlı filtreler açılışta adrese eklenmemişti).
@@ -854,6 +971,10 @@ for (const k of ["date_field", "days", "kev", "poc", "kev_due", "fast", "exposur
 for (const k of BOOL_KEYS) {
   document.getElementById(k).addEventListener("change", e => patch({ [k]: e.target.checked }));
 }
+document.getElementById("filterBtn").addEventListener("click", e => {
+  const open = document.getElementById("filters").classList.toggle("open");
+  e.currentTarget.setAttribute("aria-expanded", String(open));
+});
 document.getElementById("levelChips").addEventListener("click", e => {
   const b = e.target.closest("button[data-level]");
   if (!b) return;
@@ -897,6 +1018,13 @@ async function goPage(next) {
 document.getElementById("prev").onclick = () => goPage(offset - PAGE);
 document.getElementById("next").onclick = () => goPage(offset + PAGE);
 document.getElementById("backdrop").onclick = closeDetail;
+// Bölüm bağlantıları: adrese # yazılmaz, geri tuşu çekmeceyi kapatmayı sürdürür
+document.getElementById("drawer").addEventListener("click", e => {
+  const id = e.target.closest("[data-sec]")?.dataset.sec, head = id && document.getElementById(id);
+  if (!head) return;
+  head.scrollIntoView({ block: "start" });
+  head.focus({ preventScroll: true });
+});
 document.getElementById("listWarn").addEventListener("click", e => { if (e.target.closest("[data-retry]")) loadList(); });
 document.getElementById("rows").addEventListener("click", e => {
   if (e.target.closest("[data-reset]")) return applyState(structuredClone(DEFAULT_STATE));
@@ -924,9 +1052,11 @@ addEventListener("popstate", () => {
   else hideDetail();
 });
 document.addEventListener("keydown", e => {
+  const dir = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+  if (dir && detailCve && !e.repeat && !(e.altKey || e.ctrlKey || e.metaKey || e.shiftKey)) return stepDetail(dir);
   if (e.key !== "Escape") return;
-  const menu = document.querySelector("details.dd[open]");
-  if (!menu || detailCve) return closeDetail();
+  const menu = document.querySelector(detailCve ? "#copyDD[open]" : "details.dd[open]");
+  if (!menu) return closeDetail();
   const inside = menu.contains(document.activeElement);
   menu.open = false;
   if (inside) menu.querySelector("summary").focus();

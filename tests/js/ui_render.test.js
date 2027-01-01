@@ -10,13 +10,17 @@ const cut = (from, to) => {
 };
 const els = {};
 const el = id => els[id] ??= { id, innerHTML: "", textContent: "", className: "", hidden: true, focused: 0, focus() { this.focused++; } };
-const { rowHtml, speedText, renderDetail, setDateHead, SRC, SRC_NAME, state } = new Function("document", `
-  const closeDetail = () => {}, state = { sort: "published" };
+const copied = [], toasts = [];
+let clipboardOn = true, legacyCopy = true;
+const { rowHtml, speedText, renderDetail, shareText, copyText, setDateHead, SRC, SRC_NAME, state } = new Function("document", "navigator", "toast", `
+  const location = { origin: "https://ornek.test" }, headButtons = () => "", bindHead = () => {}, state = { sort: "published" };
   ${cut("const SRC =", "// ---- Sunucu hataları ----")}
   ${cut("const sev =", "async function loadStats()")}
   ${cut("const KIND_ORDER", "const emptyRow")}
   ${cut("function renderDetail(", "function hideDetail()")}
-  return { rowHtml, speedText, renderDetail, setDateHead, SRC, SRC_NAME, state };`)({ getElementById: el });
+  return { rowHtml, speedText, renderDetail, shareText, copyText, setDateHead, SRC, SRC_NAME, state };`)(
+  { getElementById: el, querySelector: () => null, createElement: () => ({ select() {}, remove() {} }), execCommand: () => legacyCopy },
+  { clipboard: { async writeText(t) { if (!clipboardOn) throw new Error("izin yok"); copied.push(t); } } }, t => toasts.push(t));
 const row = { cve_id: "CVE-2026-1", title: "Başlık", vendor: "Cisco", product: "IOS XE", cvss: 9.8, epss: 0.5, published: "2026-12-01T00:00:00Z", e_level: 3,
   level_label: "Aktif sömürü", evidence: {}, evidence_kind: {}, poc_trust: {}, last_change: null, old_level: null, new_level: null };
 const detail = v => {
@@ -90,14 +94,29 @@ assert.ok(lastCell(rowHtml({ ...dated, first_active_at: "2026-12-04" })).include
 state.sort = "published";
 
 // --- Çekmece ---
-assert.ok((detail({ affected: Array(100).fill({ vendor: "v", product: "p" }) }).split("<details")[0].match(/class="aff"/g) || []).length <= 20);
+assert.ok((detail({ affected: Array(100).fill({ vendor: "v", product: "p" }) }).split('<details class="more"')[0].match(/class="aff"/g) || []).length <= 20);
 const many = detail({ affected: Array(100).fill({ vendor: "v", product: "p" }) });
-assert.deepStrictEqual([many.split("<details")[0].match(/class="aff"/g).length, many.match(/class="aff"/g).length], [20, 100]);
+assert.deepStrictEqual([many.split('<details class="more"')[0].match(/class="aff"/g).length, many.match(/class="aff"/g).length], [20, 100]);
 assert.ok(many.includes("80 ürün daha") && many.indexOf("Bağlantılar") < many.indexOf("Etkilenen ürünler"));
-assert.ok(!detail({ affected: Array(20).fill({ vendor: "v", product: "p" }) }).includes("<details"));
+assert.ok(!detail({ affected: Array(20).fill({ vendor: "v", product: "p" }) }).includes('<details class="more"'));
 assert.ok(!detail({ vendor: "n/a", product: "n/a", affected: [{ vendor: "n/a", product: "n/a", versions: '[{"version":"n/a","status":"affected"}]' }] }).includes("n/a"));
 assert.ok(detail({ affected: [{ vendor: "v", product: "p", versions: '[{"version":"n/a","lessThan":"2.0","status":"affected"}]' }] }).includes("&lt; 2.0 affected"));
-assert.ok(detail({}).includes("<h3>Kanıtlar"));
+assert.ok(detail({}).includes(">Kanıtlar ·"));
+// Kanıt ve PoC listesinde ilk 5'i açık; kalanı, gizlenen şüpheli depo sayısıyla birlikte tek düğmenin altında
+{
+  const ev = n => Array.from({ length: n }, (_, i) => ({ source: "euvd", kind: "active", confidence: "high", url: "https://x.example/" + i, detail: "kanıt" + i, first_seen: "2026-12-20T10:00:00Z" }));
+  const repos = Array.from({ length: 9 }, (_, i) => ({ url: "https://github.com/a/depo" + i, verdict: i > 6 ? "supheli" : "guvenilir", stars: 1, reasons: [], analyzed_at: "2026-12-20T10:00:00Z" }));
+  const html = detail({ evidence: ev(8), poc_repos: repos }), [open, evRest, pocRest] = html.split('<details class="more"');
+  assert.deepStrictEqual([open.match(/>kanıt\d/g).length, evRest.split("</details>")[0].match(/>kanıt\d/g).length], [5, 3]);
+  assert.deepStrictEqual([evRest.match(/>a\/depo\d/g).length, pocRest.split("</details>")[0].match(/>a\/depo\d/g).length], [5, 4]);
+  assert.ok(evRest.includes("Tümünü göster: 3 kanıt daha") && pocRest.includes("Tümünü göster: 4 depo daha (2 şüpheli veya kaldırılmış)"));
+  assert.ok(!detail({ evidence: ev(5), poc_repos: repos.slice(0, 5) }).includes("Tümünü göster"));
+  // Bölüm bağlantıları yalnızca sayfada olan bölümlere gider
+  for (const page of [html, detail({}), detail({ seen_7d: 1, context: [{ kind: "workaround", source: "cisco", value: "x", url: "https://x.example/", seen_at: "2026-12-20" }] })]) {
+    const links = [...page.matchAll(/data-sec="(\w+)"/g)].map(m => m[1]), heads = [...page.matchAll(/<h3 id="(\w+)"/g)].map(m => m[1]);
+    assert.deepStrictEqual(links, heads);
+  }
+}
 for (const [vector, version] of [["CVSS:4.0/AV:N", "v4.0"], ["CVSS:3.1/AV:N", "v3.1"], ["AV:N/AC:L/Au:N/C:P/I:P/A:P", "v2.0"]])
   assert.ok(detail({ cvss_vector: vector }).includes(`<div class="sub">${version}</div>`), version);
 for (const vector of [null, "", "bozuk"]) assert.ok(!/<div class="sub">v\d/.test(detail({ cvss_vector: vector })));
@@ -157,11 +176,30 @@ assert.ok(detail({ evidence: [{ source: "euvd", kind: "active", confidence: "hig
   assert.ok(/Resmî beyan<\/dt><dd>.*fortinet beyanı/.test(detail({ conflict: false, context: [st("fortinet", "denial", false)] })));
 }
 
+// --- Kopyalanan özet: düz metin, yalnızca bilinenler yazar ---
+{
+  const v = { ...row, epss: 0.944, kev_date: "2026-12-02", kev_due: "2026-12-23", ransomware: 1, exposure: "open", independent_groups: ["CISA", "Cisco"] };
+  assert.strictEqual(shareText(v), ["CVE-2026-1 · E3 Aktif sömürü", "Cisco · IOS XE: Başlık",
+    "CVSS 9.8 · EPSS 94.4% · KEV'e eklenme 02.12.2026, yama son tarihi 23.12.2026 · ransomware'de kullanılmış · internetten sömürülebilir, giriş gerekmez",
+    "Aktif sömürü kanıtı: CISA, Cisco", "https://ornek.test/?cve=CVE-2026-1"].join("\n"));
+  const bare = { cve_id: "CVE-2026-2", e_level: 0, level_label: "Kanıt yok", vendor: "n/a", product: null, title: null, cvss: null, epss: null };
+  assert.strictEqual(shareText(bare), "CVE-2026-2 · E0 Kanıt yok\nhttps://ornek.test/?cve=CVE-2026-2");
+  assert.ok(shareText({ ...v, conflict: true }).includes("Çelişkili kanıt"));
+  const gone = shareText({ ...bare, record_status: "rejected", title: "REJECTED" });
+  assert.ok(gone.includes("geri çekildi") && gone.split("\n").length === 3);
+  assert.ok(shareText({ ...bare, record_status: "missing" }).includes("kayıt yok"));
+}
+(async () => {
+  el("drawer").append = () => {};
+  await copyText("a"); clipboardOn = false; await copyText("b"); legacyCopy = false; await copyText("c");
+  assert.deepStrictEqual([copied, toasts.map(t => t.split(";")[0])], [["a"], ["Kopyalandı", "Kopyalandı", "Kopyalanamadı"]]);
+})().catch(e => { console.error(e); process.exit(1); });
+
 // --- Satır tıklaması, odak, Esc ---
 const on = {}, opened = [], calls = [];
-let selection = "", active = null, menu = null, rowThere = true;
+let selection = "", active = null, menu = null, copyMenu = null, rowThere = true;
 const doc = { getElementById: id => ({ addEventListener: (t, fn) => { on[id + ":" + t] = fn; }, focus: o => calls.push([id, o]), classList: { contains: () => false } }),
-  querySelector: q => q.startsWith("details.dd") ? menu : q.endsWith("a.cvelink") && rowThere ? { focus: () => calls.push(q) } : null, get activeElement() { return active; },
+  querySelector: q => q.startsWith("details.dd") ? menu : q === "#copyDD[open]" ? copyMenu : q.endsWith("a.cvelink") && rowThere ? { focus: () => calls.push(q) } : null, get activeElement() { return active; },
   addEventListener: (t, fn) => { on["doc:" + t] = fn; } };
 const { focusRow, cveOf, setOpen } = new Function("document", "getSelection", "openDetail", "closeDetail", "CSS", "history", "location", "addEventListener", `
   let detailCve = null;
@@ -189,6 +227,8 @@ menu = { open: true, contains: () => true, querySelector: () => ({ focus: () => 
 press("a"); assert.ok(menu.open);
 press("Escape"); assert.deepStrictEqual([menu.open, calls.splice(0)], [false, ["summary"]]);
 menu = { open: true }; setOpen("CVE-1"); press("Escape"); assert.deepStrictEqual([menu.open, calls.splice(0)], [true, ["close"]], "önce çekmece kapanır"); setOpen(null);
+copyMenu = { open: true, contains: () => false }; setOpen("CVE-1"); press("Escape");
+assert.deepStrictEqual([copyMenu.open, calls.splice(0)], [false, []], "çekmecedeki açık menü önce kapanır"); copyMenu = null; setOpen(null);
 menu = null; press("Escape"); assert.deepStrictEqual(calls.splice(0), ["close"]);
 
 // --- Tarama etiketi ve telefondaki arıza bandı ---

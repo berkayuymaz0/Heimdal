@@ -69,8 +69,9 @@
 
   <section class="card filtercard" id="filtercard">
     <div class="presets" id="presets" role="group" aria-label="Hazır görünümler"></div>
-    <div class="filters">
+    <div class="filters" id="filters">
       <input type="search" id="q" maxlength="200" placeholder="CVE ID, ürün, başlık ara…" title="Tam CVE ID'si girilirse doğrudan o kayıt">
+      <button id="filterBtn" aria-expanded="false" aria-controls="filters">Filtrele <span class="cnt" id="filterCount"></span></button>
       <input type="search" id="vendor" list="vendorList" placeholder="Vendor" autocomplete="off" maxlength="200">
       <datalist id="vendorList"></datalist>
       <span class="chips" id="levelChips" role="group" aria-label="Seviyeler" title="Gösterilecek seviyeler (birden fazla seçilebilir · Alt+tık: yalnızca bu)">

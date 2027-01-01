@@ -12,7 +12,7 @@ WEB = Path(__file__).resolve().parent.parent / "web"
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node yüklü değil")
-@pytest.mark.parametrize("name", ["ui_state.test.js", "ui_async.test.js", "ui_render.test.js", "sw.test.js", "push.test.js",
+@pytest.mark.parametrize("name", ["ui_state.test.js", "ui_async.test.js", "ui_render.test.js", "detail_nav.test.js", "sw.test.js", "push.test.js",
                                   "istatistik.test.js", "nasil.test.js"])
 def test_ui_logic(name):
     script = Path(__file__).parent / "js" / name

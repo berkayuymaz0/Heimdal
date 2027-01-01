@@ -358,8 +358,14 @@ katalog kayıtları). `/api/vulns/{cve}` yanıtındaki `trending`, gündem filtr
   ayrıntısı bantta. 1024 px ve altında "⟳ Şimdi tara" yalnızca simgedir.
 - "Son tarama" bugün değilse saat yerine yaşı yazar ("10 gün önce") ve noktası sarıdır; son bir saat içindeki tarama gece yarısını geçse de
   eski sayılmaz.
-- Çekmecede CVSS puanının sürümü yazar, etkilenen ürünlerin ilk 20'si açık gelir.
-- Klavye: Enter satırı açar, Esc çekmeceyi ya da açık filtre menüsünü kapatır. Liste kendiliğinden yenilenince odak ve açık kaydın vurgusu
+- 600 px ve altında hazır görünümler yana kayan tek satırdır; üretici, zaman, KEV, kaynak ve diğer filtreler "Filtrele" düğmesiyle açılır,
+  düğmede kaçının etkin olduğu yazar.
+- Çekmecede CVSS puanının sürümü yazar. Yüksek güvenli kanıtların ve PoC depolarının ilk 5'i, etkilenen ürünlerin ilk 20'si açık gelir; kalanı tek
+  düğmeyle açılır (gizli kalan şüpheli depo varsa sayısı yazar). Üstteki bağlantılar bölümlere götürür.
+- Çekmecedeki ‹ › düğmeleri ve ← → tuşları listedeki önceki/sonraki kaydı açar, sayfanın ucunda komşu sayfaya geçer. Geri tuşu yine tek
+  seferde listeye döner. Listede olmayan kayıtta (doğrudan bağlantı) düğmeler kapalıdır.
+- "Kopyala": CVE numarası, bağlantı ya da kısa özet (seviye, ürün, CVSS/EPSS/KEV, sömürüyü bildiren kurumlar, çelişki uyarısı ve bağlantı).
+- Klavye: Enter satırı açar, Esc çekmeceyi ya da açık menüyü kapatır. Liste kendiliğinden yenilenince odak ve açık kaydın vurgusu
   aynı CVE'de kalır. Satırdan metin seçmek çekmeceyi açmaz.
 
 ## Filtreler ve hazır görünümler

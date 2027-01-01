@@ -131,7 +131,7 @@ async function startTests() {
   const newList = () => new Function("document", "getJSON", "saveFilters", "setTimeout", "clearTimeout", "marks", `
     let state = { q: "" }, offset = 0, unsaved = false; const PAGE = 50, fmt = String, esc = String;
     const stateToParams = s => new URLSearchParams(s), renderActive = () => {}, rowHtml = v => v, setDateHead = () => {};
-    const detailCve = "CVE-ACIK", cveOf = node => node?.cve, markRow = c => marks.push(c), focusRow = c => marks.push(c);
+    const detailCve = "CVE-ACIK", updateNav = () => {}, cveOf = node => node?.cve, markRow = c => marks.push(c), focusRow = c => marks.push(c);
     ${cut("// ---- Sunucu hataları ----", "const sev =").replace(/async function getJSON[\s\S]*?\n}\n/, "")}
     ${cut("const emptyRow", "// Çekmece açıkken arka plan")}
     const L = (q, at = 0) => { state = { q }; offset = at; unsaved = true; return loadList(); };

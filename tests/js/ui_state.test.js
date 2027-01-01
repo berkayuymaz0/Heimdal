@@ -25,6 +25,11 @@ for (const p of PRESETS) {
   assert.ok(sameState(norm(back), norm(st)), "gidiş-dönüş: " + p.id);
   assert.strictEqual(cur(back), p.id, "tanınma: " + p.id);
 }
+// Telefonda kapalı duran filtrelerden etkin olanların sayısı düğmede yazar; arama ve seviye zaten görünür
+for (const [st, n] of [[{}, ""], [{ q: "x", levels: [3] }, ""], [{ vendor: "Cisco", days: "7", kev: "yes", sources: ["euvd"], conflict: true, poc: "trusted" }, 6]]) {
+  sync({ ...structuredClone(DEFAULT_STATE), ...st });
+  assert.strictEqual(el("filterCount").textContent, n);
+}
 // 3) ?preset=urgent (bildirim linki)
 assert.strictEqual(cur(paramsToState(new URLSearchParams("preset=urgent"))), "urgent");
 // Özet bildiriminin bağlantısı (telegram.summary_url): bütün parametreler uygulanır, listeye ve URL'ye aynen taşınır
